@@ -20,9 +20,16 @@ export async function uploadPhoto(file: File, courseId: string): Promise<string>
   try {
     res = await fetch(uploadUrl, { method: "PUT", headers: { "Content-Type": "image/jpeg" }, body: blob });
   } catch {
-    throw new Error("사진 저장소(S3)에 연결하지 못했어요. S3 버킷의 CORS 설정을 확인해 주세요");
+    const host = new URL(uploadUrl).host;
+    throw new Error(
+      `사진 저장소(S3)에 연결하지 못했어요. 버킷 CORS에 ${window.location.origin} 이 들어 있는지, AWS_REGION이 버킷 리전과 같은지 확인해 주세요 (업로드 주소: ${host})`,
+    );
   }
-  if (!res.ok) throw new Error(`사진을 올리지 못했어요 (S3 ${res.status})`);
+  if (!res.ok) {
+    const body = await res.text().catch(() => "");
+    const code = body.match(/<Code>([^<]+)<\/Code>/)?.[1];
+    throw new Error(`사진을 올리지 못했어요 (S3 ${res.status}${code ? ` ${code}` : ""})`);
+  }
   return publicUrl;
 }
 

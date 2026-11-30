@@ -19,8 +19,11 @@ let client: S3Client | null = null;
 function s3() {
   if (!client) {
     client = new S3Client({
-      region: process.env.AWS_REGION,
-      credentials: { accessKeyId: process.env.AWS_ACCESS_KEY_ID!, secretAccessKey: process.env.AWS_SECRET_ACCESS_KEY! },
+      region: process.env.AWS_REGION?.trim(),
+      credentials: { accessKeyId: process.env.AWS_ACCESS_KEY_ID!.trim(), secretAccessKey: process.env.AWS_SECRET_ACCESS_KEY!.trim() },
+      // 최신 SDK는 Presigned URL에 빈 파일 기준 체크섬(x-amz-checksum-crc32)을 넣어서 실제 업로드가 거부돼요 → 필요할 때만 계산
+      requestChecksumCalculation: "WHEN_REQUIRED",
+      responseChecksumValidation: "WHEN_REQUIRED",
       // 테스트용 가짜 S3 (배포에서는 비워 두세요)
       ...(process.env.S3_ENDPOINT ? { endpoint: process.env.S3_ENDPOINT, forcePathStyle: true } : {}),
     });
@@ -38,7 +41,7 @@ export function publicBase() {
 
 export async function presignUpload(key: string, contentType: string, size: number) {
   const cmd = new PutObjectCommand({
-    Bucket: process.env.S3_BUCKET,
+    Bucket: process.env.S3_BUCKET?.trim(),
     Key: key,
     ContentType: contentType,
     // 서명에 크기를 넣어서, 다른 크기 파일은 S3가 거부해요
