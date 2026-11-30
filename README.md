@@ -92,7 +92,9 @@ npm run dev                  # .env 파일을 바꾸면 dev 서버를 다시 켜
    - `DIRECT_URL` = Session pooler(5432) + `?sslmode=require` — `prisma db push`가 사용
    - `[YOUR-PASSWORD]` 자리는 DB 비밀번호로 바꾸기 (특수문자는 URL 인코딩)
    - Supabase의 Auth·Storage·자동 API는 쓰지 않고, Postgres DB로만 씁니다 (로그인은 Auth.js).
-2. **테이블 만들기**: `.env.local`에 두 값을 넣고
+2. **테이블 만들기** (둘 중 하나)
+   - PC 없이: Supabase **SQL Editor**에 `prisma/supabase-init.sql` 전체를 붙여넣고 Run (RLS로 자동 API 접근도 잠가요)
+   - PC에서: `.env.local`에 두 값을 넣고
    ```bash
    npx prisma db push      # prisma/schema.prisma 내용을 Supabase DB에 반영
    npx prisma studio       # (선택) 브라우저에서 데이터 보기
