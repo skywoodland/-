@@ -41,7 +41,7 @@ npm run dev   # http://localhost:3000 → /community 로 이동
 ### 키 설정
 
 ```bash
-cp .env.example .env.local   # 그리고 KAKAO_REST_API_KEY, GEMINI_API_KEY(또는 OPENAI_API_KEY) 입력
+cp .env.example .env.local   # 그리고 KAKAO_REST_API_KEY, GEMINI_API_KEY(또는 GROQ_API_KEY·OPENAI_API_KEY) 입력
 npm run dev                  # .env 파일을 바꾸면 dev 서버를 다시 켜 주세요
 ```
 
@@ -53,7 +53,7 @@ npm run dev                  # .env 파일을 바꾸면 dev 서버를 다시 켜
 
 1. 화면 → `{ profileName, tasteCards, title, region, day, timeSlot, mustVisit }` 전송 (`src/app/my-courses/new/page.tsx`)
 2. `src/lib/server/kakao.ts` — 필수 방문 장소를 먼저 검색해 고정 → 지역 중심 좌표 반경 4km 안에서 맛집·카페·가볼만한곳·놀거리 + 취향 카드별 키워드로 검색 → 중복 제거 후 맛집·카페·놀거리 고르게 최대 30곳
-3. `src/lib/server/ai.ts` — 실제 장소 목록만 넘기고 JSON 스키마로 강제(Gemini `responseSchema` / OpenAI `json_schema strict`). A안 3~4곳 + 슬롯마다 예비안 B~E 4곳 + 모든 장소의 3줄 요약(대표 메뉴 / 핵심 장점 / 방문 팁)
+3. `src/lib/server/ai.ts` — 실제 장소 목록만 넘기고 JSON 스키마로 강제(Gemini `responseSchema` / Groq·OpenAI `json_schema strict`). 기본 Gemini → Groq → OpenAI 순서로, 붐비면 다음 AI로 자동 전환. A안 3~4곳 + 슬롯마다 예비안 B~E 4곳 + 모든 장소의 3줄 요약(대표 메뉴 / 핵심 장점 / 방문 팁)
 4. `src/lib/server/engine.ts` — AI 응답 검증·보정: 목록에 없는 ID 제거, A~E 전체 중복 제거, 빠진 필수 장소 삽입, 예비안이 4곳 미만이면 같은 종류 후보로 채움, 머무는 시간 30~180분
 5. 결과 화면의 🔄 바꾸기는 미리 받은 B~E로 즉시 교체 (추가 API 호출 없음)
 

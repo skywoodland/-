@@ -1,5 +1,5 @@
 /**
- * LLM 호출 (Gemini 우선, 없으면 OpenAI). 서버 전용.
+ * LLM 호출 (기본 Gemini → Groq → OpenAI 순, 키가 있는 것만). 서버 전용.
  * 실제 매장 목록(카카오 로컬 결과)만 넘기고, 반드시 JSON으로 받습니다.
  */
 import type { GenerateCourseRequest } from "@/lib/types";
@@ -47,13 +47,28 @@ async function post(url: string, init: RequestInit, label: string): Promise<Resp
   }
 }
 
-export function aiProvider(): "gemini" | "openai" | null {
-  const forced = process.env.AI_PROVIDER?.toLowerCase();
-  if (forced === "openai" && process.env.OPENAI_API_KEY) return "openai";
-  if (forced === "gemini" && process.env.GEMINI_API_KEY) return "gemini";
-  if (process.env.GEMINI_API_KEY) return "gemini";
-  if (process.env.OPENAI_API_KEY) return "openai";
-  return null;
+export type AiProviderName = "gemini" | "groq" | "openai";
+
+const PROVIDER_KEYS: Record<AiProviderName, string> = {
+  gemini: "GEMINI_API_KEY",
+  groq: "GROQ_API_KEY",
+  openai: "OPENAI_API_KEY",
+};
+
+/**
+ * 키가 있는 AI를 시도 순서대로. 기본 Gemini → Groq → OpenAI,
+ * AI_PROVIDER=groq 처럼 지정하면 그 AI를 맨 앞으로 올립니다.
+ * 앞의 AI가 붐비면(AI_BUSY) 다음 AI로 넘어갑니다.
+ */
+export function aiProviders(): AiProviderName[] {
+  const order: AiProviderName[] = ["gemini", "groq", "openai"];
+  const forced = process.env.AI_PROVIDER?.toLowerCase() as AiProviderName | undefined;
+  if (forced && order.includes(forced)) order.sort((a, b) => (a === forced ? -1 : b === forced ? 1 : 0));
+  return order.filter((p) => !!process.env[PROVIDER_KEYS[p]]);
+}
+
+export function aiProvider(): AiProviderName | null {
+  return aiProviders()[0] ?? null;
 }
 
 /* ------------------------------ 프롬프트 ------------------------------ */
@@ -292,6 +307,100 @@ async function callOpenAI(prompt: string): Promise<string> {
   return text;
 }
 
+/* ------------------------------ Groq ------------------------------ */
+
+const GROQ_DEFAULT_MODEL = "openai/gpt-oss-120b";
+let groqResolvedModel: string | null = null;
+
+/** json_object 모드일 때 프롬프트 끝에 붙이는 출력 형식 */
+const JSON_SHAPE = `
+
+[출력 JSON 형식] 아래 모양의 JSON 객체 하나만 출력해.
+{"courseSummary":"...","stops":[{"id":"목록의 id","fixed":false,"recommendedTime":"HH:MM-HH:MM","alternatives":["id","id","id","id"]}],"summaries":[{"id":"목록의 id","menu":"...","strength":"...","tip":"..."}]}`;
+
+/** 모델이 없어졌을 때 Groq 모델 목록에서 대신 쓸 큰 대화 모델 찾기 */
+async function findGroqModel(base: string, exclude: string[]): Promise<string | null> {
+  try {
+    const res = await fetch(`${base}/openai/v1/models`, {
+      headers: { Authorization: `Bearer ${process.env.GROQ_API_KEY}` },
+      signal: AbortSignal.timeout(8000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as { data?: { id: string; active?: boolean }[] };
+    const ids = (json.data ?? [])
+      .filter((m) => m.active !== false)
+      .map((m) => m.id)
+      .filter((id) => !exclude.includes(id) && !/whisper|guard|tts|playai|orpheus|embed|prompt/i.test(id));
+    const rank = (id: string) =>
+      /gpt-oss-120b/.test(id) ? 0 : /llama-3\.3-70b/.test(id) ? 1 : /gpt-oss/.test(id) ? 2 : /70b|maverick|kimi|qwen/i.test(id) ? 3 : 9;
+    ids.sort((a, b) => rank(a) - rank(b));
+    return ids.find((id) => rank(id) < 9) ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function callGroq(prompt: string): Promise<string> {
+  const base = process.env.GROQ_BASE_URL || "https://api.groq.com";
+  let model = groqResolvedModel || process.env.GROQ_MODEL || GROQ_DEFAULT_MODEL;
+  const send = (m: string) => {
+    // gpt-oss 계열은 엄격한 JSON 스키마를 지원하고, 나머지는 JSON 모드 + 형식 안내로
+    const strict = m.startsWith("openai/gpt-oss");
+    return post(`${base}/openai/v1/chat/completions`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${process.env.GROQ_API_KEY}` },
+      body: JSON.stringify({
+        model: m,
+        temperature: 0.6,
+        messages: [
+          { role: "system", content: SYSTEM },
+          { role: "user", content: strict ? prompt : prompt + JSON_SHAPE },
+        ],
+        response_format: strict
+          ? { type: "json_schema", json_schema: { name: "course", strict: true, schema: JSON_SCHEMA } }
+          : { type: "json_object" },
+      }),
+    }, "Groq API");
+  };
+
+  const tried = [model];
+  let res = await send(model);
+  if (TRANSIENT.has(res.status)) {
+    console.warn(`[generate-course] Groq ${res.status} (${model}) → 2초 뒤 재시도`);
+    await new Promise((x) => setTimeout(x, 2000));
+    res = await send(model);
+  }
+  // 모델이 종료됐거나(404/model_decommissioned) 이 모델이 스키마를 못 받으면 다른 모델로
+  if (res.status === 404 || res.status === 400) {
+    const errText = await apiErrorText(res.clone());
+    if (res.status === 404 || /decommission|not exist|not found|does not support/i.test(errText)) {
+      const next = await findGroqModel(base, tried);
+      if (next) {
+        console.warn(`[generate-course] Groq '${model}' ${res.status} → '${next}'로 전환`);
+        model = next;
+        tried.push(next);
+        res = await send(model);
+      }
+    }
+  }
+  if (!res.ok) {
+    const errText = (await apiErrorText(res)).replace(/[.\s]+$/, "");
+    if (TRANSIENT.has(res.status)) {
+      throw new CourseGenError("AI_BUSY", `Groq 서버가 붐비거나 사용량 한도에 걸렸어요 (${res.status}, 모델 ${tried.join(" → ")})`, 503);
+    }
+    if (res.status === 413) {
+      throw new CourseGenError("AI_API", `Groq 요청이 무료 한도보다 커요 (413, 모델 ${model}). GROQ_MODEL을 한도가 큰 모델로 바꾸거나 유료 플랜을 확인해 주세요: ${errText}`, 502);
+    }
+    const hint = res.status === 401 || res.status === 403 ? " GROQ_API_KEY가 올바른지 확인해 주세요." : "";
+    throw new CourseGenError("AI_API", `Groq API 오류 (${res.status}, 모델 ${model}): ${errText}.${hint}`, 502);
+  }
+  groqResolvedModel = model;
+  const json = await res.json();
+  const text = json?.choices?.[0]?.message?.content;
+  if (!text) throw new CourseGenError("AI_API", "Groq 응답이 비어 있어요", 502);
+  return text;
+}
+
 function parse(text: string): AiCourse {
   const cleaned = text.trim().replace(/^```(?:json)?\s*/i, "").replace(/```$/, "");
   let data: unknown;
@@ -305,20 +414,41 @@ function parse(text: string): AiCourse {
   return { courseSummary: String(d.courseSummary ?? ""), stops: d.stops, summaries: d.summaries };
 }
 
+const CALLERS: Record<AiProviderName, (prompt: string) => Promise<string>> = {
+  gemini: callGemini,
+  groq: callGroq,
+  openai: callOpenAI,
+};
+const LABEL: Record<AiProviderName, string> = { gemini: "Gemini", groq: "Groq", openai: "OpenAI" };
+
 export async function askCourse(prompt: string): Promise<AiCourse> {
-  const provider = aiProvider();
-  if (!provider) throw new CourseGenError("MISSING_KEYS", "GEMINI_API_KEY 또는 OPENAI_API_KEY가 설정되지 않았어요", 500);
-  const call = provider === "gemini" ? callGemini : callOpenAI;
-  // JSON이 깨진 경우 1회 재시도
-  try {
-    return parse(await call(prompt));
-  } catch (e) {
-    if (e instanceof CourseGenError && e.code === "AI_FORMAT") return parse(await call(prompt));
-    // Gemini가 붐비고 OpenAI 키도 있으면 OpenAI로 한 번 더
-    if (provider === "gemini" && process.env.OPENAI_API_KEY && e instanceof CourseGenError && e.code === "AI_BUSY") {
-      console.warn("[generate-course] Gemini 과부하 → OpenAI로 전환");
-      return parse(await callOpenAI(prompt));
-    }
-    throw e;
+  const providers = aiProviders();
+  if (!providers.length) {
+    throw new CourseGenError("MISSING_KEYS", "GEMINI_API_KEY, GROQ_API_KEY, OPENAI_API_KEY 중 하나가 필요해요", 500);
   }
+  const busy: string[] = [];
+  for (let i = 0; i < providers.length; i++) {
+    const call = CALLERS[providers[i]];
+    try {
+      try {
+        return parse(await call(prompt));
+      } catch (e) {
+        // JSON이 깨진 경우 같은 AI로 1회 재시도
+        if (e instanceof CourseGenError && e.code === "AI_FORMAT") return parse(await call(prompt));
+        throw e;
+      }
+    } catch (e) {
+      // 붐비면 다음 AI로 (Gemini → Groq → OpenAI)
+      if (e instanceof CourseGenError && e.code === "AI_BUSY" && i < providers.length - 1) {
+        console.warn(`[generate-course] ${LABEL[providers[i]]} 과부하 → ${LABEL[providers[i + 1]]}로 전환`);
+        busy.push(e.message);
+        continue;
+      }
+      if (e instanceof CourseGenError && e.code === "AI_BUSY" && busy.length) {
+        throw new CourseGenError("AI_BUSY", [...busy, e.message].join(" / "), 503);
+      }
+      throw e;
+    }
+  }
+  throw new CourseGenError("AI_API", "AI 호출에 실패했어요", 502);
 }

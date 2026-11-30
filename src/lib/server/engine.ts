@@ -101,7 +101,7 @@ export async function generateRealCourse(req: GenerateCourseRequest): Promise<{ 
   // 키 확인 (빠진 키를 한 번에 알려 줌)
   const missing = [
     !process.env.KAKAO_REST_API_KEY && "KAKAO_REST_API_KEY",
-    !aiProvider() && "GEMINI_API_KEY(또는 OPENAI_API_KEY)",
+    !aiProvider() && "GEMINI_API_KEY(또는 GROQ_API_KEY, OPENAI_API_KEY)",
   ].filter(Boolean) as string[];
   if (missing.length) {
     throw new CourseGenError("MISSING_KEYS", `서버에 ${missing.join(", ")}가 설정되지 않았어요`, 500);
