@@ -148,4 +148,6 @@ export interface GenerateCourseResponse {
 export interface GenerateCourseError {
   error: string;
   code: string;
+  /** true면 잠시 뒤 같은 요청을 다시 보내면 될 가능성이 높음 (AI 과부하) */
+  retryable?: boolean;
 }

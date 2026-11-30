@@ -256,8 +256,29 @@ export default function NewCoursePage() {
             {profile?.emoji} {profile?.name} 취향으로 {region} 코스를 짜고 있어요.
           </p>
 
+          {app.generation.retryNote && (
+            <p className="mt-3 w-full rounded-xl bg-amber-50 px-3 py-2 text-xs font-medium text-amber-800">
+              {app.generation.retryNote}
+              <br />
+              시간이 걸려도 완성될 때까지 계속 시도할게요.
+            </p>
+          )}
           {waitingHere ? (
-            <p className="mt-6 text-sm font-medium text-primary">실제 장소를 찾고 동선을 맞추는 중이에요. 잠시만 기다려 주세요…</p>
+            <>
+              <p className="mt-6 text-sm font-medium text-primary">실제 장소를 찾고 동선을 맞추는 중이에요. 잠시만 기다려 주세요…</p>
+              {app.generation.retryNote && (
+                <button
+                  onClick={() => {
+                    app.cancelGeneration();
+                    setModalOpen(false);
+                    setWaitingHere(false);
+                  }}
+                  className="mt-3 h-10 w-full text-sm text-gray-500"
+                >
+                  그만하기
+                </button>
+              )}
+            </>
           ) : (
             <>
               <div className="mt-5 flex w-full items-center gap-3 rounded-2xl bg-gray-50 px-4 py-3 text-left">

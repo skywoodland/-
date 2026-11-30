@@ -7,6 +7,7 @@ export class CourseGenError extends Error {
       | "KAKAO_API"
       | "KAKAO_TOO_FEW"
       | "AI_API"
+      | "AI_BUSY"
       | "AI_FORMAT"
       | "AI_EMPTY_SELECTION",
     message: string,

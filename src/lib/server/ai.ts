@@ -214,36 +214,33 @@ async function callGemini(prompt: string): Promise<string> {
       body,
     }, "Gemini API");
 
-  /** 일시적 과부하(503)·한도(429)·서버 오류(500)는 잠깐 쉬었다가 재시도 */
+  /** 일시적 과부하(503)·한도(429)·서버 오류(500)는 잠깐 쉬었다가 한 번 더 */
   const sendWithRetry = async (m: string) => {
     let r = await send(m);
-    for (const wait of [1500, 4000]) {
-      if (!TRANSIENT.has(r.status)) break;
-      console.warn(`[generate-course] Gemini ${r.status} (${m}) → ${wait}ms 뒤 재시도`);
-      await new Promise((x) => setTimeout(x, wait));
+    if (TRANSIENT.has(r.status)) {
+      console.warn(`[generate-course] Gemini ${r.status} (${m}) → 2초 뒤 재시도`);
+      await new Promise((x) => setTimeout(x, 2000));
       r = await send(m);
     }
     return r;
   };
 
+  // 붐비거나 종료된 모델이면 다른 모델로 최대 3개까지 돌려 가며 시도
+  // (서버 한 번 호출은 짧게 끝내고, 길게 기다리는 재시도는 화면 쪽에서 반복합니다)
   const tried = [model];
   let cacheable = true; // 붐벼서 잠깐 바꾼 모델은 기억하지 않음
   let res = await sendWithRetry(model);
-  if (res.status === 404 || TRANSIENT.has(res.status)) {
-    // 모델 종료(404) 또는 재시도해도 계속 붐빔 → 다른 사용 가능 모델로 한 번 더
+  while ((res.status === 404 || TRANSIENT.has(res.status)) && tried.length < 3) {
     const status = res.status;
     const errText = await apiErrorText(res);
-    const next = process.env.GEMINI_FALLBACK_MODEL && !tried.includes(process.env.GEMINI_FALLBACK_MODEL)
-      ? process.env.GEMINI_FALLBACK_MODEL
-      : await findGeminiModel(base, status === 404 ? errText : "", tried);
+    const envFallback = process.env.GEMINI_FALLBACK_MODEL;
+    const next =
+      envFallback && !tried.includes(envFallback) ? envFallback : await findGeminiModel(base, status === 404 ? errText : "", tried);
     if (!next) {
-      throw new CourseGenError(
-        "AI_API",
-        status === 404
-          ? `Gemini 모델 '${model}'을(를) 쓸 수 없어요: ${errText}. GEMINI_MODEL 환경변수로 모델 이름을 지정해 주세요.`
-          : `Gemini 서버가 지금 붐벼서 응답하지 못했어요 (${status}, 모델 ${model}). 잠시 뒤 다시 시도해 주세요.`,
-        status === 404 ? 502 : 503,
-      );
+      if (status === 404) {
+        throw new CourseGenError("AI_API", `Gemini 모델 '${model}'을(를) 쓸 수 없어요: ${errText}. GEMINI_MODEL 환경변수로 모델 이름을 지정해 주세요.`, 502);
+      }
+      break;
     }
     console.warn(`[generate-course] Gemini '${model}' ${status} → '${next}'로 전환`);
     if (status !== 404) cacheable = false;
@@ -253,7 +250,11 @@ async function callGemini(prompt: string): Promise<string> {
   }
   if (!res.ok) {
     if (TRANSIENT.has(res.status)) {
-      throw new CourseGenError("AI_API", `Gemini 서버가 지금 붐벼서 응답하지 못했어요 (${res.status}, 모델 ${tried.join(" → ")}). 잠시 뒤 다시 시도해 주세요.`, 503);
+      throw new CourseGenError(
+        "AI_BUSY",
+        `Gemini 서버가 붐벼요 (${res.status}, 모델 ${tried.join(" → ")})`,
+        503,
+      );
     }
     const hint = res.status === 400 || res.status === 403 ? " GEMINI_API_KEY가 올바른지 확인해 주세요." : "";
     throw new CourseGenError("AI_API", `Gemini API 오류 (${res.status}, 모델 ${model}): ${(await apiErrorText(res)).replace(/[.\s]+$/, "")}.${hint}`, 502);
@@ -314,7 +315,7 @@ export async function askCourse(prompt: string): Promise<AiCourse> {
   } catch (e) {
     if (e instanceof CourseGenError && e.code === "AI_FORMAT") return parse(await call(prompt));
     // Gemini가 붐비고 OpenAI 키도 있으면 OpenAI로 한 번 더
-    if (provider === "gemini" && process.env.OPENAI_API_KEY && e instanceof CourseGenError && e.status === 503) {
+    if (provider === "gemini" && process.env.OPENAI_API_KEY && e instanceof CourseGenError && e.code === "AI_BUSY") {
       console.warn("[generate-course] Gemini 과부하 → OpenAI로 전환");
       return parse(await callOpenAI(prompt));
     }

@@ -2,7 +2,14 @@
 
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
 import { INITIAL_COMMENTS, INITIAL_MY_COURSES, INITIAL_PROFILES } from "@/lib/mock";
-import type { Comment, GenerateCourseRequest, GenerateCourseResponse, MyCourse, TasteProfile } from "@/lib/types";
+import type {
+  Comment,
+  GenerateCourseError,
+  GenerateCourseRequest,
+  GenerateCourseResponse,
+  MyCourse,
+  TasteProfile,
+} from "@/lib/types";
 
 type PointColor = "blue" | "coral";
 
@@ -17,6 +24,8 @@ interface Generation {
   courseId?: string;
   /** 실패 사유 (서버가 알려 준 그대로) */
   error?: string;
+  /** AI 서버가 붐벼서 자동 재시도 중일 때 안내 문구 */
+  retryNote?: string;
   notify: boolean;
 }
 
@@ -54,6 +63,8 @@ interface AppState {
   setNotify: (v: boolean) => void;
   /** /api/generate-course 호출. 완료되면 내 코스에 추가하고 status=done */
   generateCourse: (req: GenerateCourseRequest) => Promise<MyCourse>;
+  /** 진행 중인 생성(자동 재시도 포함) 중단 */
+  cancelGeneration: () => void;
   clearGeneration: () => void;
 
   // 토스트
@@ -66,6 +77,9 @@ interface AppState {
 }
 
 const MIN_GENERATE_MS = 3000;
+/** AI 과부하 시 자동 재시도: 대기 간격(초)과 전체 한도(약 8분) */
+const RETRY_WAITS_SEC = [5, 10, 15, 20, 30, 30, 45, 60];
+const RETRY_BUDGET_MS = 8 * 60 * 1000;
 
 const Ctx = createContext<AppState | null>(null);
 
@@ -89,6 +103,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [generation, setGeneration] = useState<Generation>({ status: "idle", notify: true });
   const [toasts, setToasts] = useState<Toast[]>([]);
   const [pointColor, setPointColor] = useState<PointColor>("blue");
+  const genRun = useRef(0);
 
   // 포인트 컬러 미리보기는 새로고침해도 유지 (기기별 편의 설정)
   useEffect(() => {
@@ -160,30 +175,68 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     generation,
     setNotify: (v) => setGeneration((g) => ({ ...g, notify: v })),
     generateCourse: async (req) => {
+      const runId = ++genRun.current;
+      const cancelled = () => genRun.current !== runId;
       setGeneration((g) => ({ status: "pending", notify: g.notify }));
       const started = Date.now();
+      let attempt = 0;
       try {
-        const res = await fetch("/api/generate-course", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(req),
-        });
-        const data = (await res.json().catch(() => ({}))) as Partial<GenerateCourseResponse> & { error?: string };
-        if (!res.ok || !data.course) throw new Error(data.error || `코스를 만들지 못했어요 (HTTP ${res.status})`);
-        // 너무 빨리 끝나도 생성 모달·배너 흐름이 보이도록 최소 3초
-        const wait = MIN_GENERATE_MS - (Date.now() - started);
-        if (wait > 0) await new Promise((r) => setTimeout(r, wait));
-        const course = data.course;
-        setMyCourses((list) => [course, ...list]);
-        setGeneration((g) => ({ ...g, status: "done", courseId: course.id }));
-        return course;
+        // AI 서버가 붐비면(재시도 가능 에러) 포기하지 않고 간격을 늘려 가며 계속 다시 요청
+        for (;;) {
+          attempt++;
+          let res: Response;
+          try {
+            res = await fetch("/api/generate-course", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify(req),
+            });
+          } catch {
+            throw new Error("서버에 연결하지 못했어요. 인터넷 연결을 확인해 주세요");
+          }
+          if (cancelled()) throw new Error("코스 만들기를 취소했어요");
+          const data = (await res.json().catch(() => ({}))) as Partial<GenerateCourseResponse> &
+            Partial<GenerateCourseError>;
+          if (res.ok && data.course) {
+            const wait = MIN_GENERATE_MS - (Date.now() - started);
+            if (wait > 0) await new Promise((r) => setTimeout(r, wait));
+            if (cancelled()) throw new Error("코스 만들기를 취소했어요");
+            const course = data.course;
+            setMyCourses((list) => [course, ...list]);
+            setGeneration((g) => ({ ...g, status: "done", courseId: course.id, retryNote: undefined }));
+            return course;
+          }
+          // 504: 서버 함수 시간 초과도 다시 시도할 만한 경우
+          const retryable = data.retryable || res.status === 504;
+          const elapsed = Date.now() - started;
+          if (!retryable || elapsed > RETRY_BUDGET_MS) {
+            throw new Error(
+              retryable
+                ? `${Math.round(elapsed / 60000)}분 동안 ${attempt}번 시도했지만 AI 서버가 계속 붐볐어요. 잠시 뒤 다시 만들어 주세요. (${data.error ?? res.status})`
+                : data.error || `코스를 만들지 못했어요 (HTTP ${res.status})`,
+            );
+          }
+          const waitSec = RETRY_WAITS_SEC[Math.min(attempt - 1, RETRY_WAITS_SEC.length - 1)];
+          setGeneration((g) => ({
+            ...g,
+            status: "pending",
+            retryNote: `AI 서버가 붐벼서 ${waitSec}초 뒤 다시 시도해요 (${attempt}번째 대기 중)`,
+          }));
+          await new Promise((r) => setTimeout(r, waitSec * 1000));
+          if (cancelled()) throw new Error("코스 만들기를 취소했어요");
+          setGeneration((g) => ({ ...g, retryNote: `다시 시도하는 중이에요 (${attempt + 1}번째)` }));
+        }
       } catch (e) {
-        const message =
-          e instanceof TypeError ? "서버에 연결하지 못했어요. 인터넷 연결을 확인해 주세요" : e instanceof Error ? e.message : String(e);
-        setGeneration((g) => ({ status: "error", notify: g.notify, error: message }));
+        const message = e instanceof Error ? e.message : String(e);
+        if (!cancelled()) setGeneration((g) => ({ status: "error", notify: g.notify, error: message }));
         throw new Error(message);
       }
     },
+    cancelGeneration: () => {
+      genRun.current++;
+      setGeneration((g) => ({ status: "idle", notify: g.notify }));
+    },
+
     clearGeneration: () => setGeneration((g) => ({ status: "idle", notify: g.notify })),
     toasts,
     toast,

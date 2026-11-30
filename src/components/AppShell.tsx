@@ -56,15 +56,21 @@ function BottomNav({ pathname }: { pathname: string }) {
 }
 
 function CompletionBanner({ pathname }: { pathname: string }) {
-  const { generation, clearGeneration } = useApp();
+  const { generation, clearGeneration, cancelGeneration } = useApp();
   const router = useRouter();
   // 생성 화면에서 기다리는 중이면 그 화면이 직접 결과로 이동합니다.
   if (pathname === "/my-courses/new") return null;
   if (generation.status === "pending") {
     return (
       <div className="fixed top-3 left-1/2 z-50 -translate-x-1/2 animate-drop-in">
-        <div className="flex items-center gap-2 rounded-full bg-gray-900/90 px-4 py-2 text-[13px] font-medium text-white shadow-lg whitespace-nowrap">
-          <Loader2 size={15} className="animate-spin" /> AI가 코스를 만드는 중이에요
+        <div className="flex max-w-[calc(100vw-32px)] items-center gap-2 rounded-full bg-gray-900/90 py-2 pr-2 pl-4 text-[13px] font-medium text-white shadow-lg">
+          <Loader2 size={15} className="shrink-0 animate-spin" />
+          <span className="truncate">{generation.retryNote ?? "AI가 코스를 만드는 중이에요"}</span>
+          {generation.retryNote && (
+            <button aria-label="코스 만들기 그만하기" className="shrink-0 rounded-full p-1 text-white/70" onClick={cancelGeneration}>
+              <X size={14} />
+            </button>
+          )}
         </div>
       </div>
     );

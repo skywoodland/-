@@ -50,7 +50,8 @@ export async function POST(request: Request) {
     // 목업으로 몰래 대체하지 않고, 무엇이 문제인지 그대로 알려 줍니다
     if (e instanceof CourseGenError) {
       console.error(`[generate-course] ${e.code}: ${e.message}`, e.detail ?? "");
-      return NextResponse.json({ error: e.message, code: e.code }, { status: e.status });
+      // AI_BUSY: 잠깐 붐빈 것 → 화면이 알아서 기다렸다가 다시 요청합니다
+      return NextResponse.json({ error: e.message, code: e.code, retryable: e.code === "AI_BUSY" }, { status: e.status });
     }
     console.error("[generate-course] 예상치 못한 오류:", e);
     return NextResponse.json(
