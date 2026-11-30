@@ -157,26 +157,77 @@ function toGeminiSchema(s: Record<string, unknown>): Record<string, unknown> {
 
 /* ------------------------------ 호출 ------------------------------ */
 
+const GEMINI_DEFAULT_MODEL = "gemini-3.8-flash";
+/** 한 번 찾아낸 사용 가능 모델은 서버가 살아 있는 동안 재사용 */
+let geminiResolvedModel: string | null = null;
+
+/**
+ * 모델이 없어졌을 때(404) 쓸 모델 찾기:
+ * 1) 에러 문구에 Google이 추천한 모델 이름이 있으면 그걸로
+ * 2) 없으면 모델 목록(ListModels)에서 generateContent를 지원하는 최신 flash 모델
+ */
+async function findGeminiModel(base: string, errorText: string, current: string): Promise<string | null> {
+  const suggested = errorText.match(/use\s+models\/([\w.-]+)/i)?.[1];
+  if (suggested && suggested !== current) return suggested;
+  try {
+    const res = await fetch(`${base}/v1beta/models?pageSize=200`, {
+      headers: { "x-goog-api-key": process.env.GEMINI_API_KEY! },
+      signal: AbortSignal.timeout(8000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as { models?: { name: string; supportedGenerationMethods?: string[] }[] };
+    const names = (json.models ?? [])
+      .filter((m) => m.supportedGenerationMethods?.includes("generateContent"))
+      .map((m) => m.name.replace(/^models\//, ""))
+      .filter((n) => /^gemini-[\d.]+-flash$/.test(n) && n !== current);
+    const ver = (n: string) => n.match(/gemini-([\d.]+)/)![1].split(".").map(Number);
+    names.sort((a, b) => {
+      const [x, y] = [ver(a), ver(b)];
+      for (let i = 0; i < Math.max(x.length, y.length); i++) if ((x[i] ?? 0) !== (y[i] ?? 0)) return (y[i] ?? 0) - (x[i] ?? 0);
+      return 0;
+    });
+    return names[0] ?? null;
+  } catch {
+    return null;
+  }
+}
+
 async function callGemini(prompt: string): Promise<string> {
   const base = process.env.GEMINI_BASE_URL || "https://generativelanguage.googleapis.com";
-  const model = process.env.GEMINI_MODEL || "gemini-2.5-flash";
-  const res = await post(`${base}/v1beta/models/${model}:generateContent`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json", "x-goog-api-key": process.env.GEMINI_API_KEY! },
-    body: JSON.stringify({
-      systemInstruction: { parts: [{ text: SYSTEM }] },
-      contents: [{ role: "user", parts: [{ text: prompt }] }],
-      generationConfig: {
-        temperature: 0.6,
-        responseMimeType: "application/json",
-        responseSchema: toGeminiSchema(JSON_SCHEMA),
-      },
-    }),
-  }, "Gemini API");
+  let model = geminiResolvedModel || process.env.GEMINI_MODEL || GEMINI_DEFAULT_MODEL;
+  const body = JSON.stringify({
+    systemInstruction: { parts: [{ text: SYSTEM }] },
+    contents: [{ role: "user", parts: [{ text: prompt }] }],
+    generationConfig: {
+      temperature: 0.6,
+      responseMimeType: "application/json",
+      responseSchema: toGeminiSchema(JSON_SCHEMA),
+    },
+  });
+  const send = (m: string) =>
+    post(`${base}/v1beta/models/${m}:generateContent`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "x-goog-api-key": process.env.GEMINI_API_KEY! },
+      body,
+    }, "Gemini API");
+
+  let res = await send(model);
+  if (res.status === 404) {
+    // 모델이 종료됐거나 이름이 바뀐 경우 → 사용 가능한 모델을 찾아 한 번 더 시도
+    const errText = await apiErrorText(res);
+    const next = await findGeminiModel(base, errText, model);
+    if (!next) {
+      throw new CourseGenError("AI_API", `Gemini 모델 '${model}'을(를) 쓸 수 없어요: ${errText}. GEMINI_MODEL 환경변수로 모델 이름을 지정해 주세요.`, 502);
+    }
+    console.warn(`[generate-course] Gemini 모델 '${model}' 사용 불가 → '${next}'로 재시도`);
+    model = next;
+    res = await send(model);
+  }
   if (!res.ok) {
     const hint = res.status === 400 || res.status === 403 ? " GEMINI_API_KEY가 올바른지 확인해 주세요." : "";
-    throw new CourseGenError("AI_API", `Gemini API 오류 (${res.status}): ${(await apiErrorText(res)).replace(/[.\s]+$/, "")}.${hint}`, 502);
+    throw new CourseGenError("AI_API", `Gemini API 오류 (${res.status}, 모델 ${model}): ${(await apiErrorText(res)).replace(/[.\s]+$/, "")}.${hint}`, 502);
   }
+  geminiResolvedModel = model;
   const json = await res.json();
   const text = json?.candidates?.[0]?.content?.parts?.map((p: { text?: string }) => p.text ?? "").join("");
   if (!text) throw new CourseGenError("AI_API", "Gemini 응답이 비어 있어요 (안전 필터 또는 사용량 한도일 수 있어요)", 502);
