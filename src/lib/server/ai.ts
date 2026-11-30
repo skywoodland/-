@@ -4,16 +4,19 @@
  */
 import type { GenerateCourseRequest } from "@/lib/types";
 import type { KakaoPlace } from "./kakao";
+import { CourseGenError } from "./errors";
 
 export interface AiStop {
-  placeId: string;
+  /** 카카오 장소 id (목록에 있는 것만) */
+  id: string;
   fixed: boolean;
-  role: string;
-  stayMinutes: number;
+  /** 추천 방문 시간대 "HH:MM-HH:MM" (24시간제) */
+  recommendedTime: string;
+  /** 예비안 B~E 의 카카오 id 4개 */
   alternatives: string[];
 }
 export interface AiSummary {
-  placeId: string;
+  id: string;
   menu: string;
   strength: string;
   tip: string;
@@ -24,7 +27,25 @@ export interface AiCourse {
   summaries: AiSummary[];
 }
 
-export class AiError extends Error {}
+/** API 에러 본문에서 사람이 읽을 메시지만 꺼내기 */
+async function apiErrorText(res: Response) {
+  const body = await res.text().catch(() => "");
+  try {
+    const j = JSON.parse(body);
+    return String(j?.error?.message ?? j?.message ?? body).slice(0, 240);
+  } catch {
+    return body.slice(0, 240);
+  }
+}
+
+async function post(url: string, init: RequestInit, label: string): Promise<Response> {
+  try {
+    return await fetch(url, { ...init, signal: AbortSignal.timeout(50000) });
+  } catch (e) {
+    const timeout = e instanceof Error && e.name === "TimeoutError";
+    throw new CourseGenError("AI_API", timeout ? `${label} 응답이 50초 안에 오지 않았어요` : `${label}에 연결하지 못했어요`, 504, String(e));
+  }
+}
 
 export function aiProvider(): "gemini" | "openai" | null {
   const forced = process.env.AI_PROVIDER?.toLowerCase();
@@ -37,20 +58,21 @@ export function aiProvider(): "gemini" | "openai" | null {
 
 /* ------------------------------ 프롬프트 ------------------------------ */
 
-const SYSTEM = `너는 한국 여행·데이트 하루 코스를 짜는 '맘대로'의 코스 플래너야.
-반드시 사용자가 준 [후보 장소 목록] 안의 장소만 placeId로 골라야 하고, 목록에 없는 장소를 지어내면 안 돼.
-응답은 지정된 JSON 스키마 하나만 출력해. 설명 문장, 마크다운, 코드블록은 쓰지 마.`;
+const SYSTEM = `너는 한국 하루 코스를 짜는 '맘대로'의 코스 플래너야.
+절대 규칙: 반드시 사용자가 준 [실제 매장 목록]에 있는 id 중에서만 골라야 해.
+목록에 없는 매장, 목록에 없는 id, 지어낸 이름은 절대 쓰지 마. 이 규칙을 어기면 응답 전체가 버려져.
+응답은 지정된 JSON 하나만 출력하고, 설명·마크다운·코드블록은 쓰지 마.`;
 
 export function buildPrompt(
   req: GenerateCourseRequest,
   fixed: KakaoPlace[],
   candidates: KakaoPlace[],
   freeStops: number,
+  startHHMM: string,
 ) {
-  const line = (id: string, p: KakaoPlace) =>
-    `${id} | ${p.name} | ${p.categoryName} | ${p.address}`;
-  const fixedLines = fixed.map((p, i) => line(`F${i + 1}`, p)).join("\n") || "(없음)";
-  const candLines = candidates.map((p, i) => line(`P${String(i + 1).padStart(2, "0")}`, p)).join("\n");
+  const line = (p: KakaoPlace) => `${p.id} | ${p.name} | ${p.categoryName} | ${p.address}`;
+  const fixedLines = fixed.map(line).join("\n") || "(없음)";
+  const candLines = candidates.map(line).join("\n");
 
   return `[사용자 조건]
 - 프로필: ${req.profileName}
@@ -58,30 +80,28 @@ export function buildPrompt(
 - 코스 제목: ${req.title}
 - 지역: ${req.region}
 - 요일: ${req.day}요일
-- 시간대: ${req.timeSlot}
+- 시간대: ${req.timeSlot} (첫 장소는 ${startHHMM}에 시작)
 
-[필수 방문 장소 (반드시 포함, fixed=true)]
+[필수 방문 장소] (id | 이름 | 카테고리 | 주소) — 모두 fixed=true로 반드시 포함
 ${fixedLines}
 
-[후보 장소 목록] (placeId | 이름 | 카테고리 | 주소)
+[실제 매장 목록] (id | 이름 | 카테고리 | 주소) — 카카오맵에서 검색한 실제 매장
 ${candLines}
 
-[해야 할 일]
-1. 후보 목록에서 시간대와 취향 카드에 가장 잘 맞는 장소 ${freeStops}곳을 골라 A안을 만들어.
-   필수 방문 장소(F로 시작하는 placeId)는 모두 fixed=true인 stop으로 넣고, 동선이 자연스러운 위치에 배치해.
-   stops 배열은 실제 방문 순서대로 정렬해. 식사 시간(점심 12~13시, 저녁 18~19시)에는 식당을 배치해.
-2. 동선: 주소와 위치가 가까운 곳끼리 이어서 이동이 짧게 만들어.
-3. 요일: 카카오 데이터에는 영업시간이 없어. ${req.day}요일에 흔히 쉬는 곳(예: 국공립 박물관·미술관 월요일 휴관, 월요일 휴무가 많은 소규모 가게)은 피하고,
-   확실하지 않은 곳은 tip에 "방문 전 영업일을 확인하세요"를 넣어.
-4. fixed=false인 각 stop마다 같은 역할(식사/카페/놀거리/술집 등)로 대체 가능한 예비안 4곳(B, C, D, E)을 alternatives에 placeId로 넣어.
-   fixed=true인 stop의 alternatives는 빈 배열로 둬.
-   A안과 모든 예비안을 통틀어 같은 placeId가 두 번 나오면 안 돼.
-5. stayMinutes: 그 장소에 머무를 시간(30~180분, 10분 단위).
-6. summaries: stops에 쓴 모든 장소(A안, 예비안, 필수 장소 전부)마다 하나씩, 자연스러운 한국어 존댓말 한 문장씩 작성해.
-   - menu: 대표 메뉴나 즐길 거리. 이름·카테고리로 추정하는 것이니 단정하지 말고 "~가 주력인 곳이에요"처럼 써.
-   - strength: 이 코스와 취향에 맞는 핵심 장점.
-   - tip: 방문 팁 (추천 시간대, 웨이팅, 예약, 휴무 확인 등).
-7. courseSummary: 코스 전체를 한 문장으로 소개.`;
+[할 일]
+1. 반드시 제공된 리스트의 id 중에서만 A안 ${freeStops}곳(fixed=false)을 골라. 리스트에 없는 매장은 절대 지어내지 마.
+   필수 방문 장소는 fixed=true인 stop으로 넣고, 동선이 자연스러운 자리에 배치해.
+   stops는 방문 순서대로 정렬하고, 주소가 가까운 곳끼리 이어서 이동을 짧게 해.
+   점심(12~13시)·저녁(18~19시) 시간에는 음식점을 배치하고, 취향 카드에 맞는 곳을 우선해.
+2. recommendedTime: 그 장소의 추천 방문 시간대를 "HH:MM-HH:MM"(24시간제)로. 장소 사이 이동 20분을 비워 두고, 한 곳에 30~180분.
+3. 요일: 영업시간 데이터는 없으니 ${req.day}요일에 흔히 쉬는 곳(예: 국공립 박물관·미술관 월요일 휴관)은 피하고, 애매하면 tip에 "방문 전 영업일을 확인하세요"를 넣어.
+4. alternatives: fixed=false인 stop마다 같은 역할(식사/카페/놀거리/술집)로 바꿔 갈 수 있는 예비안 B~E 4곳의 id. 반드시 리스트의 id 중에서만.
+   fixed=true인 stop은 빈 배열. A안과 모든 예비안을 통틀어 같은 id는 한 번만.
+5. summaries: stops와 alternatives에 쓴 모든 id마다 하나씩, 자연스러운 한국어 존댓말 한 문장씩.
+   - menu: 대표 메뉴나 즐길 거리 (이름·카테고리로 추정하는 것이니 "~가 주력인 곳이에요"처럼 단정하지 말 것)
+   - strength: 이 사용자 취향에 맞는 핵심 장점
+   - tip: 방문 팁 (추천 시간, 웨이팅, 예약, 휴무 확인 등)
+6. courseSummary: 코스 전체를 한 문장으로 소개.`;
 }
 
 /* ------------------------------ 스키마 ------------------------------ */
@@ -99,12 +119,11 @@ const JSON_SCHEMA = {
       items: {
         type: "object",
         additionalProperties: false,
-        required: ["placeId", "fixed", "role", "stayMinutes", "alternatives"],
+        required: ["id", "fixed", "recommendedTime", "alternatives"],
         properties: {
-          placeId: S("string"),
+          id: S("string"),
           fixed: S("boolean"),
-          role: S("string"),
-          stayMinutes: S("integer"),
+          recommendedTime: S("string"),
           alternatives: S("array", { items: S("string") }),
         },
       },
@@ -113,8 +132,8 @@ const JSON_SCHEMA = {
       items: {
         type: "object",
         additionalProperties: false,
-        required: ["placeId", "menu", "strength", "tip"],
-        properties: { placeId: S("string"), menu: S("string"), strength: S("string"), tip: S("string") },
+        required: ["id", "menu", "strength", "tip"],
+        properties: { id: S("string"), menu: S("string"), strength: S("string"), tip: S("string") },
       },
     }),
   },
@@ -141,7 +160,7 @@ function toGeminiSchema(s: Record<string, unknown>): Record<string, unknown> {
 async function callGemini(prompt: string): Promise<string> {
   const base = process.env.GEMINI_BASE_URL || "https://generativelanguage.googleapis.com";
   const model = process.env.GEMINI_MODEL || "gemini-2.5-flash";
-  const res = await fetch(`${base}/v1beta/models/${model}:generateContent`, {
+  const res = await post(`${base}/v1beta/models/${model}:generateContent`, {
     method: "POST",
     headers: { "Content-Type": "application/json", "x-goog-api-key": process.env.GEMINI_API_KEY! },
     body: JSON.stringify({
@@ -153,19 +172,21 @@ async function callGemini(prompt: string): Promise<string> {
         responseSchema: toGeminiSchema(JSON_SCHEMA),
       },
     }),
-    signal: AbortSignal.timeout(50000),
-  });
-  if (!res.ok) throw new AiError(`Gemini API 오류 (${res.status}): ${(await res.text()).slice(0, 200)}`);
+  }, "Gemini API");
+  if (!res.ok) {
+    const hint = res.status === 400 || res.status === 403 ? " GEMINI_API_KEY가 올바른지 확인해 주세요." : "";
+    throw new CourseGenError("AI_API", `Gemini API 오류 (${res.status}): ${(await apiErrorText(res)).replace(/[.\s]+$/, "")}.${hint}`, 502);
+  }
   const json = await res.json();
   const text = json?.candidates?.[0]?.content?.parts?.map((p: { text?: string }) => p.text ?? "").join("");
-  if (!text) throw new AiError("Gemini 응답이 비어 있어요");
+  if (!text) throw new CourseGenError("AI_API", "Gemini 응답이 비어 있어요 (안전 필터 또는 사용량 한도일 수 있어요)", 502);
   return text;
 }
 
 async function callOpenAI(prompt: string): Promise<string> {
   const base = process.env.OPENAI_BASE_URL || "https://api.openai.com";
   const model = process.env.OPENAI_MODEL || "gpt-4.1-mini";
-  const res = await fetch(`${base}/v1/chat/completions`, {
+  const res = await post(`${base}/v1/chat/completions`, {
     method: "POST",
     headers: { "Content-Type": "application/json", Authorization: `Bearer ${process.env.OPENAI_API_KEY}` },
     body: JSON.stringify({
@@ -177,12 +198,14 @@ async function callOpenAI(prompt: string): Promise<string> {
       ],
       response_format: { type: "json_schema", json_schema: { name: "course", strict: true, schema: JSON_SCHEMA } },
     }),
-    signal: AbortSignal.timeout(50000),
-  });
-  if (!res.ok) throw new AiError(`OpenAI API 오류 (${res.status}): ${(await res.text()).slice(0, 200)}`);
+  }, "OpenAI API");
+  if (!res.ok) {
+    const hint = res.status === 401 ? " OPENAI_API_KEY가 올바른지 확인해 주세요." : "";
+    throw new CourseGenError("AI_API", `OpenAI API 오류 (${res.status}): ${(await apiErrorText(res)).replace(/[.\s]+$/, "")}.${hint}`, 502);
+  }
   const json = await res.json();
   const text = json?.choices?.[0]?.message?.content;
-  if (!text) throw new AiError("OpenAI 응답이 비어 있어요");
+  if (!text) throw new CourseGenError("AI_API", "OpenAI 응답이 비어 있어요", 502);
   return text;
 }
 
@@ -192,22 +215,22 @@ function parse(text: string): AiCourse {
   try {
     data = JSON.parse(cleaned);
   } catch {
-    throw new AiError("AI 응답이 JSON 형식이 아니에요");
+    throw new CourseGenError("AI_FORMAT", "AI 응답이 JSON 형식이 아니에요", 502);
   }
   const d = data as Partial<AiCourse>;
-  if (!Array.isArray(d.stops) || !Array.isArray(d.summaries)) throw new AiError("AI 응답에 stops/summaries 가 없어요");
+  if (!Array.isArray(d.stops) || !Array.isArray(d.summaries)) throw new CourseGenError("AI_FORMAT", "AI 응답에 stops/summaries가 없어요", 502);
   return { courseSummary: String(d.courseSummary ?? ""), stops: d.stops, summaries: d.summaries };
 }
 
 export async function askCourse(prompt: string): Promise<AiCourse> {
   const provider = aiProvider();
-  if (!provider) throw new AiError("GEMINI_API_KEY 또는 OPENAI_API_KEY 가 없어요");
+  if (!provider) throw new CourseGenError("MISSING_KEYS", "GEMINI_API_KEY 또는 OPENAI_API_KEY가 설정되지 않았어요", 500);
   const call = provider === "gemini" ? callGemini : callOpenAI;
   // JSON이 깨진 경우 1회 재시도
   try {
     return parse(await call(prompt));
   } catch (e) {
-    if (e instanceof AiError && e.message.includes("JSON")) return parse(await call(prompt));
+    if (e instanceof CourseGenError && e.code === "AI_FORMAT") return parse(await call(prompt));
     throw e;
   }
 }

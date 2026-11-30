@@ -15,6 +15,8 @@ interface Toast {
 interface Generation {
   status: "idle" | "pending" | "done" | "error";
   courseId?: string;
+  /** 실패 사유 (서버가 알려 준 그대로) */
+  error?: string;
   notify: boolean;
 }
 
@@ -166,19 +168,20 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify(req),
         });
-        const data = (await res.json()) as GenerateCourseResponse & { error?: string };
-        if (!res.ok || !data.course) throw new Error(data.error || "코스를 만들지 못했어요");
+        const data = (await res.json().catch(() => ({}))) as Partial<GenerateCourseResponse> & { error?: string };
+        if (!res.ok || !data.course) throw new Error(data.error || `코스를 만들지 못했어요 (HTTP ${res.status})`);
         // 너무 빨리 끝나도 생성 모달·배너 흐름이 보이도록 최소 3초
         const wait = MIN_GENERATE_MS - (Date.now() - started);
         if (wait > 0) await new Promise((r) => setTimeout(r, wait));
-        setMyCourses((list) => [data.course, ...list]);
-        setGeneration((g) => ({ ...g, status: "done", courseId: data.course.id }));
-        if (data.notice) toast(data.notice);
-        return data.course;
+        const course = data.course;
+        setMyCourses((list) => [course, ...list]);
+        setGeneration((g) => ({ ...g, status: "done", courseId: course.id }));
+        return course;
       } catch (e) {
-        setGeneration((g) => ({ status: "error", notify: g.notify }));
-        toast(e instanceof Error ? e.message : "코스를 만들지 못했어요. 다시 시도해 주세요");
-        throw e;
+        const message =
+          e instanceof TypeError ? "서버에 연결하지 못했어요. 인터넷 연결을 확인해 주세요" : e instanceof Error ? e.message : String(e);
+        setGeneration((g) => ({ status: "error", notify: g.notify, error: message }));
+        throw new Error(message);
       }
     },
     clearGeneration: () => setGeneration((g) => ({ status: "idle", notify: g.notify })),

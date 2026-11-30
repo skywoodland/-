@@ -2,24 +2,26 @@
  * 카카오 로컬 API (키워드로 장소 검색)
  * https://developers.kakao.com/docs/latest/ko/local/dev-guide#search-by-keyword
  * 서버 전용 모듈입니다. 클라이언트 컴포넌트에서 import 하지 마세요.
+ *
+ * 여기서 모은 '실제 매장 목록'만 AI에게 넘기고, AI는 이 목록의 id 중에서만 고릅니다.
  */
+import { CourseGenError } from "./errors";
 
 const BASE = process.env.KAKAO_LOCAL_BASE_URL || "https://dapi.kakao.com";
 
 export type Bucket = "food" | "cafe" | "play";
 
 export interface KakaoPlace {
+  /** 카카오 장소 id (AI가 고르는 기준) */
   id: string;
-  name: string;
-  /** 예: "음식점 > 한식 > 국밥" */
-  categoryName: string;
-  /** 예: FD6(음식점), CE7(카페), AT4(관광명소), CT1(문화시설) */
-  groupCode: string;
-  address: string;
+  name: string; // place_name
+  categoryName: string; // category_name, 예: "음식점 > 한식 > 국밥"
+  groupCode: string; // category_group_code, 예: FD6 / CE7 / AT4 / CT1
+  address: string; // road_address_name (없으면 address_name)
   phone: string;
-  x: number;
-  y: number;
-  url: string;
+  x: number; // 경도
+  y: number; // 위도
+  url: string; // place_url
   bucket: Bucket;
 }
 
@@ -36,8 +38,6 @@ interface KakaoDoc {
   place_url: string;
 }
 
-export class KakaoError extends Error {}
-
 function bucketOf(groupCode: string, categoryName: string): Bucket {
   if (groupCode === "CE7" || /카페|디저트|제과|베이커리/.test(categoryName)) return "cafe";
   if (groupCode === "FD6" || categoryName.startsWith("음식점")) return "food";
@@ -46,7 +46,7 @@ function bucketOf(groupCode: string, categoryName: string): Bucket {
 
 function toPlace(d: KakaoDoc): KakaoPlace {
   return {
-    id: d.id,
+    id: String(d.id),
     name: d.place_name,
     categoryName: d.category_name,
     groupCode: d.category_group_code,
@@ -62,51 +62,104 @@ function toPlace(d: KakaoDoc): KakaoPlace {
 async function keyword(
   key: string,
   query: string,
-  opts: { size?: number; x?: number; y?: number; radius?: number } = {},
+  opts: { size?: number; page?: number; x?: number; y?: number; radius?: number } = {},
 ): Promise<KakaoPlace[]> {
-  const params = new URLSearchParams({ query, size: String(opts.size ?? 15) });
+  const params = new URLSearchParams({ query, size: String(opts.size ?? 15), page: String(opts.page ?? 1) });
   if (opts.x && opts.y) {
     params.set("x", String(opts.x));
     params.set("y", String(opts.y));
     params.set("radius", String(opts.radius ?? 3000));
   }
-  const res = await fetch(`${BASE}/v2/local/search/keyword.json?${params}`, {
-    headers: { Authorization: `KakaoAK ${key}` },
-    signal: AbortSignal.timeout(8000),
-    cache: "no-store",
-  });
-  if (res.status === 401 || res.status === 403) throw new KakaoError("카카오 REST API 키가 올바르지 않거나 로컬 API 권한이 없어요");
-  if (!res.ok) throw new KakaoError(`카카오 로컬 API 오류 (${res.status})`);
+  let res: Response;
+  try {
+    res = await fetch(`${BASE}/v2/local/search/keyword.json?${params}`, {
+      headers: { Authorization: `KakaoAK ${key}` },
+      signal: AbortSignal.timeout(8000),
+      cache: "no-store",
+    });
+  } catch (e) {
+    throw new CourseGenError("KAKAO_API", `카카오 로컬 API에 연결하지 못했어요 ('${query}' 검색)`, 502, String(e));
+  }
+  if (!res.ok) {
+    const body = await res.text().catch(() => "");
+    let msg = "";
+    try {
+      const j = JSON.parse(body);
+      msg = j.message || j.msg || j.errorType || "";
+    } catch {}
+    if (res.status === 401 || res.status === 403) {
+      throw new CourseGenError(
+        "KAKAO_AUTH",
+        `카카오 로컬 API 인증 실패 (${res.status}). KAKAO_REST_API_KEY가 REST API 키가 맞는지, 앱에서 '카카오맵' 사용 설정이 켜져 있는지 확인해 주세요.${msg ? ` [카카오: ${msg}]` : ""}`,
+        502,
+      );
+    }
+    throw new CourseGenError("KAKAO_API", `카카오 로컬 API 오류 (${res.status}) '${query}' 검색${msg ? `: ${msg}` : ""}`, 502);
+  }
   const json = (await res.json()) as { documents?: KakaoDoc[] };
   return (json.documents ?? []).map(toPlace);
 }
 
-/** 취향 카드 → 추가 검색 키워드 */
-const TASTE_QUERIES: Record<string, string[]> = {
-  "감성 카페": ["감성카페"],
-  "디저트 투어": ["디저트"],
-  "로컬 맛집": ["노포 맛집"],
-  "느긋한 산책": ["공원", "산책로"],
-  "전시·문화": ["전시", "미술관"],
-  "사진 명소": ["포토스팟"],
-  "분위기 좋은 술집": ["와인바", "이자카야"],
-  "소품·쇼핑": ["소품샵"],
-  "조용한 곳": ["북카페"],
-  "체험·액티비티": ["공방 체험"],
-  "반려견 동반": ["애견동반"],
-  "부모님과 편하게": ["한정식"],
+/* --------------------- 취향 카드 → 카테고리별 검색어 --------------------- */
+
+const FOOD_WORDS: Record<string, string> = {
+  "로컬 맛집": "노포 맛집",
+  "부모님과 편하게": "한정식",
+  "반려견 동반": "애견동반 식당",
+};
+const CAFE_WORDS: Record<string, string> = {
+  "감성 카페": "감성카페",
+  "디저트 투어": "디저트카페",
+  "조용한 곳": "북카페",
+  "반려견 동반": "애견동반 카페",
+};
+const PLAY_WORDS: Record<string, string> = {
+  "전시·문화": "전시",
+  "소품·쇼핑": "소품샵",
+  "느긋한 산책": "산책 공원",
+  "체험·액티비티": "공방 체험",
+  "사진 명소": "포토스팟",
+};
+const DRINK_WORDS: Record<string, string> = {
+  "분위기 좋은 술집": "와인바",
 };
 
-export interface CollectResult {
-  fixed: KakaoPlace[];
-  /** 고정 장소를 뺀 후보 (최대 30곳) */
-  candidates: KakaoPlace[];
-  unresolvedMustVisit: string[];
+const pick = (cards: string[], table: Record<string, string>, fallback: string) =>
+  cards.map((c) => table[c]).find(Boolean) ?? fallback;
+
+export interface CategoryQuery {
+  label: string; // 음식 / 카페 / 놀거리 / 술집
+  keyword: string;
 }
 
+/** 지역 + 취향 카드로 카테고리별 검색어 3~4개를 만듭니다 */
+export function buildCategoryQueries(region: string, tasteCards: string[], timeSlot: string): CategoryQuery[] {
+  const qs: CategoryQuery[] = [
+    { label: "음식", keyword: `${region} ${pick(tasteCards, FOOD_WORDS, "맛집")}` },
+    { label: "카페", keyword: `${region} ${pick(tasteCards, CAFE_WORDS, "카페")}` },
+    { label: "놀거리", keyword: `${region} ${pick(tasteCards, PLAY_WORDS, "가볼만한곳")}` },
+  ];
+  const wantsDrink = tasteCards.some((c) => DRINK_WORDS[c]) || timeSlot === "저녁" || timeSlot === "하루 종일";
+  if (wantsDrink) qs.push({ label: "술집", keyword: `${region} ${pick(tasteCards, DRINK_WORDS, "술집")}` });
+  return qs;
+}
+
+export interface CollectResult {
+  /** 필수 방문 장소 (카카오에서 찾은 실제 매장) */
+  fixed: KakaoPlace[];
+  /** 고정 장소를 뺀 실제 매장 후보 (최대 30곳) */
+  candidates: KakaoPlace[];
+  unresolvedMustVisit: string[];
+  queries: string[];
+}
+
+const TARGET = 30;
+const MIN_CANDIDATES = 12;
+
 /**
- * 지역의 실제 식당·카페·놀거리를 25~30곳 모읍니다.
- * 필수 방문 장소는 먼저 검색해 고정합니다.
+ * 1) 필수 방문 장소를 먼저 검색해 고정
+ * 2) 취향 카드 기반 카테고리별 3~4회 검색 (필수 장소/지역 중심 반경 4km)
+ * 3) 중복 제거 후 카테고리를 고르게 섞어 25~30곳
  */
 export async function collectPlaces(input: {
   region: string;
@@ -115,10 +168,10 @@ export async function collectPlaces(input: {
   mustVisit: string[];
 }): Promise<CollectResult> {
   const key = process.env.KAKAO_REST_API_KEY;
-  if (!key) throw new KakaoError("KAKAO_REST_API_KEY 가 없어요");
+  if (!key) throw new CourseGenError("MISSING_KEYS", "KAKAO_REST_API_KEY가 설정되지 않았어요", 500);
   const { region } = input;
 
-  // 1) 필수 방문 장소 우선 검색
+  // 1) 필수 방문 장소
   const fixed: KakaoPlace[] = [];
   const unresolvedMustVisit: string[] = [];
   for (const name of input.mustVisit) {
@@ -127,47 +180,47 @@ export async function collectPlaces(input: {
     else if (!hit) unresolvedMustVisit.push(name);
   }
 
-  // 2) 지역 중심 좌표 (필수 장소가 있으면 그 근처를 중심으로)
+  // 지역 중심 (필수 장소가 있으면 그 근처)
   const center = fixed[0] ?? (await keyword(key, region, { size: 1 }))[0];
   const near = center ? { x: center.x, y: center.y, radius: 4000 } : {};
 
-  // 3) 기본 + 취향 기반 키워드
-  const queries: [string, number][] = [
-    ["맛집", 15],
-    ["카페", 15],
-    ["가볼만한곳", 15],
-    ["놀거리", 10],
-  ];
-  if (input.timeSlot === "저녁" || input.timeSlot === "하루 종일") queries.push(["술집", 10]);
-  for (const card of input.tasteCards) for (const q of TASTE_QUERIES[card] ?? []) queries.push([q, 10]);
+  // 2) 카테고리별 검색 (3~4회)
+  const queries = buildCategoryQueries(region, input.tasteCards, input.timeSlot);
+  const lists = await Promise.all(queries.map((q) => keyword(key, q.keyword, { size: 15, ...near })));
 
-  const results = await Promise.allSettled(
-    queries.map(([q, size]) => keyword(key, `${region} ${q}`, { size, ...near })),
-  );
-  const firstError = results.find((r) => r.status === "rejected");
-  const lists = results.flatMap((r) => (r.status === "fulfilled" ? [r.value] : []));
-  if (!lists.length && firstError?.status === "rejected") throw firstError.reason;
-
-  // 4) 중복 제거 후 카테고리별로 고르게 (맛집·카페·놀거리 각 최대 10곳)
+  // 3) 중복 제거 + 카테고리 고르게 섞기 (라운드 로빈)
   const seen = new Set(fixed.map((f) => f.id));
-  const byBucket: Record<Bucket, KakaoPlace[]> = { food: [], cafe: [], play: [] };
-  const maxLen = Math.max(...lists.map((l) => l.length), 0);
-  for (let i = 0; i < maxLen; i++) {
+  const candidates: KakaoPlace[] = [];
+  const maxLen = Math.max(0, ...lists.map((l) => l.length));
+  for (let i = 0; i < maxLen && candidates.length < TARGET; i++) {
     for (const list of lists) {
       const p = list[i];
-      if (!p || seen.has(p.id)) continue;
+      if (!p || seen.has(p.id) || !Number.isFinite(p.x) || !Number.isFinite(p.y)) continue;
       seen.add(p.id);
-      byBucket[p.bucket].push(p);
+      candidates.push(p);
+      if (candidates.length >= TARGET) break;
     }
   }
-  const take = (b: Bucket, n: number) => byBucket[b].splice(0, n);
-  const candidates = [...take("food", 10), ...take("cafe", 10), ...take("play", 10)];
-  // 한쪽이 부족하면 남은 것으로 30곳까지 채움
-  const rest = [...byBucket.food, ...byBucket.cafe, ...byBucket.play];
-  while (candidates.length < 30 && rest.length) candidates.push(rest.shift()!);
 
-  if (candidates.length < 8) {
-    throw new KakaoError(`'${region}' 주변에서 찾은 장소가 너무 적어요 (${candidates.length}곳). 지역 이름을 더 구체적으로 입력해 주세요`);
+  // 25곳이 안 되면 기본 검색어로 한 번 더 채우기
+  if (candidates.length < 25) {
+    const more = await Promise.all(
+      [`${region} 맛집`, `${region} 카페`, `${region} 가볼만한곳`].map((q) => keyword(key, q, { size: 15, page: 1, ...near })),
+    );
+    for (const p of more.flat()) {
+      if (candidates.length >= TARGET) break;
+      if (seen.has(p.id)) continue;
+      seen.add(p.id);
+      candidates.push(p);
+    }
   }
-  return { fixed, candidates, unresolvedMustVisit };
+
+  if (candidates.length < MIN_CANDIDATES) {
+    throw new CourseGenError(
+      "KAKAO_TOO_FEW",
+      `'${region}' 주변에서 찾은 실제 매장이 ${candidates.length}곳뿐이라 코스를 만들 수 없어요. 지역 이름을 더 구체적으로(예: 성수동, 해운대) 입력해 주세요`,
+      422,
+    );
+  }
+  return { fixed, candidates, unresolvedMustVisit, queries: queries.map((q) => q.keyword) };
 }

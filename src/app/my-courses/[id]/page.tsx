@@ -236,6 +236,7 @@ function Editor({ course }: { course: MyCourse }) {
             <MockPhoto place={detailPlace} className="aspect-[16/9] rounded-2xl" emojiSize="text-6xl" />
             <p className="mt-4 text-xs font-semibold text-primary">
               {formatMin(times[detailIdx])} · {detailPlace.category}
+              {detailPlace.bestTime && <span className="ml-1 font-normal text-gray-400">· AI 추천 {detailPlace.bestTime}</span>}
             </p>
             <h3 className="mt-0.5 text-xl font-bold">{detailPlace.name}</h3>
             <div className="mt-4 rounded-2xl bg-gray-50 p-4">
@@ -293,9 +294,10 @@ function Editor({ course }: { course: MyCourse }) {
             )}
             <div className="mt-4 flex gap-2">
               <a
-                href={`https://map.naver.com/p/search/${encodeURIComponent(
-                  detailPlace.address ? `${detailPlace.address.split(" ").slice(0, 2).join(" ")} ${detailPlace.name}` : detailPlace.name,
-                )}`}
+                href={
+                  detailPlace.naverUrl ??
+                  `https://map.naver.com/p/search/${encodeURIComponent(detailPlace.name)}`
+                }
                 target="_blank"
                 rel="noreferrer"
                 className="flex h-12 flex-1 items-center justify-center gap-1.5 rounded-xl bg-[#03C75A] font-semibold text-white"

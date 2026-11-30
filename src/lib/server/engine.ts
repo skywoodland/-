@@ -3,7 +3,8 @@
  */
 import { TIME_SLOTS } from "@/lib/mock";
 import type { EditorStop, GenerateCourseRequest, MyCourse, Place } from "@/lib/types";
-import { askCourse, buildPrompt, type AiSummary } from "./ai";
+import { aiProvider, askCourse, buildPrompt, type AiSummary } from "./ai";
+import { CourseGenError } from "./errors";
 import { collectPlaces, type Bucket, type KakaoPlace } from "./kakao";
 import { lookupHours, mapLimit, placesEnabled, type PlaceHours } from "./places";
 import { openStatus } from "@/lib/hours";
@@ -49,8 +50,10 @@ function hueOf(id: string) {
   return h;
 }
 
-function toPlace(k: KakaoPlace, s?: AiSummary): Place {
+/** 카카오 실제 데이터 → 화면용 Place. 이름·좌표·주소·링크는 전부 카카오 값만 씁니다. */
+function toPlace(k: KakaoPlace, s?: AiSummary, bestTime?: string): Place {
   const shortCat = k.categoryName.split(">").pop()?.trim() || k.categoryName;
+  const area = k.address.split(" ").slice(0, 2).join(" ");
   return {
     id: `kakao-${k.id}`,
     name: k.name,
@@ -58,7 +61,7 @@ function toPlace(k: KakaoPlace, s?: AiSummary): Place {
     emoji: emojiOf(k.categoryName, k.bucket),
     hue: hueOf(k.id),
     summary: [
-      s?.menu?.trim() || `${shortCat} 장소예요`,
+      s?.menu?.trim() || `${shortCat} 매장이에요`,
       s?.strength?.trim() || "코스 동선에 잘 맞는 곳이에요",
       s?.tip?.trim() || "방문 전 영업시간을 한 번 더 확인해 주세요",
     ],
@@ -70,47 +73,76 @@ function toPlace(k: KakaoPlace, s?: AiSummary): Place {
     x: k.x,
     y: k.y,
     url: k.url,
+    naverUrl: `https://map.naver.com/p/search/${encodeURIComponent(`${area} ${k.name}`)}`,
+    bestTime,
   };
 }
 
-const clampStay = (n: unknown) => {
-  const v = Math.round((Number(n) || 60) / 10) * 10;
+/** "12:00-13:10" → 70분 (형식이 틀리면 undefined) */
+function minutesOf(range: string | undefined) {
+  const m = range?.match(/(\d{1,2}):(\d{2})\s*[-~–]\s*(\d{1,2}):(\d{2})/);
+  if (!m) return undefined;
+  let d = +m[3] * 60 + +m[4] - (+m[1] * 60 + +m[2]);
+  if (d <= 0) d += 1440;
+  return d;
+}
+
+const clampStay = (n: number | undefined) => {
+  const v = Math.round((n ?? 60) / 10) * 10;
   return Math.min(180, Math.max(30, v));
 };
+
+const hhmm = (min: number) => `${String(Math.floor(min / 60)).padStart(2, "0")}:${String(min % 60).padStart(2, "0")}`;
 
 export async function generateRealCourse(req: GenerateCourseRequest): Promise<{ course: MyCourse; notices: string[] }> {
   const notices: string[] = [];
   const ts = TIME_SLOTS.find((t) => t.label === req.timeSlot) ?? TIME_SLOTS[3];
 
-  // 1) 실제 장소 수집
+  // 키 확인 (빠진 키를 한 번에 알려 줌)
+  const missing = [
+    !process.env.KAKAO_REST_API_KEY && "KAKAO_REST_API_KEY",
+    !aiProvider() && "GEMINI_API_KEY(또는 OPENAI_API_KEY)",
+  ].filter(Boolean) as string[];
+  if (missing.length) {
+    throw new CourseGenError("MISSING_KEYS", `서버에 ${missing.join(", ")}가 설정되지 않았어요`, 500);
+  }
+
+  // 1) 카카오 로컬 API로 실제 매장 수집
   const { fixed, candidates, unresolvedMustVisit } = await collectPlaces(req);
   if (unresolvedMustVisit.length) notices.push(`'${unresolvedMustVisit.join("', '")}'은(는) 카카오맵에서 찾지 못해 빠졌어요`);
 
-  // 2) AI 선정 — A안 3~4곳(시간대 기준), 필수 장소는 추가로 포함
+  // 2) AI는 이 목록의 id 중에서만 선택
   const freeStops = Math.max(2, ts.slots.length - Math.min(fixed.length, 1));
-  const ai = await askCourse(buildPrompt(req, fixed, candidates, freeStops));
+  const ai = await askCourse(buildPrompt(req, fixed, candidates, freeStops, hhmm(ts.start)));
 
-  // 3) 검증·보정: 목록에 있는 placeId만, 중복 없이, 예비안은 4곳 채우기
-  const idMap = new Map<string, KakaoPlace>();
-  fixed.forEach((p, i) => idMap.set(`F${i + 1}`, p));
-  candidates.forEach((p, i) => idMap.set(`P${String(i + 1).padStart(2, "0")}`, p));
-  const summaryMap = new Map(ai.summaries.map((s) => [String(s.placeId).trim(), s]));
-  const summaryOf = (k: KakaoPlace) => {
-    for (const [pid, p] of idMap) if (p === k) return summaryMap.get(pid);
+  // 3) 서버에서 id → 실제 데이터 매핑. 목록에 없는 id는 전부 버림 (가짜 매장 차단)
+  const byId = new Map<string, KakaoPlace>([...fixed, ...candidates].map((p) => [p.id, p]));
+  const fixedIds = new Set(fixed.map((f) => f.id));
+  const norm = (v: unknown) => String(v ?? "").trim();
+  const summaryMap = new Map(ai.summaries.map((s) => [norm(s.id), s]));
+  const summaryOf = (k: KakaoPlace) => summaryMap.get(k.id);
+
+  let unknownIds = 0;
+  const known = (id: string) => {
+    if (byId.has(id)) return true;
+    unknownIds++;
+    return false;
   };
 
-  const used = new Set<string>(); // kakao id
+  const used = new Set<string>();
   const stops: EditorStop[] = [];
   let repaired = 0;
 
   for (const s of ai.stops) {
-    const main = idMap.get(String(s.placeId).trim());
-    const isFixed = !!main && fixed.includes(main);
+    const id = norm(s.id);
+    const main = known(id) ? byId.get(id)! : undefined;
+    const isFixed = !!main && fixedIds.has(main.id);
+    const altIds = (Array.isArray(s.alternatives) ? s.alternatives : []).map(norm);
+    const alts = altIds
+      .filter(known)
+      .map((x) => byId.get(x)!)
+      .filter((p, i, arr) => !fixedIds.has(p.id) && !used.has(p.id) && arr.findIndex((q) => q.id === p.id) === i);
     let a = main && !used.has(main.id) ? main : undefined;
-    const altIds = (Array.isArray(s.alternatives) ? s.alternatives : []).map((x) => String(x).trim());
-    let alts = altIds
-      .map((id) => idMap.get(id))
-      .filter((p): p is KakaoPlace => !!p && !fixed.includes(p) && !used.has(p.id));
     if (!a) {
       if (isFixed || !alts.length) {
         repaired++;
@@ -120,21 +152,23 @@ export async function generateRealCourse(req: GenerateCourseRequest): Promise<{ 
       repaired++;
     }
     used.add(a.id);
+    const duration = clampStay(minutesOf(s.recommendedTime));
+    const best = norm(s.recommendedTime) || undefined;
     if (isFixed) {
-      stops.push({ key: a.id, options: [toPlace(a, summaryOf(a))], selected: 0, duration: clampStay(s.stayMinutes), fixed: true });
+      stops.push({ key: a.id, options: [toPlace(a, summaryOf(a), best)], selected: 0, duration, fixed: true });
       continue;
     }
-    alts = alts.filter((p, i, arr) => p.id !== a!.id && arr.findIndex((q) => q.id === p.id) === i).slice(0, 4);
-    alts.forEach((p) => used.add(p.id));
+    const picked = alts.filter((p) => p.id !== a!.id).slice(0, 4);
+    picked.forEach((p) => used.add(p.id));
     stops.push({
       key: a.id,
-      options: [a, ...alts].map((p) => toPlace(p, summaryOf(p))),
+      options: [toPlace(a, summaryOf(a), best), ...picked.map((p) => toPlace(p, summaryOf(p)))],
       selected: 0,
-      duration: clampStay(s.stayMinutes),
+      duration,
     });
   }
 
-  // 필수 장소가 빠졌다면 두 번째 자리에 넣기
+  // AI가 필수 장소를 빠뜨렸다면 두 번째 자리에 넣기
   for (const f of fixed) {
     if (used.has(f.id)) continue;
     used.add(f.id);
@@ -144,11 +178,10 @@ export async function generateRealCourse(req: GenerateCourseRequest): Promise<{ 
     });
   }
 
-  // 예비안이 4곳 미만이면 같은 종류의 남은 후보로 채우기
+  // 예비안이 4곳 미만이면 같은 카테고리의 남은 '실제 매장'으로 채우기
   for (const st of stops) {
     if (st.fixed) continue;
-    const aKakao = candidates.find((c) => `kakao-${c.id}` === st.options[0].id);
-    const want = aKakao?.bucket;
+    const want = byId.get(st.options[0].id.replace(/^kakao-/, ""))?.bucket;
     const pool = [...candidates.filter((c) => c.bucket === want), ...candidates.filter((c) => c.bucket !== want)];
     while (st.options.length < 5) {
       const next = pool.find((c) => !used.has(c.id));
@@ -159,14 +192,21 @@ export async function generateRealCourse(req: GenerateCourseRequest): Promise<{ 
     }
   }
 
-  if (stops.filter((s) => !s.fixed).length < 2) throw new Error("AI가 고른 장소가 너무 적어요");
+  if (unknownIds) console.warn(`[generate-course] 목록에 없는 id ${unknownIds}개를 버렸어요`);
+  if (repaired) console.warn(`[generate-course] AI 응답 보정 ${repaired}건`);
+  if (stops.filter((s) => !s.fixed).length < 2) {
+    throw new CourseGenError(
+      "AI_EMPTY_SELECTION",
+      `AI가 실제 매장 목록에서 고른 장소가 너무 적어요${unknownIds ? ` (목록에 없는 id ${unknownIds}개를 버림)` : ""}. 다시 시도해 주세요`,
+      502,
+    );
+  }
 
   // 4) 영업시간 반영 (GOOGLE_PLACES_API_KEY 가 있을 때만)
   if (placesEnabled()) {
     const refill = candidates.filter((c) => !used.has(c.id));
     notices.push(...(await applyOpeningHours(stops, req.day, ts.start, refill, candidates, summaryOf)));
   }
-  if (repaired) console.warn(`[generate-course] AI 응답 보정 ${repaired}건`);
 
   const course: MyCourse = {
     id: `my-${Date.now()}`,

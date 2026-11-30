@@ -2,7 +2,7 @@
 
 import { useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { Bell, Loader2, Plus, X } from "lucide-react";
+import { Bell, Loader2, Plus, TriangleAlert, X } from "lucide-react";
 import { DAYS, REGIONS, TASTE_CARDS, TIME_SLOTS } from "@/lib/mock";
 import type { MyCourse } from "@/lib/types";
 import { useApp } from "@/components/AppProvider";
@@ -53,7 +53,7 @@ export default function NewCoursePage() {
     });
     pending.current = p;
     // 실패하면 모달을 닫고 입력 화면에 머뭅니다 (에러는 토스트로 안내)
-    p.catch(() => setModalOpen(false));
+    p.catch(() => setWaitingHere(false)); // 에러는 모달 안에서 보여 줌
   };
 
   // 기다리는 동안 커뮤니티 구경 → 완성되면 상단 배너
@@ -226,6 +226,29 @@ export default function NewCoursePage() {
 
       {/* 생성 중 모달 */}
       <Modal open={modalOpen}>
+        {app.generation.status === "error" ? (
+          <div className="flex flex-col items-center text-center">
+            <span className="flex h-12 w-12 items-center justify-center rounded-full bg-red-50 text-red-500">
+              <TriangleAlert size={26} />
+            </span>
+            <h2 className="mt-4 text-lg font-bold">코스를 만들지 못했어요</h2>
+            <p className="mt-2 rounded-xl bg-gray-50 px-3 py-2.5 text-left text-sm break-all text-gray-700">
+              {app.generation.error}
+            </p>
+            <button onClick={submit} className="mt-5 h-12 w-full rounded-xl bg-primary font-bold text-white">
+              다시 시도
+            </button>
+            <button
+              onClick={() => {
+                app.clearGeneration();
+                setModalOpen(false);
+              }}
+              className="mt-2 h-10 w-full text-sm text-gray-500"
+            >
+              닫기
+            </button>
+          </div>
+        ) : (
         <div className="flex flex-col items-center text-center">
           <Loader2 size={40} className="animate-spin text-primary" />
           <h2 className="mt-4 text-lg font-bold">코스를 생성 중입니다</h2>
@@ -251,6 +274,7 @@ export default function NewCoursePage() {
             </>
           )}
         </div>
+        )}
       </Modal>
     </div>
   );

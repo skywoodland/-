@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
-import { DAYS, TIME_SLOTS, mockGenerateCourse } from "@/lib/mock";
+import { DAYS, TIME_SLOTS } from "@/lib/mock";
 import type { GenerateCourseRequest, GenerateCourseResponse } from "@/lib/types";
-import { aiProvider } from "@/lib/server/ai";
+import { CourseGenError } from "@/lib/server/errors";
 import { generateRealCourse } from "@/lib/server/engine";
 
 export const runtime = "nodejs";
@@ -41,28 +41,21 @@ export async function POST(request: Request) {
   const req = validate(body);
   if (typeof req === "string") return NextResponse.json({ error: req }, { status: 400 });
 
-  const mock = (notice: string): GenerateCourseResponse => ({
-    course: mockGenerateCourse(req),
-    source: "mock",
-    notice,
-  });
-
-  // 키가 없으면 목업으로 (개발 편의)
-  if (!process.env.KAKAO_REST_API_KEY || !aiProvider()) {
-    return NextResponse.json(mock("API 키가 설정되지 않아 목업 코스로 만들었어요"));
-  }
-
   try {
     const { course, notices } = await generateRealCourse(req);
     if (notices.length) course.notices = notices;
     const res: GenerateCourseResponse = { course, source: "ai" };
     return NextResponse.json(res);
   } catch (e) {
-    const message = e instanceof Error ? e.message : String(e);
-    console.error("[generate-course] 실패:", message);
-    if (process.env.GENERATE_FALLBACK_TO_MOCK === "false") {
-      return NextResponse.json({ error: `코스를 만들지 못했어요: ${message}` }, { status: 502 });
+    // 목업으로 몰래 대체하지 않고, 무엇이 문제인지 그대로 알려 줍니다
+    if (e instanceof CourseGenError) {
+      console.error(`[generate-course] ${e.code}: ${e.message}`, e.detail ?? "");
+      return NextResponse.json({ error: e.message, code: e.code }, { status: e.status });
     }
-    return NextResponse.json(mock(`실제 코스 생성에 실패해 목업으로 대신했어요 (${message})`));
+    console.error("[generate-course] 예상치 못한 오류:", e);
+    return NextResponse.json(
+      { error: `코스를 만드는 중 예상치 못한 오류가 났어요: ${e instanceof Error ? e.message : String(e)}`, code: "UNKNOWN" },
+      { status: 500 },
+    );
   }
 }

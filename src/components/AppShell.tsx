@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { CircleUserRound, Loader2, Route, Users, X } from "lucide-react";
+import { CircleUserRound, Loader2, Route, TriangleAlert, Users, X } from "lucide-react";
 import { useApp } from "./AppProvider";
 import { BottomSheet } from "./ui";
 import { cn } from "@/lib/utils";
@@ -65,6 +65,31 @@ function CompletionBanner({ pathname }: { pathname: string }) {
       <div className="fixed top-3 left-1/2 z-50 -translate-x-1/2 animate-drop-in">
         <div className="flex items-center gap-2 rounded-full bg-gray-900/90 px-4 py-2 text-[13px] font-medium text-white shadow-lg whitespace-nowrap">
           <Loader2 size={15} className="animate-spin" /> AI가 코스를 만드는 중이에요
+        </div>
+      </div>
+    );
+  }
+  if (generation.status === "error") {
+    return (
+      <div className="fixed top-3 left-1/2 z-50 w-[calc(100%-32px)] max-w-[398px] -translate-x-1/2 animate-drop-in">
+        <div className="flex items-start gap-2 rounded-2xl bg-red-600 py-3 pr-2 pl-4 text-white shadow-xl">
+          <TriangleAlert size={18} className="mt-0.5 shrink-0" />
+          <div className="flex-1 text-[13px]">
+            <p className="font-bold">코스를 만들지 못했어요</p>
+            <p className="mt-0.5 text-white/90">{generation.error}</p>
+            <button
+              className="mt-2 rounded-full bg-white/20 px-3 py-1 text-xs font-semibold"
+              onClick={() => {
+                clearGeneration();
+                router.push("/my-courses/new");
+              }}
+            >
+              다시 만들기
+            </button>
+          </div>
+          <button aria-label="닫기" className="p-1.5 text-white/70" onClick={clearGeneration}>
+            <X size={18} />
+          </button>
         </div>
       </div>
     );

@@ -28,6 +28,10 @@ export interface Place {
   y?: number;
   /** 카카오맵 장소 상세 URL */
   url?: string;
+  /** 네이버 지도 검색 URL (서버에서 실제 이름+주소로 만듦) */
+  naverUrl?: string;
+  /** AI 추천 방문 시간대 (예: "12:00-13:10") */
+  bestTime?: string;
   /** Google Places에서 받은 영업시간 (없으면 정보 없음) */
   openingHours?: OpeningHours;
 }
@@ -137,7 +141,11 @@ export interface GenerateCourseRequest {
 
 export interface GenerateCourseResponse {
   course: MyCourse;
-  source: "ai" | "mock";
-  /** 목업으로 대체됐거나 일부 보정이 있었을 때 사유 */
-  notice?: string;
+  source: "ai";
+}
+
+/** 실패 시 응답 (HTTP 4xx/5xx) */
+export interface GenerateCourseError {
+  error: string;
+  code: string;
 }
