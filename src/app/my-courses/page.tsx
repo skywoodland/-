@@ -135,9 +135,12 @@ export default function MyCoursesPage() {
                       </span>
                     )}
                   </RouteThumb>
-                  <p className="mt-2 line-clamp-2 text-sm leading-snug font-semibold">{c.title}</p>
+                  <p className="mt-2 line-clamp-2 text-sm leading-snug font-semibold">
+                    {c.verified && <span className="mr-0.5">🏅</span>}
+                    {c.title}
+                  </p>
                   <p className="mt-0.5 text-xs text-gray-400">
-                    {c.region} · {c.day}요일 · {c.stops.length}곳
+                    {c.region} · {c.day}요일 · {c.stops.length}곳{c.published ? " · 게시 중" : ""}
                   </p>
                 </Link>
                 <button

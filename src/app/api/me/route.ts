@@ -3,7 +3,7 @@ import { db } from "@/lib/server/db";
 import { toMe, toMyCourse, toProfile } from "@/lib/server/mappers";
 import { configuredProviders, currentUser, dbErrorText, jsonError, missingAuthEnv, withUser } from "@/lib/server/session";
 import { nicknameRuleError } from "@/lib/nickname";
-import { grantInviteReward } from "@/lib/server/users";
+import { footprintBalance } from "@/lib/server/rewards";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -17,16 +17,17 @@ export async function GET() {
     const user = await currentUser();
     if (!user) return NextResponse.json({ configured: true, missing: [], providers, user: null });
     const prisma = db();
-    const [profiles, courses, footprints] = await Promise.all([
+    const [profiles, courses, footprints, balance] = await Promise.all([
       prisma.profile.findMany({ where: { userId: user.id }, orderBy: [{ sortOrder: "asc" }, { createdAt: "asc" }] }),
       prisma.course.findMany({ where: { userId: user.id }, orderBy: { createdAt: "desc" } }),
       prisma.footprintLog.findMany({ where: { userId: user.id }, orderBy: { createdAt: "desc" }, take: 20 }),
+      footprintBalance(user.id),
     ]);
     return NextResponse.json({
       configured: true,
       missing: [],
       providers,
-      user: toMe(user),
+      user: { ...toMe(user), freeFootprints: balance },
       profiles: profiles.map(toProfile),
       courses: courses.map(toMyCourse),
       footprints: footprints.map((f) => ({
@@ -58,10 +59,7 @@ export const PATCH = withUser(async (user, _ctx, req) => {
   if (typeof body.marketingAgreed === "boolean") data.marketingAgreed = body.marketingAgreed;
   try {
     const updated = await db().user.update({ where: { id: user.id }, data });
-    // 닉네임을 처음 정한 순간 = 가입 완료 → 초대 보상
-    if (!user.nickname && updated.nickname) await grantInviteReward(user.id).catch((e) => console.error("[invite]", e));
-    const fresh = await db().user.findUniqueOrThrow({ where: { id: user.id } });
-    return NextResponse.json({ user: toMe(fresh) });
+    return NextResponse.json({ user: { ...toMe(updated), freeFootprints: await footprintBalance(user.id) } });
   } catch (e) {
     if ((e as { code?: string }).code === "P2002") return jsonError(409, "이미 사용 중인 닉네임이에요", "NICKNAME_TAKEN");
     throw e;

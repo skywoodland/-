@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import Link from "next/link";
 import { useParams } from "next/navigation";
 import { Clock, ExternalLink, Footprints, GripVertical, MapPin, Minus, Phone, Plus, RefreshCw, Sparkles, TriangleAlert } from "lucide-react";
 import { hoursTextFor, openStatus } from "@/lib/hours";
@@ -227,12 +228,17 @@ function Editor({ course }: { course: MyCourse }) {
       </ol>
 
       <div className="fixed bottom-0 left-1/2 z-30 w-full max-w-[430px] -translate-x-1/2 border-t border-gray-100 bg-white px-4 pt-3 pb-[max(12px,env(safe-area-inset-bottom))]">
-        <button
-          onClick={() => app.requireLogin(() => app.toast("다녀온 뒤 사진을 올리면 커뮤니티에 게시할 수 있어요"))}
-          className="h-14 w-full rounded-2xl bg-primary text-[16px] font-bold text-white"
+        {course.published && (
+          <Link href={`/community/${course.id}`} className="mb-2 block text-center text-xs font-semibold text-primary">
+            {course.verified ? "🏅 인증 코스" : "게시 중인 코스"} · 커뮤니티에서 보기
+          </Link>
+        )}
+        <Link
+          href={`/my-courses/${course.id}/publish`}
+          className="flex h-14 w-full items-center justify-center rounded-2xl bg-primary text-[16px] font-bold text-white"
         >
-          다녀와서 인증하고 게시하기
-        </button>
+          {course.published ? "인증·게시 관리" : "다녀와서 인증하고 게시하기"}
+        </Link>
       </div>
 
       {/* 장소 상세: AI 3줄 요약 */}

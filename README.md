@@ -111,3 +111,37 @@ npm run dev                  # .env 파일을 바꾸면 dev 서버를 다시 켜
 - 코스 편집(장소 교체·순서·±30분·📌)은 화면에 바로 반영하고 0.6초 모아서 저장.
 - 초대 링크 `/invite/코드` → 그 브라우저로 가입하면 초대한 사람·가입한 사람 모두 무료 발자국 5개(60일).
 - 코스 만들기(`/api/generate-course`)도 이제 로그인 필수 (AI·지도 API 비용 보호).
+
+## 5단계: 사진 인증 · 커뮤니티 · 발자국
+
+### 흐름
+- 내 코스 결과 화면 → **다녀와서 인증하고 게시하기** (`/my-courses/[id]/publish`)
+  - 장소마다 대표 사진 1장 → 브라우저에서 긴 변 1600px JPEG로 줄이고(위치 정보 제거) `POST /api/upload-url`로 받은 Presigned URL에 **S3로 직접 PUT**
+  - 사진을 탭한 위치(x%, y%)에 **+ 메뉴 / # 스팟** 태그와 글자
+  - 숙소(카카오 카테고리에 숙박·호텔·펜션 등)면 예약처(여기어때 / 야놀자 / 네이버 예약) + 링크 (도메인 검사)
+  - 사진이 있으면 "직접 촬영·도용 시 이용 제한" 동의 필수, 내 취향 카드 공개 토글
+  - 모든 장소에 사진 → 🏅 인증 코스, 처음 인증한 코스면 **하루 1회 발자국 3개**(60일)
+- 커뮤니티 피드·상세는 DB에서 (`/api/community`, 비로그인도 열람). 좋아요·댓글(`Like`·`Comment`), **내 코스로 담기**는 원본을 복사(`remixedFromId`)해서 자유롭게 수정
+- 친구 초대: `/invite/코드`로 가입한 친구가 **첫 AI 코스**를 만들면 친구·초대한 사람 각각 발자국 5개(60일, 1단계만)
+- 보상은 `FootprintLog.dedupeKey`(유니크)로 한 번만, Prisma 트랜잭션 안에서 지급. 잔액 = 유효기간 남은 무료 발자국 합계
+
+### DB 반영 (Supabase SQL Editor)
+- 처음 만드는 DB: `prisma/supabase-init.sql`
+- 4단계 테이블이 이미 있는 DB: `prisma/supabase-upgrade-5.sql` (기존 데이터 유지)
+
+### S3 설정
+1. **버킷 만들기** (리전 `ap-northeast-2`). "모든 퍼블릭 액세스 차단"에서 *버킷 정책* 관련 두 항목만 해제
+2. **버킷 정책** — 업로드 폴더만 공개 읽기:
+   ```json
+   { "Version": "2012-10-17", "Statement": [{ "Effect": "Allow", "Principal": "*", "Action": "s3:GetObject", "Resource": "arn:aws:s3:::버킷이름/uploads/*" }] }
+   ```
+3. **CORS** (권한 탭):
+   ```json
+   [{ "AllowedOrigins": ["https://내주소.vercel.app", "http://localhost:3000"], "AllowedMethods": ["PUT", "GET"], "AllowedHeaders": ["*"], "MaxAgeSeconds": 3000 }]
+   ```
+4. **IAM 사용자** (콘솔 로그인 없음) + 인라인 정책 — 업로드만 허용:
+   ```json
+   { "Version": "2012-10-17", "Statement": [{ "Effect": "Allow", "Action": "s3:PutObject", "Resource": "arn:aws:s3:::버킷이름/uploads/*" }] }
+   ```
+   → 액세스 키 발급 → `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`
+5. Vercel에 `AWS_REGION`, `S3_BUCKET`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` 넣고 Redeploy

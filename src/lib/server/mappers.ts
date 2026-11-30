@@ -20,6 +20,11 @@ export function toMyCourse(c: Course): MyCourse {
     summary: c.summary ?? undefined,
     source: c.source === "ai" || c.source === "mock" ? c.source : undefined,
     notices: Array.isArray(c.notices) ? (c.notices as string[]) : undefined,
+    coverPhotoUrl: c.coverPhotoUrl ?? undefined,
+    published: c.isPublic,
+    verified: c.isVerified,
+    showTasteCards: c.showTasteCards,
+    remixedFromId: c.remixedFromId ?? undefined,
   };
 }
 

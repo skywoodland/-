@@ -34,6 +34,8 @@ model User {
   profiles      Profile[]
   courses       Course[]
   footprintLogs FootprintLog[]
+  likes         Like[]
+  comments      Comment[]
 
   @@unique([authProvider, authProviderId])
   @@index([email])
@@ -80,13 +82,76 @@ model Course {
   showTasteCards Boolean  @default(true)
   likesCount     Int      @default(0)
   savesCount     Int      @default(0)
+  commentsCount  Int      @default(0)
+  /// 인증 사진 중 첫 장 (피드 썸네일)
+  coverPhotoUrl  String?
+  /// 커뮤니티에 게시한 시각 (isPublic=true일 때)
+  publishedAt    DateTime?
+  /// 모든 장소 사진 인증을 마친 시각
+  verifiedAt     DateTime?
+  /// 커뮤니티 코스를 '내 코스로 담기'로 복사했다면 원본 코스 id
+  remixedFromId  String?
   createdAt      DateTime @default(now())
   updatedAt      DateTime @updatedAt
 
-  user    User     @relation(fields: [userId], references: [id], onDelete: Cascade)
-  profile Profile? @relation(fields: [profileId], references: [id], onDelete: SetNull)
+  user     User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  profile  Profile?    @relation(fields: [profileId], references: [id], onDelete: SetNull)
+  photos   StopPhoto[]
+  likes    Like[]
+  comments Comment[]
 
   @@index([userId, isPinned, createdAt])
+  @@index([isPublic, publishedAt])
+  @@index([isPublic, region])
+}
+
+/// 코스 인증: 장소마다 대표 사진 1장 + 사진 위 태그 + (숙소면) 예약 링크
+model StopPhoto {
+  id              String   @id @default(cuid())
+  courseId        String
+  /// 코스의 몇 번째 장소인지 (0부터)
+  stopIndex       Int
+  /// 인증할 때의 장소 이름·id (나중에 코스를 고쳐도 사진 설명이 맞도록)
+  placeId         String
+  placeName       String
+  /// S3 공개 URL
+  photoUrl        String
+  /// [{ x: 0~100, y: 0~100, kind: "menu" | "spot", label }]
+  tags            Json
+  /// 숙소일 때: "yeogi" | "yanolja" | "naver"
+  bookingProvider String?
+  bookingUrl      String?
+  createdAt       DateTime @default(now())
+
+  course Course @relation(fields: [courseId], references: [id], onDelete: Cascade)
+
+  @@unique([courseId, stopIndex])
+}
+
+model Like {
+  id        String   @id @default(cuid())
+  userId    String
+  courseId  String
+  createdAt DateTime @default(now())
+
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  course Course @relation(fields: [courseId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, courseId])
+  @@index([courseId, createdAt])
+}
+
+model Comment {
+  id        String   @id @default(cuid())
+  courseId  String
+  userId    String
+  text      String
+  createdAt DateTime @default(now())
+
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  course Course @relation(fields: [courseId], references: [id], onDelete: Cascade)
+
+  @@index([courseId, createdAt])
 }
 
 model FootprintLog {
@@ -99,6 +164,8 @@ model FootprintLog {
   reason    String
   /// 무료 발자국은 받은 날부터 60일
   expiresAt DateTime?
+  /// 같은 보상을 두 번 주지 않기 위한 키 (예: verify:유저id:2026-11-30, invite:친구id:inviter)
+  dedupeKey String?   @unique
   createdAt DateTime  @default(now())
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)

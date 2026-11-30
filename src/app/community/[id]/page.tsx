@@ -1,37 +1,60 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
-import { Heart, MessageCircle, Plus, Share2, Hash, Send, Lock } from "lucide-react";
-import { COMMUNITY_COURSES, TASTE_CARDS, courseFromCommunity, placeOf } from "@/lib/mock";
+import { ExternalLink, Heart, Lock, MessageCircle, Send, Share2, Trash2 } from "lucide-react";
+import { TASTE_CARDS } from "@/lib/mock";
+import { api } from "@/lib/api";
+import { BOOKING_PROVIDERS } from "@/lib/booking";
+import type { CommunityComment, CourseDetail } from "@/lib/types";
 import { useApp } from "@/components/AppProvider";
 import { BottomSheet, MockPhoto, SubHeader, VerifiedMark } from "@/components/ui";
 import { CourseMap } from "@/components/CourseMap";
-import type { PhotoTag } from "@/lib/types";
-import { cn, formatCount, formatHHMM } from "@/lib/utils";
+import { TagPin } from "@/components/PhotoTags";
+import { TRAVEL_MIN, cn, formatCount, formatMin } from "@/lib/utils";
+
+function ago(iso: string) {
+  const s = (Date.now() - new Date(iso).getTime()) / 1000;
+  if (s < 60) return "방금";
+  if (s < 3600) return `${Math.floor(s / 60)}분 전`;
+  if (s < 86400) return `${Math.floor(s / 3600)}시간 전`;
+  if (s < 86400 * 30) return `${Math.floor(s / 86400)}일 전`;
+  const d = new Date(iso);
+  return `${d.getFullYear()}.${d.getMonth() + 1}.${d.getDate()}`;
+}
 
 export default function CourseDetailPage() {
   const { id } = useParams<{ id: string }>();
   const router = useRouter();
   const app = useApp();
-  const course = COMMUNITY_COURSES.find((c) => c.id === id);
+  const [course, setCourse] = useState<CourseDetail | null>(null);
+  const [error, setError] = useState<string | null>(null);
   const [openTag, setOpenTag] = useState<string | null>(null);
   const [commentsOpen, setCommentsOpen] = useState(false);
   const [draft, setDraft] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    api<{ course: CourseDetail }>(`/api/community/${id}`)
+      .then((d) => setCourse(d.course))
+      .catch((e) => setError(e.message));
+    // 로그인 상태가 바뀌면 좋아요 여부 등을 다시 받아요
+  }, [id, app.loggedIn]);
 
   if (!course) {
     return (
       <div>
         <SubHeader title="코스" />
-        <p className="py-24 text-center text-gray-400">코스를 찾을 수 없어요.</p>
+        <p className="py-24 text-center text-gray-400">{error ?? "불러오는 중이에요…"}</p>
       </div>
     );
   }
 
-  const places = course.stops.map((s) => placeOf(course.region, s.slot, s.idx));
-  const isLiked = !!app.liked[course.id];
-  const likes = course.likes + (isLiked ? 1 : 0);
-  const comments = app.comments[course.id] ?? [];
+  const times: number[] = [];
+  course.stops.reduce((t, s) => (times.push(t), t + s.duration + TRAVEL_MIN), course.startMin);
+  const comments = course.commentList;
+  const setComments = (list: CommunityComment[]) => setCourse({ ...course, commentList: list, comments: list.length });
 
   const share = async () => {
     try {
@@ -42,17 +65,63 @@ export default function CourseDetailPage() {
     }
   };
 
-  const saveToMine = () =>
+  const toggleLike = () =>
     app.requireLogin(async () => {
+      const prev = course;
+      setCourse({ ...course, likedByMe: !course.likedByMe, likes: course.likes + (course.likedByMe ? -1 : 1) });
       try {
-        const mine = await app.saveCourse({ ...courseFromCommunity(course), profileId: undefined });
-        app.markSaved(course.id);
-        app.toast("내 코스에 담았어요", { label: "편집하기", onClick: () => router.push(`/my-courses/${mine.id}`) });
+        const r = await api<{ liked: boolean; likes: number }>(`/api/community/${course.id}/like`, "POST");
+        setCourse((c) => (c ? { ...c, likedByMe: r.liked, likes: r.likes } : c));
       } catch (e) {
-        app.toast(e instanceof Error ? e.message : "내 코스에 담지 못했어요");
+        setCourse(prev);
+        app.toast(e instanceof Error ? e.message : "좋아요를 반영하지 못했어요");
       }
     });
 
+  const saveToMine = () =>
+    app.requireLogin(async () => {
+      if (busy) return;
+      setBusy(true);
+      try {
+        const mine = await app.remixCourse(course.id);
+        setCourse((c) => (c ? { ...c, saves: c.saves + (c.isMine ? 0 : 1) } : c));
+        app.toast("내 코스에 담았어요. 장소와 시간을 마음대로 고쳐 보세요", {
+          label: "편집하기",
+          onClick: () => router.push(`/my-courses/${mine.id}`),
+        });
+      } catch (e) {
+        app.toast(e instanceof Error ? e.message : "내 코스에 담지 못했어요");
+      } finally {
+        setBusy(false);
+      }
+    });
+
+  const submitComment = () =>
+    app.requireLogin(async () => {
+      const text = draft.trim();
+      if (!text || busy) return;
+      setBusy(true);
+      try {
+        const { comment } = await api<{ comment: CommunityComment }>(`/api/community/${course.id}/comments`, "POST", { text });
+        setComments([...comments, comment]);
+        setDraft("");
+      } catch (e) {
+        app.toast(e instanceof Error ? e.message : "댓글을 남기지 못했어요");
+      } finally {
+        setBusy(false);
+      }
+    });
+
+  const deleteComment = async (cid: string) => {
+    try {
+      await api(`/api/community/${course.id}/comments?commentId=${cid}`, "DELETE");
+      setComments(comments.filter((c) => c.id !== cid));
+    } catch (e) {
+      app.toast(e instanceof Error ? e.message : "댓글을 지우지 못했어요");
+    }
+  };
+
+  const author = course.author;
   return (
     <div className="pb-24" onClick={() => setOpenTag(null)}>
       <SubHeader
@@ -64,14 +133,25 @@ export default function CourseDetailPage() {
         }
       />
 
-      <CourseMap points={places.map((p) => ({ emoji: p.emoji, name: p.name, x: p.x, y: p.y }))} />
+      <CourseMap points={course.stops.map(({ place: p }) => ({ emoji: p.emoji, name: p.name, x: p.x, y: p.y }))} />
 
       <section className="px-4 pt-5">
+        {course.isMine && (
+          <div className="mb-3 flex items-center gap-2 rounded-xl bg-gray-50 px-3 py-2 text-xs text-gray-600">
+            {course.published ? "내가 게시한 코스예요" : "아직 게시하지 않은 내 코스예요 (나만 볼 수 있어요)"}
+            <Link href={`/my-courses/${course.id}/publish`} className="ml-auto font-semibold text-primary">
+              인증·게시 관리
+            </Link>
+          </div>
+        )}
         <div className="flex items-start gap-1.5">
           <h1 className="flex-1 text-[21px] leading-snug font-extrabold">{course.title}</h1>
           {course.verified && <VerifiedMark className="text-2xl" />}
         </div>
-        <p className="mt-2 text-[15px] text-gray-600">{course.summary}</p>
+        {course.summary && <p className="mt-2 text-[15px] text-gray-600">{course.summary}</p>}
+        <p className="mt-1 text-xs text-gray-400">
+          {course.day}요일 · {course.timeSlot} · {ago(course.publishedAt)} 게시
+        </p>
         {course.verified && (
           <p className="mt-2 inline-flex rounded-full bg-primary-soft px-2.5 py-1 text-xs font-semibold text-primary">
             🏅 작성자가 모든 장소를 실제로 방문해 사진으로 인증했어요
@@ -82,20 +162,16 @@ export default function CourseDetailPage() {
         <div className="mt-5 rounded-2xl bg-gray-50 p-4">
           <div className="flex items-center gap-2">
             <span className="flex h-10 w-10 items-center justify-center rounded-full bg-white text-xl shadow-sm">
-              {course.author.tastePublic && course.author.profile ? course.author.profile.emoji : "🙂"}
+              {author.profile ? author.profile.emoji : "🙂"}
             </span>
             <div>
-              <p className="text-sm font-bold">{course.author.nickname}</p>
-              <p className="text-xs text-gray-500">
-                {course.author.tastePublic && course.author.profile
-                  ? `'${course.author.profile.name}' 프로필로 만든 코스`
-                  : "게시자"}
-              </p>
+              <p className="text-sm font-bold">{author.nickname}</p>
+              <p className="text-xs text-gray-500">{author.profile ? `'${author.profile.name}' 프로필로 만든 코스` : "게시자"}</p>
             </div>
           </div>
-          {course.author.tastePublic && course.author.profile ? (
+          {author.profile ? (
             <div className="mt-3 flex flex-wrap gap-1.5">
-              {course.author.profile.tasteCardIds.map((tid) => {
+              {author.profile.tasteCardIds.map((tid) => {
                 const t = TASTE_CARDS.find((x) => x.id === tid);
                 return t ? (
                   <span key={tid} className="rounded-full bg-white px-2.5 py-1 text-xs font-medium shadow-sm">
@@ -117,26 +193,51 @@ export default function CourseDetailPage() {
         <h2 className="mb-1 text-[17px] font-bold">코스 타임라인</h2>
         <p className="mb-4 text-xs text-gray-400">사진 위 + 는 메뉴, # 는 스팟 정보예요. 눌러서 확인해 보세요.</p>
         <ol className="relative flex flex-col gap-7 border-l-2 border-dashed border-gray-200 pl-5">
-          {places.map((p, i) => (
-            <li key={p.id} className="relative">
-              <span className="absolute top-0 -left-[31px] flex h-6 w-6 items-center justify-center rounded-full bg-primary text-xs font-bold text-white ring-4 ring-white">
-                {i + 1}
-              </span>
-              <p className="text-xs font-semibold text-primary">{formatHHMM(course.stops[i].time)}</p>
-              <p className="mt-0.5 text-base font-bold">
-                {p.name} <span className="text-xs font-normal text-gray-400">{p.category}</span>
-              </p>
-              <MockPhoto place={p} className="mt-2 aspect-square rounded-2xl" emojiSize="text-8xl">
-                {p.menuTags.map((t, ti) => (
-                  <TagPin key={`m${ti}`} kind="menu" tag={t} id={`${i}-m${ti}`} open={openTag} setOpen={setOpenTag} />
-                ))}
-                {p.spotTags.map((t, ti) => (
-                  <TagPin key={`s${ti}`} kind="spot" tag={t} id={`${i}-s${ti}`} open={openTag} setOpen={setOpenTag} />
-                ))}
-              </MockPhoto>
-              <p className="mt-2 text-sm text-gray-600">{p.summary[0]}</p>
-            </li>
-          ))}
+          {course.stops.map(({ place: p }, i) => {
+            const photo = course.photos.find((x) => x.stopIndex === i);
+            const booking = photo?.bookingUrl ? BOOKING_PROVIDERS.find((b) => b.id === photo.bookingProvider) : null;
+            return (
+              <li key={`${p.id}-${i}`} className="relative">
+                <span className="absolute top-0 -left-[31px] flex h-6 w-6 items-center justify-center rounded-full bg-primary text-xs font-bold text-white ring-4 ring-white">
+                  {i + 1}
+                </span>
+                <p className="text-xs font-semibold text-primary">{formatMin(times[i])}</p>
+                <p className="mt-0.5 text-base font-bold">
+                  {p.name} <span className="text-xs font-normal text-gray-400">{p.category}</span>
+                </p>
+                {photo ? (
+                  <div className="relative mt-2 aspect-square overflow-hidden rounded-2xl bg-gray-100">
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img src={photo.photoUrl} alt={`${p.name} 인증 사진`} loading="lazy" className="h-full w-full object-cover" />
+                    {photo.tags.map((t, ti) => (
+                      <TagPin
+                        key={ti}
+                        tag={t}
+                        open={openTag === `${i}-${ti}`}
+                        onToggle={() => setOpenTag(openTag === `${i}-${ti}` ? null : `${i}-${ti}`)}
+                      />
+                    ))}
+                  </div>
+                ) : (
+                  <MockPhoto place={p} className="mt-2 aspect-[16/9] rounded-2xl" emojiSize="text-6xl">
+                    <span className="absolute right-2 bottom-2 rounded-md bg-white/80 px-1.5 py-0.5 text-[10px] text-gray-500">인증 사진 없음</span>
+                  </MockPhoto>
+                )}
+                {booking && photo?.bookingUrl && (
+                  <a
+                    href={photo.bookingUrl}
+                    target="_blank"
+                    rel="noopener noreferrer nofollow"
+                    onClick={(e) => e.stopPropagation()}
+                    className="mt-2 flex h-10 items-center justify-center gap-1.5 rounded-xl border border-gray-200 text-sm font-semibold text-gray-700"
+                  >
+                    {booking.label}에서 예약하기 <ExternalLink size={14} />
+                  </a>
+                )}
+                {p.summary?.[0] && <p className="mt-2 text-sm text-gray-600">{p.summary[0]}</p>}
+              </li>
+            );
+          })}
         </ol>
       </section>
 
@@ -145,13 +246,15 @@ export default function CourseDetailPage() {
         <button
           onClick={(e) => {
             e.stopPropagation();
-            app.toggleLike(course.id);
+            toggleLike();
           }}
-          className={cn("flex w-14 flex-col items-center text-[11px] font-medium", isLiked ? "text-primary" : "text-gray-500")}
-          aria-pressed={isLiked}
+          disabled={!course.published}
+          className={cn("flex w-14 flex-col items-center text-[11px] font-medium disabled:opacity-40", course.likedByMe ? "text-primary" : "text-gray-500")}
+          aria-pressed={course.likedByMe}
+          aria-label="좋아요"
         >
-          <Heart size={24} fill={isLiked ? "currentColor" : "none"} />
-          {formatCount(likes)}
+          <Heart size={24} fill={course.likedByMe ? "currentColor" : "none"} />
+          {formatCount(course.likes)}
         </button>
         <button
           onClick={(e) => {
@@ -159,6 +262,7 @@ export default function CourseDetailPage() {
             setCommentsOpen(true);
           }}
           className="flex w-14 flex-col items-center text-[11px] font-medium text-gray-500"
+          aria-label="댓글"
         >
           <MessageCircle size={24} />
           {comments.length}
@@ -168,7 +272,8 @@ export default function CourseDetailPage() {
             e.stopPropagation();
             saveToMine();
           }}
-          className="h-12 flex-1 rounded-xl bg-primary text-[15px] font-bold text-white active:bg-primary-strong"
+          disabled={busy || !course.published}
+          className="h-12 flex-1 rounded-xl bg-primary text-[15px] font-bold text-white active:bg-primary-strong disabled:opacity-50"
         >
           내 코스로 담기
         </button>
@@ -178,87 +283,41 @@ export default function CourseDetailPage() {
         <ul className="flex flex-col gap-4 px-5 pb-4">
           {comments.map((c) => (
             <li key={c.id}>
-              <p className="text-sm">
+              <p className="flex items-center text-sm">
                 <b className="mr-1.5">{c.nickname}</b>
-                <span className="text-xs text-gray-400">{c.ago}</span>
+                <span className="text-xs text-gray-400">{ago(c.createdAt)}</span>
+                {c.mine && (
+                  <button aria-label="댓글 삭제" onClick={() => deleteComment(c.id)} className="ml-auto p-1 text-gray-300">
+                    <Trash2 size={14} />
+                  </button>
+                )}
               </p>
-              <p className="mt-0.5 text-sm text-gray-700">{c.text}</p>
+              <p className="mt-0.5 text-sm break-words whitespace-pre-line text-gray-700">{c.text}</p>
             </li>
           ))}
           {comments.length === 0 && <li className="py-6 text-center text-sm text-gray-400">첫 댓글을 남겨 보세요.</li>}
         </ul>
-        <form
-          className="sticky bottom-0 flex gap-2 border-t border-gray-100 bg-white px-4 py-3"
-          onSubmit={(e) => {
-            e.preventDefault();
-            if (!draft.trim()) return;
-            app.requireLogin(() => {
-              app.addComment(course.id, draft.trim());
-              setDraft("");
-            });
-          }}
-        >
-          <input
-            value={draft}
-            onChange={(e) => setDraft(e.target.value)}
-            placeholder="코스에 대한 생각을 남겨 주세요"
-            className="h-11 flex-1 rounded-full bg-gray-100 px-4 text-sm outline-none focus:ring-2 focus:ring-primary"
-          />
-          <button aria-label="댓글 등록" className="flex h-11 w-11 items-center justify-center rounded-full bg-primary text-white">
-            <Send size={18} />
-          </button>
-        </form>
-      </BottomSheet>
-    </div>
-  );
-}
-
-function TagPin({
-  kind,
-  tag,
-  id,
-  open,
-  setOpen,
-}: {
-  kind: "menu" | "spot";
-  tag: PhotoTag;
-  id: string;
-  open: string | null;
-  setOpen: (v: string | null) => void;
-}) {
-  const isOpen = open === id;
-  const Icon = kind === "menu" ? Plus : Hash;
-  const below = tag.y < 45;
-  return (
-    <div className="absolute" style={{ left: `${tag.x}%`, top: `${tag.y}%` }}>
-      <button
-        aria-label={`${kind === "menu" ? "메뉴" : "스팟"} 태그: ${tag.label}`}
-        onClick={(e) => {
-          e.stopPropagation();
-          setOpen(isOpen ? null : id);
-        }}
-        className={cn(
-          "flex h-7 -translate-x-1/2 -translate-y-1/2 items-center gap-0.5 rounded-full px-2 text-xs font-bold shadow-md ring-2 ring-white/70",
-          kind === "menu" ? "bg-white text-gray-900" : "bg-gray-900/80 text-white",
+        {course.published && (
+          <form
+            className="sticky bottom-0 flex gap-2 border-t border-gray-100 bg-white px-4 py-3"
+            onSubmit={(e) => {
+              e.preventDefault();
+              submitComment();
+            }}
+          >
+            <input
+              value={draft}
+              maxLength={300}
+              onChange={(e) => setDraft(e.target.value)}
+              placeholder="코스에 대한 생각을 남겨 주세요"
+              className="h-11 flex-1 rounded-full bg-gray-100 px-4 text-sm outline-none focus:ring-2 focus:ring-primary"
+            />
+            <button aria-label="댓글 등록" disabled={busy} className="flex h-11 w-11 items-center justify-center rounded-full bg-primary text-white">
+              <Send size={18} />
+            </button>
+          </form>
         )}
-      >
-        <Icon size={13} strokeWidth={3} />
-        {kind === "menu" ? "메뉴" : "스팟"}
-      </button>
-      {isOpen && (
-        <div
-          onClick={(e) => e.stopPropagation()}
-          className={cn(
-            "absolute z-10 w-48 animate-pop-in rounded-xl bg-white p-3 text-left shadow-xl",
-            below ? "top-5" : "bottom-5",
-          )}
-          style={tag.x > 60 ? { right: -16 } : tag.x < 40 ? { left: -16 } : { left: -96 }}
-        >
-          <p className="text-[11px] font-semibold text-primary">{kind === "menu" ? "+ 메뉴 태그" : "# 스팟 태그"}</p>
-          <p className="mt-0.5 text-sm font-bold">{tag.label}</p>
-          <p className="mt-0.5 text-xs text-gray-500">{tag.detail}</p>
-        </div>
-      )}
+      </BottomSheet>
     </div>
   );
 }

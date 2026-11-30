@@ -2,10 +2,9 @@
 
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
 import { signIn, signOut } from "next-auth/react";
-import { INITIAL_COMMENTS } from "@/lib/mock";
+import { api } from "@/lib/api";
 import type {
   AuthProviderId,
-  Comment,
   FootprintEntry,
   Me,
   GenerateCourseError,
@@ -76,13 +75,8 @@ interface AppState {
   /** 화면은 바로 바꾸고, DB 저장은 잠깐 모았다가 한 번에 (연속 ±30분 클릭 대비) */
   updateMyCourse: (id: string, patch: Partial<MyCourse>) => void;
 
-  // 커뮤니티 반응
-  liked: Record<string, boolean>;
-  toggleLike: (id: string) => void;
-  savedExtra: Record<string, number>;
-  markSaved: (id: string) => void;
-  comments: Record<string, Comment[]>;
-  addComment: (courseId: string, text: string) => void;
+  /** 커뮤니티 코스를 내 보관함으로 복사 (리믹스) */
+  remixCourse: (communityId: string) => Promise<MyCourse>;
 
   // 코스 생성
   generation: Generation;
@@ -110,27 +104,6 @@ const RETRY_BUDGET_MS = 8 * 60 * 1000;
 /** DB에 저장하는 코스 필드 (isNew 같은 화면용 값은 제외) */
 const PERSISTED: (keyof MyCourse)[] = ["pinned", "stops", "title", "startMin"];
 const SAVE_DELAY_MS = 600;
-
-/** API 호출: 실패하면 서버가 알려 준 문구로 Error */
-async function api<T>(path: string, method = "GET", body?: unknown): Promise<T> {
-  let res: Response;
-  try {
-    res = await fetch(path, {
-      method,
-      headers: body ? { "Content-Type": "application/json" } : undefined,
-      body: body ? JSON.stringify(body) : undefined,
-    });
-  } catch {
-    throw new Error("서버에 연결하지 못했어요. 인터넷 연결을 확인해 주세요");
-  }
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) {
-    const err = new Error(data?.error || `요청에 실패했어요 (HTTP ${res.status})`) as Error & { status?: number };
-    err.status = res.status;
-    throw err;
-  }
-  return data as T;
-}
 
 interface MeResponse {
   configured: boolean;
@@ -164,9 +137,6 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const coursesRef = useRef<MyCourse[]>([]);
   coursesRef.current = myCourses;
   const saveTimers = useRef<Record<string, { timer: ReturnType<typeof setTimeout>; patch: Partial<MyCourse> }>>({});
-  const [liked, setLiked] = useState<Record<string, boolean>>({});
-  const [savedExtra, setSavedExtra] = useState<Record<string, number>>({});
-  const [comments, setComments] = useState(INITIAL_COMMENTS);
   const [generation, setGeneration] = useState<Generation>({ status: "idle", notify: true });
   const [toasts, setToasts] = useState<Toast[]>([]);
   const [pointColor, setPointColor] = useState<PointColor>("blue");
@@ -274,9 +244,13 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   };
 
   const saveCourse = async (c: MyCourse) => {
-    const { course } = await api<{ course: MyCourse }>("/api/courses", "POST", { course: c });
+    const { course, inviteReward } = await api<{ course: MyCourse; inviteReward?: number }>("/api/courses", "POST", { course: c });
     const saved = { ...course, isNew: true };
     setMyCourses((list) => [saved, ...list]);
+    if (inviteReward) {
+      toast(`🎉 친구 초대 보상으로 발자국 ${inviteReward}개를 받았어요`);
+      refreshMe();
+    }
     return saved;
   };
 
@@ -345,16 +319,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       const merged = { ...prev?.patch, ...persist };
       saveTimers.current[id] = { patch: merged, timer: setTimeout(() => flushCourse(id), SAVE_DELAY_MS) };
     },
-    liked,
-    toggleLike: (id) => setLiked((l) => ({ ...l, [id]: !l[id] })),
-    savedExtra,
-    markSaved: (id) => setSavedExtra((s) => ({ ...s, [id]: (s[id] ?? 0) + 1 })),
-    comments,
-    addComment: (courseId, text) =>
-      setComments((all) => ({
-        ...all,
-        [courseId]: [...(all[courseId] ?? []), { id: String(Date.now()), nickname, text, ago: "방금" }],
-      })),
+    remixCourse: async (communityId) => {
+      const { course } = await api<{ course: MyCourse }>(`/api/community/${communityId}/remix`, "POST");
+      const saved = { ...course, isNew: true };
+      setMyCourses((list) => [saved, ...list]);
+      return saved;
+    },
     generation,
     setNotify: (v) => setGeneration((g) => ({ ...g, notify: v })),
     generateCourse: async (req) => {

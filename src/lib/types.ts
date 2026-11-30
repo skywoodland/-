@@ -125,6 +125,13 @@ export interface MyCourse {
   notices?: string[];
   /** 다녀와서 올린 인증 사진 (없으면 동선 지도 카드로 표시) */
   coverPhotoUrl?: string;
+  /** 커뮤니티에 게시됨 */
+  published?: boolean;
+  /** 모든 장소 사진 인증 완료 (🏅) */
+  verified?: boolean;
+  showTasteCards?: boolean;
+  /** 커뮤니티에서 담아 온 코스면 원본 id */
+  remixedFromId?: string;
 }
 
 /** POST /api/generate-course 요청 */
@@ -175,3 +182,70 @@ export interface FootprintEntry {
 }
 
 export type AuthProviderId = "kakao" | "naver";
+
+/** 사진 위 태그: + 메뉴(음식/카페) 또는 # 스팟(풍경/위치) */
+export interface StoredTag {
+  x: number;
+  y: number;
+  kind: "menu" | "spot";
+  label: string;
+}
+
+export type BookingProvider = "yeogi" | "yanolja" | "naver";
+
+/** 코스 인증 사진 (장소당 1장) */
+export interface StopPhotoData {
+  stopIndex: number;
+  placeId: string;
+  placeName: string;
+  photoUrl: string;
+  tags: StoredTag[];
+  bookingProvider?: BookingProvider;
+  bookingUrl?: string;
+}
+
+export interface FeedAuthor {
+  nickname: string;
+  /** 게시자가 취향 카드를 공개했을 때만 */
+  profile?: { emoji: string; name: string; tasteCardIds: string[] };
+}
+
+/** 커뮤니티 피드 카드 */
+export interface FeedCourse {
+  id: string;
+  title: string;
+  region: string;
+  summary?: string;
+  verified: boolean;
+  likes: number;
+  saves: number;
+  comments: number;
+  likedByMe: boolean;
+  coverPhotoUrl?: string;
+  publishedAt: string;
+  author: FeedAuthor;
+  /** 썸네일·지도용 (선택된 장소만) */
+  points: { name: string; emoji: string; x?: number; y?: number }[];
+}
+
+export interface CommunityComment {
+  id: string;
+  nickname: string;
+  text: string;
+  createdAt: string;
+  mine: boolean;
+}
+
+/** 커뮤니티 상세 */
+export interface CourseDetail extends FeedCourse {
+  isMine: boolean;
+  published: boolean;
+  showTasteCards: boolean;
+  day: string;
+  timeSlot: string;
+  startMin: number;
+  /** 선택된 장소 + 머무는 시간 */
+  stops: { place: Place; duration: number }[];
+  photos: StopPhotoData[];
+  commentList: CommunityComment[];
+}

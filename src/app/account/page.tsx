@@ -174,7 +174,7 @@ export default function AccountPage() {
       {/* 친구 초대 */}
       <section className="mx-4 mt-3 rounded-2xl bg-white p-5 shadow-sm">
         <p className="font-bold">친구 초대하고 발자국 5개 받기</p>
-        <p className="mt-1 text-sm text-gray-500">친구가 내 링크로 가입하면 둘 다 발자국 5개를 받아요.</p>
+        <p className="mt-1 text-sm text-gray-500">친구가 내 링크로 가입해서 첫 코스를 만들면 둘 다 발자국 5개를 받아요.</p>
         <div className="mt-3 flex items-center gap-2 rounded-xl bg-gray-100 py-2 pr-2 pl-3">
           <span className="flex-1 truncate text-sm text-gray-600">{inviteLink}</span>
           <button onClick={copyInvite} className="flex items-center gap-1 rounded-lg bg-primary px-3 py-2 text-xs font-bold text-white">

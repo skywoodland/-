@@ -1,29 +1,64 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
-import { ChevronDown, Heart, Bookmark, MapPin } from "lucide-react";
-import { COMMUNITY_COURSES, REGIONS, placeOf } from "@/lib/mock";
-import { useApp } from "@/components/AppProvider";
-import { MockPhoto, VerifiedMark } from "@/components/ui";
+import { ChevronDown, Heart, Bookmark, Loader2, MapPin, MessageCircle } from "lucide-react";
+import { api } from "@/lib/api";
+import type { FeedCourse } from "@/lib/types";
+import { RouteThumb, VerifiedMark } from "@/components/ui";
 import { cn, formatCount } from "@/lib/utils";
 
 type Sort = "popular" | "latest";
+interface FeedResponse {
+  courses: FeedCourse[];
+  nextCursor: number | null;
+  regions: string[];
+}
 
 export default function CommunityPage() {
-  const { liked, savedExtra } = useApp();
-  const [region, setRegion] = useState<string>("전체");
+  const [region, setRegion] = useState("");
   const [sort, setSort] = useState<Sort>("popular");
   const [verifiedOnly, setVerifiedOnly] = useState(false);
+  const [list, setList] = useState<FeedCourse[] | null>(null);
+  const [regions, setRegions] = useState<string[]>([]);
+  const [next, setNext] = useState<number | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [loadingMore, setLoadingMore] = useState(false);
 
-  const list = useMemo(() => {
-    const filtered = COMMUNITY_COURSES.filter(
-      (c) => (region === "전체" || c.region === region) && (!verifiedOnly || c.verified),
-    );
-    return [...filtered].sort((a, b) =>
-      sort === "popular" ? b.monthlyScore - a.monthlyScore : b.createdAt.localeCompare(a.createdAt),
-    );
+  const query = (cursor = 0) =>
+    `/api/community?sort=${sort}&region=${encodeURIComponent(region)}${verifiedOnly ? "&verified=1" : ""}&cursor=${cursor}`;
+
+  useEffect(() => {
+    let alive = true;
+    setList(null);
+    setError(null);
+    api<FeedResponse>(query())
+      .then((d) => {
+        if (!alive) return;
+        setList(d.courses);
+        setNext(d.nextCursor);
+        setRegions((r) => (r.length ? r : d.regions));
+      })
+      .catch((e) => alive && setError(e.message));
+    return () => {
+      alive = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [region, sort, verifiedOnly]);
+
+  const loadMore = async () => {
+    if (next === null) return;
+    setLoadingMore(true);
+    try {
+      const d = await api<FeedResponse>(query(next));
+      setList((l) => [...(l ?? []), ...d.courses]);
+      setNext(d.nextCursor);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setLoadingMore(false);
+    }
+  };
 
   return (
     <div>
@@ -36,10 +71,10 @@ export default function CommunityPage() {
               aria-label="지역 선택"
               value={region}
               onChange={(e) => setRegion(e.target.value)}
-              className="appearance-none bg-transparent pr-4 outline-none"
+              className="max-w-32 appearance-none truncate bg-transparent pr-4 outline-none"
             >
-              <option value="전체">전체 지역</option>
-              {REGIONS.map((r) => (
+              <option value="">전체 지역</option>
+              {regions.map((r) => (
                 <option key={r} value={r}>
                   {r}
                 </option>
@@ -52,7 +87,7 @@ export default function CommunityPage() {
           <div className="flex rounded-full bg-gray-100 p-1 text-[13px] font-semibold">
             {(
               [
-                ["popular", "이달의 인기"],
+                ["popular", "인기순"],
                 ["latest", "최신순"],
               ] as const
             ).map(([k, label]) => (
@@ -81,45 +116,85 @@ export default function CommunityPage() {
         </div>
       </header>
 
-      <ul className="flex flex-col gap-6 px-4 pt-2 pb-6">
-        {list.map((c) => {
-          const cover = placeOf(c.region, c.stops[0].slot, c.stops[0].idx);
-          const likes = c.likes + (liked[c.id] ? 1 : 0);
-          const saves = c.saves + (savedExtra[c.id] ?? 0);
-          return (
+      {error && <p className="mx-4 mt-2 rounded-xl bg-red-50 px-3 py-2.5 text-sm text-red-600">{error}</p>}
+      {!list && !error && (
+        <div className="flex justify-center py-24">
+          <Loader2 className="animate-spin text-gray-300" />
+        </div>
+      )}
+
+      {list && (
+        <ul className="flex flex-col gap-6 px-4 pt-2 pb-6">
+          {list.map((c) => (
             <li key={c.id}>
-              <Link href={`/community/${c.id}`} className="block active:opacity-80">
-                <MockPhoto place={cover} className="aspect-[4/3] rounded-2xl" emojiSize="text-7xl">
-                  <span className="absolute top-3 left-3 rounded-full bg-black/40 px-2.5 py-1 text-xs font-medium text-white backdrop-blur">
-                    {c.region} · 장소 {c.stops.length}곳
-                  </span>
-                </MockPhoto>
-                <div className="mt-3 flex items-start gap-1">
-                  <h2 className="flex-1 text-[17px] leading-snug font-bold">{c.title}</h2>
-                  {c.verified && <VerifiedMark className="text-lg leading-snug" />}
-                </div>
-                <p className="mt-1 line-clamp-2 text-sm text-gray-500">{c.summary}</p>
-                <div className="mt-2 flex items-center gap-3 text-[13px] text-gray-400">
-                  <span className={cn("flex items-center gap-1", liked[c.id] && "text-primary")}>
-                    <Heart size={14} fill={liked[c.id] ? "currentColor" : "none"} /> {formatCount(likes)}
-                  </span>
-                  <span className="flex items-center gap-1">
-                    <Bookmark size={14} /> {formatCount(saves)}
-                  </span>
-                  <span className="ml-auto">by {c.author.nickname}</span>
-                </div>
-              </Link>
+              <FeedCard c={c} />
             </li>
-          );
-        })}
-        {list.length === 0 && (
-          <li className="py-20 text-center text-sm text-gray-400">
-            조건에 맞는 코스가 아직 없어요.
-            <br />
-            지역이나 필터를 바꿔 보세요.
-          </li>
-        )}
-      </ul>
+          ))}
+          {list.length === 0 && (
+            <li className="py-20 text-center text-sm leading-relaxed text-gray-400">
+              {region || verifiedOnly ? (
+                <>
+                  조건에 맞는 코스가 아직 없어요.
+                  <br />
+                  지역이나 필터를 바꿔 보세요.
+                </>
+              ) : (
+                <>
+                  아직 게시된 코스가 없어요.
+                  <br />
+                  다녀온 코스를 인증하고 첫 코스를 올려 보세요!
+                  <br />
+                  <Link href="/my-courses" className="mt-4 inline-block rounded-full bg-primary px-4 py-2 font-semibold text-white">
+                    내 코스로 가기
+                  </Link>
+                </>
+              )}
+            </li>
+          )}
+          {next !== null && (
+            <li>
+              <button onClick={loadMore} disabled={loadingMore} className="h-11 w-full rounded-xl bg-gray-100 text-sm font-semibold text-gray-600">
+                {loadingMore ? "불러오는 중…" : "더 보기"}
+              </button>
+            </li>
+          )}
+        </ul>
+      )}
     </div>
+  );
+}
+
+function FeedCard({ c }: { c: FeedCourse }) {
+  return (
+    <Link href={`/community/${c.id}`} className="block active:opacity-80">
+      <RouteThumb points={c.points} className="aspect-[4/3] rounded-2xl ring-1 ring-black/5">
+        {c.coverPhotoUrl && (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img src={c.coverPhotoUrl} alt="" loading="lazy" className="absolute inset-0 h-full w-full object-cover" />
+        )}
+        <span className="absolute top-3 left-3 rounded-full bg-black/40 px-2.5 py-1 text-xs font-medium text-white backdrop-blur">
+          {c.region} · 장소 {c.points.length}곳
+        </span>
+      </RouteThumb>
+      <div className="mt-3 flex items-start gap-1">
+        <h2 className="flex-1 text-[17px] leading-snug font-bold">{c.title}</h2>
+        {c.verified && <VerifiedMark className="text-lg leading-snug" />}
+      </div>
+      {c.summary && <p className="mt-1 line-clamp-2 text-sm text-gray-500">{c.summary}</p>}
+      <div className="mt-2 flex items-center gap-3 text-[13px] text-gray-400">
+        <span className={cn("flex items-center gap-1", c.likedByMe && "text-primary")}>
+          <Heart size={14} fill={c.likedByMe ? "currentColor" : "none"} /> {formatCount(c.likes)}
+        </span>
+        <span className="flex items-center gap-1">
+          <MessageCircle size={14} /> {formatCount(c.comments)}
+        </span>
+        <span className="flex items-center gap-1">
+          <Bookmark size={14} /> {formatCount(c.saves)}
+        </span>
+        <span className="ml-auto truncate">
+          {c.author.profile ? `${c.author.profile.emoji} ` : ""}by {c.author.nickname}
+        </span>
+      </div>
+    </Link>
   );
 }

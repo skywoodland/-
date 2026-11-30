@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { db } from "@/lib/server/db";
 import { toMe } from "@/lib/server/mappers";
+import { footprintBalance } from "@/lib/server/rewards";
 import { jsonError, withUser } from "@/lib/server/session";
 
 export const runtime = "nodejs";
@@ -15,5 +16,5 @@ export const POST = withUser(async (user, _ctx, req) => {
     where: { id: user.id },
     data: { termsAgreedAt: user.termsAgreedAt ?? new Date(), marketingAgreed: b.marketing === true },
   });
-  return NextResponse.json({ user: toMe(updated) });
+  return NextResponse.json({ user: { ...toMe(updated), freeFootprints: await footprintBalance(user.id) } });
 });
