@@ -1,0 +1,94 @@
+@import "tailwindcss";
+
+/*
+ * 포인트 컬러는 아직 미확정(#2563EB 딥 코발트 블루 vs #FF5A36 코랄)입니다.
+ * 컴포넌트에서는 반드시 `primary` 토큰(bg-primary, text-primary, bg-primary-soft …)만 사용하세요.
+ * 확정되면 아래 :root 값만 바꾸면 됩니다. [data-point] 는 내 계정 > 포인트 컬러 미리보기용입니다.
+ */
+:root {
+  --primary: #2563eb;
+  --primary-strong: #1d4ed8;
+  --primary-soft: #eff4ff;
+  --background: #ffffff;
+  --foreground: #191f28;
+}
+
+:root[data-point="coral"] {
+  --primary: #ff5a36;
+  --primary-strong: #e8431f;
+  --primary-soft: #fff1ed;
+}
+
+@theme inline {
+  --color-primary: var(--primary);
+  --color-primary-strong: var(--primary-strong);
+  --color-primary-soft: var(--primary-soft);
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --font-sans: "Pretendard Variable", Pretendard, -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo",
+    "Noto Sans KR", "Malgun Gothic", sans-serif;
+}
+
+html,
+body {
+  background: #f2f4f6;
+  color: var(--foreground);
+  -webkit-tap-highlight-color: transparent;
+  word-break: keep-all;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  scrollbar-width: none;
+}
+
+@keyframes slide-up {
+  from {
+    transform: translateY(100%);
+  }
+  to {
+    transform: translateY(0);
+  }
+}
+@keyframes fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+@keyframes drop-in {
+  from {
+    transform: translateY(-120%);
+    opacity: 0;
+  }
+  to {
+    transform: translateY(0);
+    opacity: 1;
+  }
+}
+@keyframes pop-in {
+  from {
+    transform: scale(0.92);
+    opacity: 0;
+  }
+  to {
+    transform: scale(1);
+    opacity: 1;
+  }
+}
+.animate-slide-up {
+  animation: slide-up 0.25s ease-out;
+}
+.animate-fade-in {
+  animation: fade-in 0.2s ease-out;
+}
+.animate-drop-in {
+  animation: drop-in 0.35s cubic-bezier(0.2, 0.9, 0.3, 1.2);
+}
+.animate-pop-in {
+  animation: pop-in 0.18s ease-out;
+}

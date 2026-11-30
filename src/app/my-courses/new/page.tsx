@@ -1,0 +1,289 @@
+"use client";
+
+import { useRef, useState } from "react";
+import { useRouter } from "next/navigation";
+import { Bell, Loader2, Plus, X } from "lucide-react";
+import { DAYS, REGIONS, TASTE_CARDS, TIME_SLOTS } from "@/lib/mock";
+import type { MyCourse } from "@/lib/types";
+import { useApp } from "@/components/AppProvider";
+import { Modal, SubHeader, Switch } from "@/components/ui";
+import { cn } from "@/lib/utils";
+
+const CUSTOM = "직접 입력";
+
+export default function NewCoursePage() {
+  const app = useApp();
+  const router = useRouter();
+  const [profileId, setProfileId] = useState<string | null>(null);
+  const [title, setTitle] = useState("");
+  const [regionChoice, setRegionChoice] = useState<string>("성수동");
+  const [customRegion, setCustomRegion] = useState("");
+  const [day, setDay] = useState("토");
+  const [timeSlot, setTimeSlot] = useState("하루 종일");
+  const [mustInput, setMustInput] = useState("");
+  const [mustVisit, setMustVisit] = useState<string[]>([]);
+  const [modalOpen, setModalOpen] = useState(false);
+  const [waitingHere, setWaitingHere] = useState(false);
+  const pending = useRef<Promise<MyCourse> | null>(null);
+
+  const profile = app.profiles.find((p) => p.id === profileId);
+  const region = regionChoice === CUSTOM ? customRegion.trim() : regionChoice;
+  const canSubmit = !!profileId && title.trim().length > 0 && region.length > 0;
+
+  const addMust = () => {
+    const v = mustInput.trim();
+    if (!v || mustVisit.includes(v) || mustVisit.length >= 3) return;
+    setMustVisit([...mustVisit, v]);
+    setMustInput("");
+  };
+
+  const submit = () => {
+    if (!profile) return;
+    setWaitingHere(false);
+    setModalOpen(true);
+    const p = app.generateCourse({
+      profileId: profile.id,
+      profileName: profile.name,
+      tasteCards: profile.tasteCardIds.map((id) => TASTE_CARDS.find((t) => t.id === id)?.label).filter((x): x is string => !!x),
+      title: title.trim(),
+      region,
+      day,
+      timeSlot,
+      mustVisit,
+    });
+    pending.current = p;
+    // 실패하면 모달을 닫고 입력 화면에 머뭅니다 (에러는 토스트로 안내)
+    p.catch(() => setModalOpen(false));
+  };
+
+  // 기다리는 동안 커뮤니티 구경 → 완성되면 상단 배너
+  const browseWhileWaiting = () => {
+    setModalOpen(false);
+    router.push("/community");
+  };
+
+  // 여기서 기다리기 → 완성되면 바로 결과 화면
+  const waitHere = async () => {
+    setWaitingHere(true);
+    try {
+      const course = await pending.current!;
+      app.clearGeneration();
+      router.replace(`/my-courses/${course.id}`);
+    } catch {
+      setWaitingHere(false);
+    }
+  };
+
+  return (
+    <div className="pb-28">
+      <SubHeader title="새 코스 만들기" />
+
+      <div className="flex flex-col gap-8 px-4 pt-5">
+        {/* 1. 프로필 */}
+        <Field step={1} label="누구와 가나요?" hint="취향 프로필을 골라 주세요">
+          <div className="no-scrollbar -mx-4 flex gap-3 overflow-x-auto px-4">
+            {app.profiles.map((p) => (
+              <button
+                key={p.id}
+                onClick={() => setProfileId(p.id)}
+                className={cn(
+                  "flex shrink-0 items-center gap-2 rounded-full border py-2 pr-4 pl-2 text-sm font-semibold",
+                  profileId === p.id ? "border-primary bg-primary-soft text-primary" : "border-gray-200",
+                )}
+              >
+                <span className="flex h-8 w-8 items-center justify-center rounded-full bg-white text-lg">{p.emoji}</span>
+                {p.name}
+              </button>
+            ))}
+          </div>
+          {profile && (
+            <div className="mt-3 flex flex-wrap gap-1.5">
+              {profile.tasteCardIds.map((id) => {
+                const t = TASTE_CARDS.find((x) => x.id === id);
+                return t ? (
+                  <span key={id} className="rounded-full bg-gray-100 px-2.5 py-1 text-xs text-gray-600">
+                    {t.emoji} {t.label}
+                  </span>
+                ) : null;
+              })}
+            </div>
+          )}
+        </Field>
+
+        {/* 2. 제목 */}
+        <Field step={2} label="코스 제목">
+          <input
+            value={title}
+            maxLength={30}
+            onChange={(e) => setTitle(e.target.value)}
+            placeholder="예: 100일 기념 성수 데이트"
+            className="h-12 w-full rounded-xl bg-gray-100 px-4 text-[15px] outline-none focus:ring-2 focus:ring-primary"
+          />
+        </Field>
+
+        {/* 3. 지역/요일/시간대 */}
+        <Field step={3} label="언제, 어디로 가나요?">
+          <p className="mb-2 text-xs font-medium text-gray-500">지역</p>
+          <Chips options={[...REGIONS, CUSTOM]} value={regionChoice} onChange={setRegionChoice} />
+          {regionChoice === CUSTOM && (
+            <input
+              value={customRegion}
+              maxLength={30}
+              onChange={(e) => setCustomRegion(e.target.value)}
+              placeholder="예: 연남동, 전주 한옥마을, 강릉 안목해변"
+              className="mt-2 h-12 w-full rounded-xl bg-gray-100 px-4 text-[15px] outline-none focus:ring-2 focus:ring-primary"
+              autoFocus
+            />
+          )}
+          <p className="mt-4 mb-2 text-xs font-medium text-gray-500">요일</p>
+          <div className="grid grid-cols-7 gap-1.5">
+            {DAYS.map((d) => (
+              <button
+                key={d}
+                onClick={() => setDay(d)}
+                className={cn(
+                  "h-10 rounded-xl text-sm font-semibold",
+                  day === d ? "bg-primary text-white" : "bg-gray-100 text-gray-600",
+                  d === "토" && day !== d && "text-blue-500",
+                  d === "일" && day !== d && "text-red-500",
+                )}
+              >
+                {d}
+              </button>
+            ))}
+          </div>
+          <p className="mt-4 mb-2 text-xs font-medium text-gray-500">시간대</p>
+          <div className="grid grid-cols-2 gap-2">
+            {TIME_SLOTS.map((t) => (
+              <button
+                key={t.label}
+                onClick={() => setTimeSlot(t.label)}
+                className={cn(
+                  "rounded-xl border px-3 py-2.5 text-left",
+                  timeSlot === t.label ? "border-primary bg-primary-soft" : "border-gray-200",
+                )}
+              >
+                <p className={cn("text-sm font-bold", timeSlot === t.label && "text-primary")}>{t.label}</p>
+                <p className="text-xs text-gray-500">{t.desc}</p>
+              </button>
+            ))}
+          </div>
+        </Field>
+
+        {/* 4. 필수 방문 장소 */}
+        <Field step={4} label="꼭 가고 싶은 곳이 있나요?" hint="선택 · 최대 3곳">
+          <div className="flex gap-2">
+            <input
+              value={mustInput}
+              onChange={(e) => setMustInput(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && !e.nativeEvent.isComposing) {
+                  e.preventDefault();
+                  addMust();
+                }
+              }}
+              placeholder="장소 이름 입력"
+              className="h-12 flex-1 rounded-xl bg-gray-100 px-4 text-[15px] outline-none focus:ring-2 focus:ring-primary"
+            />
+            <button
+              onClick={addMust}
+              aria-label="필수 장소 추가"
+              className="flex h-12 w-12 items-center justify-center rounded-xl bg-gray-900 text-white"
+            >
+              <Plus size={20} />
+            </button>
+          </div>
+          {mustVisit.length > 0 && (
+            <div className="mt-3 flex flex-wrap gap-2">
+              {mustVisit.map((m) => (
+                <span key={m} className="flex items-center gap-1 rounded-full bg-primary-soft py-1.5 pr-2 pl-3 text-sm font-medium text-primary">
+                  📍 {m}
+                  <button aria-label={`${m} 삭제`} onClick={() => setMustVisit(mustVisit.filter((x) => x !== m))}>
+                    <X size={14} />
+                  </button>
+                </span>
+              ))}
+            </div>
+          )}
+        </Field>
+      </div>
+
+      <div className="fixed bottom-0 left-1/2 z-30 w-full max-w-[430px] -translate-x-1/2 border-t border-gray-100 bg-white px-4 pt-3 pb-[max(12px,env(safe-area-inset-bottom))]">
+        <button
+          disabled={!canSubmit}
+          onClick={submit}
+          className="h-14 w-full rounded-2xl bg-primary text-[16px] font-bold text-white disabled:bg-gray-200 disabled:text-gray-400"
+        >
+          {canSubmit
+            ? "코스 만들기"
+            : !profileId
+              ? "프로필을 먼저 골라 주세요"
+              : !title.trim()
+                ? "코스 제목을 입력해 주세요"
+                : "지역을 입력해 주세요"}
+        </button>
+      </div>
+
+      {/* 생성 중 모달 */}
+      <Modal open={modalOpen}>
+        <div className="flex flex-col items-center text-center">
+          <Loader2 size={40} className="animate-spin text-primary" />
+          <h2 className="mt-4 text-lg font-bold">코스를 생성 중입니다</h2>
+          <p className="mt-1 text-sm text-gray-500">
+            {profile?.emoji} {profile?.name} 취향으로 {region} 코스를 짜고 있어요.
+          </p>
+
+          {waitingHere ? (
+            <p className="mt-6 text-sm font-medium text-primary">실제 장소를 찾고 동선을 맞추는 중이에요. 잠시만 기다려 주세요…</p>
+          ) : (
+            <>
+              <div className="mt-5 flex w-full items-center gap-3 rounded-2xl bg-gray-50 px-4 py-3 text-left">
+                <Bell size={20} className="shrink-0 text-primary" />
+                <span className="flex-1 text-sm font-medium">완성되면 알림을 띄워드릴까요?</span>
+                <Switch checked={app.generation.notify} onChange={app.setNotify} label="완성 알림" />
+              </div>
+              <button onClick={browseWhileWaiting} className="mt-4 h-12 w-full rounded-xl bg-primary font-bold text-white">
+                기다리는 동안 다른 사람 코스 구경하기
+              </button>
+              <button onClick={waitHere} className="mt-2 h-10 w-full text-sm text-gray-500">
+                여기서 기다릴게요
+              </button>
+            </>
+          )}
+        </div>
+      </Modal>
+    </div>
+  );
+}
+
+function Field({ step, label, hint, children }: { step: number; label: string; hint?: string; children: React.ReactNode }) {
+  return (
+    <section>
+      <div className="mb-3 flex items-baseline gap-2">
+        <span className="flex h-5 w-5 items-center justify-center rounded-full bg-primary text-[11px] font-bold text-white">{step}</span>
+        <h2 className="text-[16px] font-bold">{label}</h2>
+        {hint && <span className="text-xs text-gray-400">{hint}</span>}
+      </div>
+      {children}
+    </section>
+  );
+}
+
+function Chips({ options, value, onChange }: { options: string[]; value: string; onChange: (v: string) => void }) {
+  return (
+    <div className="flex flex-wrap gap-2">
+      {options.map((o) => (
+        <button
+          key={o}
+          onClick={() => onChange(o)}
+          className={cn(
+            "rounded-full border px-4 py-2 text-sm font-semibold",
+            value === o ? "border-primary bg-primary text-white" : "border-gray-200 text-gray-600",
+          )}
+        >
+          {o}
+        </button>
+      ))}
+    </div>
+  );
+}

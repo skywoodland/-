@@ -1,0 +1,143 @@
+"use client";
+
+import Link from "next/link";
+import { usePathname, useRouter } from "next/navigation";
+import { CircleUserRound, Loader2, Route, Users, X } from "lucide-react";
+import { useApp } from "./AppProvider";
+import { BottomSheet } from "./ui";
+import { cn } from "@/lib/utils";
+
+const TABS = [
+  { href: "/my-courses", label: "내 코스", icon: Route },
+  { href: "/community", label: "커뮤니티", icon: Users },
+  { href: "/account", label: "내 계정", icon: CircleUserRound },
+];
+
+export function AppShell({ children }: { children: React.ReactNode }) {
+  const pathname = usePathname();
+  // 상세/에디터 같은 하위 화면에서는 탭바를 숨깁니다.
+  const isSubPage = pathname.split("/").filter(Boolean).length >= 2;
+
+  return (
+    <div className="relative mx-auto min-h-dvh w-full max-w-[430px] bg-white shadow-[0_0_24px_rgba(0,0,0,0.06)]">
+      <CompletionBanner pathname={pathname} />
+      <main className={cn(!isSubPage && "pb-20")}>{children}</main>
+      {!isSubPage && <BottomNav pathname={pathname} />}
+      <Toasts lifted={!isSubPage} />
+      <LoginSheet />
+    </div>
+  );
+}
+
+function BottomNav({ pathname }: { pathname: string }) {
+  return (
+    <nav className="fixed bottom-0 left-1/2 z-30 w-full max-w-[430px] -translate-x-1/2 border-t border-gray-100 bg-white/95 pb-[env(safe-area-inset-bottom)] backdrop-blur">
+      <ul className="grid grid-cols-3">
+        {TABS.map(({ href, label, icon: Icon }) => {
+          const active = pathname.startsWith(href);
+          return (
+            <li key={href}>
+              <Link
+                href={href}
+                className={cn(
+                  "flex h-16 flex-col items-center justify-center gap-1 text-[11px] font-medium",
+                  active ? "text-primary" : "text-gray-400",
+                )}
+              >
+                <Icon size={24} strokeWidth={active ? 2.4 : 1.8} />
+                {label}
+              </Link>
+            </li>
+          );
+        })}
+      </ul>
+    </nav>
+  );
+}
+
+function CompletionBanner({ pathname }: { pathname: string }) {
+  const { generation, clearGeneration } = useApp();
+  const router = useRouter();
+  // 생성 화면에서 기다리는 중이면 그 화면이 직접 결과로 이동합니다.
+  if (pathname === "/my-courses/new") return null;
+  if (generation.status === "pending") {
+    return (
+      <div className="fixed top-3 left-1/2 z-50 -translate-x-1/2 animate-drop-in">
+        <div className="flex items-center gap-2 rounded-full bg-gray-900/90 px-4 py-2 text-[13px] font-medium text-white shadow-lg whitespace-nowrap">
+          <Loader2 size={15} className="animate-spin" /> AI가 코스를 만드는 중이에요
+        </div>
+      </div>
+    );
+  }
+  if (generation.status !== "done" || !generation.notify || !generation.courseId) return null;
+  const id = generation.courseId;
+  return (
+    <div className="fixed top-3 left-1/2 z-50 w-[calc(100%-32px)] max-w-[398px] -translate-x-1/2 animate-drop-in">
+      <div className="flex items-center gap-2 rounded-2xl bg-gray-900 py-3 pr-2 pl-4 text-white shadow-xl">
+        <button
+          className="flex flex-1 items-center gap-2 text-left text-[15px] font-semibold"
+          onClick={() => {
+            clearGeneration();
+            router.push(`/my-courses/${id}`);
+          }}
+        >
+          <span className="text-xl">🎉</span>
+          코스 완성!
+          <span className="ml-auto rounded-full bg-primary px-3 py-1.5 text-[13px]">보러 가기</span>
+        </button>
+        <button aria-label="닫기" className="p-1.5 text-gray-400" onClick={clearGeneration}>
+          <X size={18} />
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function Toasts({ lifted }: { lifted: boolean }) {
+  const { toasts } = useApp();
+  if (!toasts.length) return null;
+  return (
+    <div
+      className={cn(
+        "pointer-events-none fixed left-1/2 z-[60] flex w-[calc(100%-32px)] max-w-[398px] -translate-x-1/2 flex-col gap-2",
+        lifted ? "bottom-24" : "bottom-24",
+      )}
+    >
+      {toasts.map((t) => (
+        <div
+          key={t.id}
+          className="pointer-events-auto flex animate-pop-in items-center justify-between gap-3 rounded-xl bg-gray-800/95 px-4 py-3 text-sm text-white shadow-lg"
+        >
+          <span>{t.message}</span>
+          {t.action && (
+            <button className="shrink-0 font-semibold text-primary-soft underline" onClick={t.action.onClick}>
+              {t.action.label}
+            </button>
+          )}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function LoginSheet() {
+  const { loginSheetOpen, closeLoginSheet, login } = useApp();
+  return (
+    <BottomSheet open={loginSheetOpen} onClose={closeLoginSheet}>
+      <div className="px-5 pt-2 pb-6 text-center">
+        <p className="text-3xl">👣</p>
+        <h2 className="mt-2 text-lg font-bold">로그인하고 내 코스를 만들어 보세요</h2>
+        <p className="mt-1 text-sm text-gray-500">코스 만들기, 담기, 게시하기는 로그인 후 쓸 수 있어요.</p>
+        <div className="mt-6 flex flex-col gap-2">
+          <button onClick={login} className="h-12 rounded-xl bg-[#FEE500] font-semibold text-[#191919]">
+            카카오로 시작하기
+          </button>
+          <button onClick={login} className="h-12 rounded-xl bg-[#03C75A] font-semibold text-white">
+            네이버로 시작하기
+          </button>
+        </div>
+        <p className="mt-3 text-xs text-gray-400">1단계 목업이라 버튼을 누르면 바로 로그인돼요.</p>
+      </div>
+    </BottomSheet>
+  );
+}

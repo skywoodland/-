@@ -1,0 +1,141 @@
+export type Region = "성수동" | "경주" | "부산";
+
+export interface PhotoTag {
+  /** 사진 위 위치 (0~100 %) */
+  x: number;
+  y: number;
+  label: string;
+  detail: string;
+}
+
+export interface Place {
+  id: string;
+  name: string;
+  category: string;
+  emoji: string;
+  /** 목업 사진 그라디언트 색상(hue) */
+  hue: number;
+  /** AI 3줄 요약 */
+  summary: [string, string, string];
+  menuTags: PhotoTag[];
+  spotTags: PhotoTag[];
+  /** 2단계: 카카오 로컬 API에서 가져온 실제 장소 정보 */
+  real?: boolean;
+  address?: string;
+  phone?: string;
+  /** 경도(x), 위도(y) */
+  x?: number;
+  y?: number;
+  /** 카카오맵 장소 상세 URL */
+  url?: string;
+  /** Google Places에서 받은 영업시간 (없으면 정보 없음) */
+  openingHours?: OpeningHours;
+}
+
+export interface HoursPoint {
+  /** 0=일요일 … 6=토요일 (Google Places 기준) */
+  day: number;
+  hour: number;
+  minute: number;
+}
+
+export interface OpeningHours {
+  /** close가 없으면 24시간 영업 */
+  periods: { open: HoursPoint; close?: HoursPoint }[];
+  /** 예: "월요일: 오전 11:00~오후 9:00" */
+  weekdayText: string[];
+}
+
+export interface TasteCard {
+  id: string;
+  emoji: string;
+  label: string;
+}
+
+export interface TasteProfile {
+  id: string;
+  emoji: string;
+  name: string;
+  tasteCardIds: string[];
+}
+
+/** 커뮤니티에 게시된 코스의 장소 (지역 풀의 슬롯/인덱스 참조) */
+export interface StopRef {
+  slot: number;
+  idx: number;
+  time: string;
+}
+
+export interface CommunityCourse {
+  id: string;
+  title: string;
+  region: Region;
+  summary: string;
+  verified: boolean;
+  likes: number;
+  saves: number;
+  monthlyScore: number;
+  createdAt: string; // ISO
+  author: {
+    nickname: string;
+    tastePublic: boolean;
+    profile?: { emoji: string; name: string; tasteCardIds: string[] };
+  };
+  stops: StopRef[];
+}
+
+export interface Comment {
+  id: string;
+  nickname: string;
+  text: string;
+  ago: string;
+}
+
+/** 에디터에서 다루는 한 장소. options[0..4] = A~E 안 */
+export interface EditorStop {
+  key: string;
+  options: Place[];
+  selected: number;
+  duration: number; // 분
+  fixed?: boolean; // 필수 방문 장소
+}
+
+export interface MyCourse {
+  id: string;
+  title: string;
+  /** 2단계부터 자유 입력 지역(한국) 허용 */
+  region: string;
+  day: string;
+  timeSlot: string;
+  startMin: number;
+  profileId?: string;
+  pinned: boolean;
+  isNew?: boolean;
+  createdAt: string;
+  stops: EditorStop[];
+  /** 코스 한 줄 소개 (AI 생성) */
+  summary?: string;
+  /** "ai" = 카카오+LLM 실제 생성, "mock" = 목업 */
+  source?: "ai" | "mock";
+  /** 생성 중 자동으로 바뀐 점 (휴무 교체 등) — 결과 화면 상단에 표시 */
+  notices?: string[];
+}
+
+/** POST /api/generate-course 요청 */
+export interface GenerateCourseRequest {
+  profileName: string;
+  tasteCards: string[]; // 취향 카드 라벨 (예: "감성 카페")
+  title: string;
+  region: string;
+  day: string; // 월~일
+  timeSlot: string; // 오전/오후/저녁/하루 종일
+  mustVisit: string[];
+  profileId?: string;
+}
+
+export interface GenerateCourseResponse {
+  course: MyCourse;
+  source: "ai" | "mock";
+  /** 목업으로 대체됐거나 일부 보정이 있었을 때 사유 */
+  notice?: string;
+}
