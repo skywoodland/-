@@ -119,6 +119,8 @@ export interface MyCourse {
   source?: "ai" | "mock";
   /** 생성 중 자동으로 바뀐 점 (휴무 교체 등) — 결과 화면 상단에 표시 */
   notices?: string[];
+  /** 다녀와서 올린 인증 사진 (없으면 동선 지도 카드로 표시) */
+  coverPhotoUrl?: string;
 }
 
 /** POST /api/generate-course 요청 */

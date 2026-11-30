@@ -5,7 +5,8 @@ import { useParams, useRouter } from "next/navigation";
 import { Heart, MessageCircle, Plus, Share2, Hash, Send, Lock } from "lucide-react";
 import { COMMUNITY_COURSES, TASTE_CARDS, courseFromCommunity, placeOf } from "@/lib/mock";
 import { useApp } from "@/components/AppProvider";
-import { BottomSheet, MockPhoto, RouteMap, SubHeader, VerifiedMark } from "@/components/ui";
+import { BottomSheet, MockPhoto, SubHeader, VerifiedMark } from "@/components/ui";
+import { CourseMap } from "@/components/CourseMap";
 import type { PhotoTag } from "@/lib/types";
 import { cn, formatCount, formatHHMM } from "@/lib/utils";
 
@@ -60,7 +61,7 @@ export default function CourseDetailPage() {
         }
       />
 
-      <RouteMap points={places.map((p) => ({ emoji: p.emoji, name: p.name }))} />
+      <CourseMap points={places.map((p) => ({ emoji: p.emoji, name: p.name, x: p.x, y: p.y }))} />
 
       <section className="px-4 pt-5">
         <div className="flex items-start gap-1.5">

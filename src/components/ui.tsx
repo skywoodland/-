@@ -151,7 +151,7 @@ export function RouteMap({
         </div>
       ))}
       <span className="absolute right-2 bottom-2 rounded-md bg-white/80 px-1.5 py-0.5 text-[10px] text-gray-500">
-        {hasGeo ? "실제 위치 기준 동선 · 카카오맵 연동 예정" : "동선 미리보기 · 지도 연동 예정"}
+        동선 미리보기
       </span>
     </div>
   );
@@ -178,6 +178,56 @@ function geoToBox(pts: { x: number; y: number }[]) {
     }
   });
   return out;
+}
+
+/* ---------------- Route thumbnail ---------------- */
+
+/**
+ * 인증 사진이 아직 없는 코스의 대표 썸네일. 동선 지도 스타일의 정사각 카드.
+ * (목록에 여러 개가 뜨므로 SDK 지도 대신 가벼운 SVG로 그립니다)
+ */
+export function RouteThumb({
+  points,
+  className,
+  children,
+}: {
+  points: { x?: number; y?: number }[];
+  className?: string;
+  children?: React.ReactNode;
+}) {
+  const n = points.length;
+  const geo = n > 1 && points.every((p) => typeof p.x === "number" && typeof p.y === "number");
+  let pts: { x: number; y: number }[];
+  if (geo) {
+    const xs = points.map((p) => p.x!), ys = points.map((p) => p.y!);
+    const minX = Math.min(...xs), maxX = Math.max(...xs), minY = Math.min(...ys), maxY = Math.max(...ys);
+    const span = Math.max(maxX - minX, (maxY - minY) * 1.25, 0.002);
+    const cx = (minX + maxX) / 2, cy = (minY + maxY) / 2;
+    pts = points.map((p) => ({ x: 48 + ((p.x! - cx) / span) * 56, y: 46 - ((p.y! - cy) / span) * 56 * 1.25 }));
+  } else {
+    pts = points.map((_, i) => ({ x: n === 1 ? 50 : 18 + (i * 64) / (n - 1), y: [64, 36, 60, 32, 66][i % 5] }));
+  }
+  const d = pts.map((c, i) => `${i ? "L" : "M"}${c.x.toFixed(1)} ${c.y.toFixed(1)}`).join(" ");
+  return (
+    <div className={cn("relative overflow-hidden bg-[#f3f6f1]", className)}>
+      <svg viewBox="0 0 100 100" className="absolute inset-0 h-full w-full" aria-hidden>
+        <path d="M-5 80 C 25 66, 50 92, 105 72" stroke="#dbe9f6" strokeWidth="8" fill="none" />
+        <path d="M0 40 H100 M30 0 V100 M74 0 V100 M0 10 L100 34" stroke="#ffffff" strokeWidth="2.4" fill="none" />
+        <rect x="38" y="4" width="24" height="16" rx="3" fill="#e2eedb" />
+        <rect x="80" y="46" width="16" height="14" rx="3" fill="#e2eedb" />
+        <path d={d} stroke="var(--primary)" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round" fill="none" />
+        {pts.map((c, i) => (
+          <g key={i}>
+            <circle cx={c.x} cy={c.y} r="5.2" fill="var(--primary)" stroke="#fff" strokeWidth="1.6" />
+            <text x={c.x} y={c.y + 2} textAnchor="middle" fontSize="5.6" fontWeight="800" fill="#fff">
+              {i + 1}
+            </text>
+          </g>
+        ))}
+      </svg>
+      {children}
+    </div>
+  );
 }
 
 /* ---------------- Switch ---------------- */

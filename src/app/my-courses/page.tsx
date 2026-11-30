@@ -5,10 +5,10 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { ArrowUpDown, Pencil, Pin, Plus } from "lucide-react";
 import { useApp } from "@/components/AppProvider";
-import { BottomSheet, MockPhoto } from "@/components/ui";
+import { BottomSheet, RouteThumb } from "@/components/ui";
 import { ProfileEditSheet, ReorderSheet } from "@/components/ProfileSheets";
 import type { TasteProfile } from "@/lib/types";
-import { cn, coverOf } from "@/lib/utils";
+import { cn } from "@/lib/utils";
 
 export default function MyCoursesPage() {
   const app = useApp();
@@ -88,13 +88,24 @@ export default function MyCoursesPage() {
             {courses.map((c) => (
               <li key={c.id} className="relative">
                 <Link href={`/my-courses/${c.id}`} className="block active:opacity-80">
-                  <MockPhoto place={coverOf(c)} className="aspect-square rounded-2xl" emojiSize="text-5xl">
+                  {/* 인증 사진이 생기면 사진, 아니면 동선 지도 카드 */}
+                  <RouteThumb
+                    points={c.stops.map((s) => s.options[s.selected])}
+                    className="aspect-square rounded-2xl ring-1 ring-black/5"
+                  >
+                    {c.coverPhotoUrl && (
+                      // eslint-disable-next-line @next/next/no-img-element
+                      <img src={c.coverPhotoUrl} alt="" className="absolute inset-0 h-full w-full object-cover" />
+                    )}
+                    <span className="absolute bottom-2 left-2 rounded-full bg-white/90 px-2 py-0.5 text-[10px] font-semibold text-gray-700 shadow-sm">
+                      {c.stops.length}곳 · {c.source === "ai" ? "AI 코스" : c.region}
+                    </span>
                     {c.isNew && (
                       <span className="absolute top-2 left-2 rounded-full bg-primary px-2 py-0.5 text-[10px] font-bold text-white">
                         NEW
                       </span>
                     )}
-                  </MockPhoto>
+                  </RouteThumb>
                   <p className="mt-2 line-clamp-2 text-sm leading-snug font-semibold">{c.title}</p>
                   <p className="mt-0.5 text-xs text-gray-400">
                     {c.region} · {c.day}요일 · {c.stops.length}곳

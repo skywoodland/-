@@ -326,6 +326,25 @@ export const PLACE_POOL: Record<Region, Place[][]> = {
   ],
 };
 
+/* 목업 장소에도 지도용 좌표를 붙입니다. (지역 중심 근처의 가상 위치, 실제 가게 위치 아님) */
+const REGION_CENTER: Record<Region, { x: number; y: number }> = {
+  성수동: { x: 127.0557, y: 37.5447 },
+  경주: { x: 129.2103, y: 35.838 },
+  부산: { x: 129.1604, y: 35.1587 },
+};
+(Object.keys(PLACE_POOL) as Region[]).forEach((region) => {
+  const c = REGION_CENTER[region];
+  const spread = region === "성수동" ? 0.006 : 0.012;
+  PLACE_POOL[region].forEach((slot, si) =>
+    slot.forEach((p, pi) => {
+      const angle = ((si * 5 + pi) * 137.5 * Math.PI) / 180; // 골고루 흩어지게
+      const r = spread * (0.35 + ((si * 5 + pi) % 7) / 10);
+      p.x = +(c.x + Math.cos(angle) * r * 1.25).toFixed(6);
+      p.y = +(c.y + Math.sin(angle) * r).toFixed(6);
+    }),
+  );
+});
+
 export const REGIONS: Region[] = ["성수동", "경주", "부산"];
 export const DAYS = ["월", "화", "수", "목", "금", "토", "일"];
 export const TIME_SLOTS: { label: string; desc: string; start: number; slots: number[] }[] = [

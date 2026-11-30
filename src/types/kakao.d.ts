@@ -1,0 +1,32 @@
+/* 카카오맵 JS SDK에서 쓰는 부분만 최소로 선언 */
+declare namespace kakao.maps {
+  function load(cb: () => void): void;
+  class LatLng {
+    constructor(lat: number, lng: number);
+  }
+  class LatLngBounds {
+    constructor();
+    extend(latlng: LatLng): void;
+  }
+  class Map {
+    constructor(container: HTMLElement, options: { center: LatLng; level?: number; draggable?: boolean; scrollwheel?: boolean; disableDoubleClickZoom?: boolean });
+    setBounds(bounds: LatLngBounds, paddingTop?: number, paddingRight?: number, paddingBottom?: number, paddingLeft?: number): void;
+    setCenter(latlng: LatLng): void;
+    setLevel(level: number): void;
+    setZoomable(zoomable: boolean): void;
+    setDraggable(draggable: boolean): void;
+    relayout(): void;
+  }
+  class CustomOverlay {
+    constructor(options: { position: LatLng; content: HTMLElement | string; yAnchor?: number; xAnchor?: number; zIndex?: number; map?: Map });
+    setMap(map: Map | null): void;
+  }
+  class Polyline {
+    constructor(options: { path: LatLng[]; strokeWeight?: number; strokeColor?: string; strokeOpacity?: number; strokeStyle?: string; map?: Map });
+    setMap(map: Map | null): void;
+  }
+}
+
+interface Window {
+  kakao?: typeof kakao;
+}

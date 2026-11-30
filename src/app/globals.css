@@ -92,3 +92,39 @@ body {
 .animate-pop-in {
   animation: pop-in 0.18s ease-out;
 }
+
+/* 카카오맵 번호 핀 (CustomOverlay) */
+.mdr-pin {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  transform: translateY(2px);
+  pointer-events: none;
+}
+.mdr-pin-label {
+  max-width: 88px;
+  margin-bottom: 2px;
+  overflow: hidden;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.95);
+  padding: 2px 6px;
+  font-size: 10px;
+  font-weight: 600;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.15);
+}
+.mdr-pin-num {
+  display: flex;
+  height: 28px;
+  width: 28px;
+  align-items: center;
+  justify-content: center;
+  border-radius: 9999px;
+  border: 2px solid #fff;
+  background: var(--primary);
+  color: #fff;
+  font-size: 12px;
+  font-weight: 800;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.25);
+}

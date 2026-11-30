@@ -5,12 +5,16 @@ import { useParams } from "next/navigation";
 import { Clock, ExternalLink, Footprints, GripVertical, MapPin, Minus, Phone, Plus, RefreshCw, Sparkles, TriangleAlert } from "lucide-react";
 import { hoursTextFor, openStatus } from "@/lib/hours";
 import { useApp } from "@/components/AppProvider";
-import { BottomSheet, MockPhoto, RouteMap, SubHeader } from "@/components/ui";
+import { useLongPressReorder } from "@/components/useLongPressReorder";
+import { BottomSheet, MockPhoto, SubHeader } from "@/components/ui";
+import { CourseMap } from "@/components/CourseMap";
 import type { EditorStop, MyCourse, Place } from "@/lib/types";
 import { TRAVEL_MIN, cn, formatDuration, formatMin, stopStartTimes } from "@/lib/utils";
 
 const LETTERS = ["A", "B", "C", "D", "E"];
 const SUMMARY_LABELS = ["대표 메뉴", "핵심 장점", "방문 팁"];
+const MIN_STAY = 30;
+const MAX_STAY = 300;
 
 export default function CourseEditorPage() {
   const { id } = useParams<{ id: string }>();
@@ -38,8 +42,6 @@ function Editor({ course }: { course: MyCourse }) {
   const app = useApp();
   const [detailIdx, setDetailIdx] = useState<number | null>(null);
   const [swapIdx, setSwapIdx] = useState<number | null>(null);
-  const [dragIdx, setDragIdx] = useState<number | null>(null);
-  const itemRefs = useRef<(HTMLLIElement | null)[]>([]);
 
   const stops = course.stops;
   const times = stopStartTimes(course.startMin, stops);
@@ -50,8 +52,8 @@ function Editor({ course }: { course: MyCourse }) {
 
   const adjust = (i: number, delta: number) => {
     const d = stops[i].duration + delta;
-    if (d < 30) return app.toast("최소 30분은 머물러야 해요");
-    if (d > 300) return app.toast("한 장소에 최대 5시간까지 설정할 수 있어요");
+    if (d < MIN_STAY || d > MAX_STAY) return;
+    navigator.vibrate?.(6);
     setStops(stops.map((s, j) => (j === i ? { ...s, duration: d } : s)));
   };
 
@@ -61,35 +63,20 @@ function Editor({ course }: { course: MyCourse }) {
     app.toast(`${stops[i].options[optionIdx].name}(으)로 바꿨어요`);
   };
 
-  /* ---- 드래그로 순서(=시간) 바꾸기 ---- */
-  const onDragStart = (e: React.PointerEvent, i: number) => {
-    e.preventDefault();
-    e.stopPropagation();
-    (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
-    setDragIdx(i);
-  };
-  const onDragMove = (e: React.PointerEvent) => {
-    if (dragIdx === null) return;
-    const y = e.clientY;
-    for (let j = 0; j < stops.length; j++) {
-      if (j === dragIdx) continue;
-      const r = itemRefs.current[j]?.getBoundingClientRect();
-      if (!r) continue;
-      const mid = r.top + r.height / 2;
-      if ((j < dragIdx && y < mid) || (j > dragIdx && y > mid)) {
-        const next = [...stops];
-        const [moved] = next.splice(dragIdx, 1);
-        next.splice(j, 0, moved);
-        setStops(next);
-        setDragIdx(j);
-        break;
-      }
-    }
-  };
-  const onDragEnd = () => {
-    if (dragIdx !== null) app.toast("순서를 바꾸고 시간을 다시 맞췄어요");
-    setDragIdx(null);
-  };
+  /* ---- 길게 눌러 드래그로 순서(=시간) 바꾸기 ---- */
+  const stopsRef = useRef(stops);
+  stopsRef.current = stops;
+  const { listRef, itemRefs, dragIdx, pressIdx, bind, shouldIgnoreClick } = useLongPressReorder({
+    keys: stops.map((s) => s.key),
+    onMove: (from, to) => {
+      const next = [...stopsRef.current];
+      const [moved] = next.splice(from, 1);
+      next.splice(to, 0, moved);
+      stopsRef.current = next;
+      setStops(next);
+    },
+    onEnd: (moved) => moved && app.toast("순서를 바꾸고 시간을 다시 맞췄어요"),
+  });
 
   const detailStop = detailIdx !== null ? stops[detailIdx] : null;
   const detailPlace = detailStop ? detailStop.options[detailStop.selected] : null;
@@ -99,7 +86,7 @@ function Editor({ course }: { course: MyCourse }) {
     <div className="pb-28">
       <SubHeader title={course.title} />
 
-      <RouteMap
+      <CourseMap
         points={stops.map((s) => {
           const p = s.options[s.selected];
           return { emoji: p.emoji, name: p.name, x: p.x, y: p.y };
@@ -140,11 +127,11 @@ function Editor({ course }: { course: MyCourse }) {
           · 총 {formatDuration(endMin - course.startMin)}
         </p>
         <p className="mt-1 text-xs text-gray-400">
-          <GripVertical size={12} className="inline" /> 를 끌어 순서를 바꾸고, −30분 / +30분으로 머무는 시간을 조절하세요.
+          카드를 <b>길게 눌러 끌면</b> 순서가 바뀌고, −30분 / +30분으로 머무는 시간을 조절할 수 있어요.
         </p>
       </section>
 
-      <ol className="mt-4 flex flex-col px-4" onPointerMove={onDragMove} onPointerUp={onDragEnd} onPointerCancel={onDragEnd}>
+      <ol ref={listRef} className="relative mt-4 flex flex-col px-4">
         {stops.map((s, i) => {
           const p = s.options[s.selected];
           return (
@@ -157,24 +144,28 @@ function Editor({ course }: { course: MyCourse }) {
               <div
                 role="button"
                 tabIndex={0}
-                onClick={() => setDetailIdx(i)}
+                {...bind(i)}
+                onClick={() => !shouldIgnoreClick() && setDetailIdx(i)}
                 onKeyDown={(e) => e.key === "Enter" && setDetailIdx(i)}
                 className={cn(
-                  "flex gap-3 rounded-2xl border bg-white p-3 transition-shadow",
-                  dragIdx === i ? "border-primary shadow-xl" : "border-gray-100 shadow-sm",
+                  "flex gap-3 rounded-2xl border bg-white p-3 transition-[box-shadow,border-color,transform] duration-150 select-none [-webkit-touch-callout:none]",
+                  dragIdx === i
+                    ? "border-primary shadow-2xl"
+                    : pressIdx === i
+                      ? "scale-[0.98] border-primary/40 shadow-md"
+                      : "border-gray-100 shadow-sm",
                 )}
               >
-                <button
+                <span
+                  data-drag-handle
                   aria-label="끌어서 순서 바꾸기"
-                  onPointerDown={(e) => onDragStart(e, i)}
-                  onClick={(e) => e.stopPropagation()}
                   className="-ml-1 flex w-6 cursor-grab touch-none items-center justify-center text-gray-300 active:cursor-grabbing"
                 >
                   <GripVertical size={20} />
-                </button>
+                </span>
                 <MockPhoto place={p} className="h-20 w-20 shrink-0 rounded-xl" emojiSize="text-3xl" />
                 <div className="min-w-0 flex-1">
-                  <p className="text-xs font-semibold text-primary">
+                  <p className="text-xs font-semibold text-primary tabular-nums">
                     {formatMin(times[i])} ~ {formatMin(times[i] + s.duration)}
                   </p>
                   <p className="mt-0.5 truncate text-[15px] font-bold">
@@ -184,18 +175,29 @@ function Editor({ course }: { course: MyCourse }) {
                   <p className="truncate text-xs text-gray-400">
                     {p.category} · {formatDuration(s.duration)}
                   </p>
+                  {/* 머무는 시간 막대 (±30분에 따라 부드럽게 늘고 줄어듦) */}
+                  <div className="mt-1.5 h-1 w-full overflow-hidden rounded-full bg-gray-100">
+                    <div
+                      className="h-full rounded-full bg-primary/70 transition-[width] duration-300 ease-out"
+                      style={{ width: `${(s.duration / MAX_STAY) * 100}%` }}
+                    />
+                  </div>
                   <HoursLine place={p} day={course.day} start={times[i]} end={times[i] + s.duration} />
                   <div className="mt-2 flex items-center gap-1.5" onClick={(e) => e.stopPropagation()}>
                     <button
                       onClick={() => adjust(i, -30)}
-                      className="flex h-7 items-center gap-0.5 rounded-lg bg-gray-100 px-2 text-xs font-semibold text-gray-600"
+                      disabled={s.duration <= MIN_STAY}
+                      aria-label="30분 줄이기"
+                      className="flex h-8 items-center gap-0.5 rounded-lg bg-gray-100 px-2.5 text-xs font-semibold text-gray-600 transition active:scale-95 active:bg-gray-200 disabled:opacity-40"
                     >
                       <Minus size={12} />
                       30분
                     </button>
                     <button
                       onClick={() => adjust(i, 30)}
-                      className="flex h-7 items-center gap-0.5 rounded-lg bg-gray-100 px-2 text-xs font-semibold text-gray-600"
+                      disabled={s.duration >= MAX_STAY}
+                      aria-label="30분 늘리기"
+                      className="flex h-8 items-center gap-0.5 rounded-lg bg-gray-100 px-2.5 text-xs font-semibold text-gray-600 transition active:scale-95 active:bg-gray-200 disabled:opacity-40"
                     >
                       <Plus size={12} />
                       30분
@@ -205,7 +207,7 @@ function Editor({ course }: { course: MyCourse }) {
                     ) : (
                       <button
                         onClick={() => setSwapIdx(i)}
-                        className="ml-auto flex h-7 items-center gap-1 rounded-lg bg-primary-soft px-2 text-xs font-bold text-primary"
+                        className="ml-auto flex h-8 items-center gap-1 rounded-lg bg-primary-soft px-2.5 text-xs font-bold text-primary transition active:scale-95"
                       >
                         <RefreshCw size={12} /> 바꾸기
                       </button>
