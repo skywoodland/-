@@ -7,5 +7,6 @@ try {
 
 export default defineConfig({
   schema: "prisma/schema.prisma",
-  datasource: { url: process.env.DATABASE_URL ?? "" },
+  // CLI(db push)는 DIRECT_URL(Supabase Session pooler)을 우선 사용. 앱은 DATABASE_URL(Transaction pooler)로 접속
+  datasource: { url: process.env.DIRECT_URL || process.env.DATABASE_URL || "" },
 });

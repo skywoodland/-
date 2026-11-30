@@ -1,4 +1,4 @@
-// 맘대로 DB 스키마 (AWS RDS PostgreSQL)
+// 맘대로 DB 스키마 (Supabase PostgreSQL)
 // 반영: npx prisma db push   ·   클라이언트 생성: npx prisma generate (npm install 때 자동)
 
 generator client {

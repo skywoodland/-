@@ -32,7 +32,7 @@
 | 영역 | 기술 |
 |---|---|
 | Frontend / API | Next.js (App Router), TypeScript, Tailwind CSS, lucide-react |
-| Database & ORM | AWS RDS (PostgreSQL) + Prisma ORM |
+| Database & ORM | Supabase PostgreSQL (DB로만 사용) + Prisma ORM |
 | Auth | NextAuth.js (Kakao, Naver 소셜 로그인) |
 | File Storage | AWS S3 (Presigned URL 방식 직접 업로드) |
 | Map & AI | 카카오 로컬 API, 카카오맵 JS SDK, Gemini(또는 OpenAI) API |

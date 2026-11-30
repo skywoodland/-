@@ -84,13 +84,17 @@ npm run dev                  # .env 파일을 바꾸면 dev 서버를 다시 켜
 - `src/components/useLongPressReorder.ts` — 타임라인 카드 길게 누르기(0.32초) → 드래그로 순서 변경. 누르기 전에 손가락이 움직이면 그냥 스크롤, 드래그 중엔 스크롤 막고 화면 끝에서 자동 스크롤, 다른 카드는 부드럽게 자리 이동. 왼쪽 손잡이는 바로 드래그.
 - 목업 장소에도 지도용 가상 좌표를 붙였어요 (실제 가게 위치 아님).
 
-## 4단계: 회원·DB (AWS RDS + Prisma + Auth.js)
+## 4단계: 회원·DB (Supabase PostgreSQL + Prisma + Auth.js)
 
 ### 설정 순서
-1. **RDS PostgreSQL 만들기** → 엔드포인트·사용자·비밀번호로 `DATABASE_URL` 작성 (`?sslmode=require` 붙이기). 보안 그룹 인바운드에 5432 포트 허용 (Vercel은 고정 IP가 없어서 `0.0.0.0/0` + 강한 비밀번호가 현실적, 퍼블릭 액세스 "예").
-2. **테이블 만들기**: `.env.local`에 `DATABASE_URL`을 넣고
+1. **Supabase 프로젝트 만들기** (리전: Seoul) → 상단 **Connect**에서 연결 문자열 복사.
+   - `DATABASE_URL` = Transaction pooler(6543) + `?sslmode=require` — 앱(Vercel 서버리스)이 사용
+   - `DIRECT_URL` = Session pooler(5432) + `?sslmode=require` — `prisma db push`가 사용
+   - `[YOUR-PASSWORD]` 자리는 DB 비밀번호로 바꾸기 (특수문자는 URL 인코딩)
+   - Supabase의 Auth·Storage·자동 API는 쓰지 않고, Postgres DB로만 씁니다 (로그인은 Auth.js).
+2. **테이블 만들기**: `.env.local`에 두 값을 넣고
    ```bash
-   npx prisma db push      # prisma/schema.prisma 내용을 RDS에 반영
+   npx prisma db push      # prisma/schema.prisma 내용을 Supabase DB에 반영
    npx prisma studio       # (선택) 브라우저에서 데이터 보기
    ```
    스키마를 바꾼 뒤에도 `npx prisma db push`를 다시 실행하면 돼요.

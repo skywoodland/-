@@ -54,7 +54,7 @@ export function withUser<C>(fn: Handler<C>) {
 export function dbErrorText(e: unknown) {
   const msg = e instanceof Error ? e.message : String(e);
   if (/ECONNREFUSED|ETIMEDOUT|ENOTFOUND|timeout|Can't reach/i.test(msg))
-    return "DB에 연결하지 못했어요. DATABASE_URL 주소와 RDS 보안 그룹(5432 포트 허용)을 확인해 주세요";
+    return "DB에 연결하지 못했어요. DATABASE_URL(Supabase Transaction pooler 주소)을 확인해 주세요";
   if (/password authentication failed/i.test(msg)) return "DB 비밀번호가 맞지 않아요. DATABASE_URL을 확인해 주세요";
   if (/does not exist/i.test(msg)) return "DB에 테이블이 없어요. npx prisma db push를 먼저 실행해 주세요";
   return `DB 오류: ${msg.slice(0, 200)}`;
