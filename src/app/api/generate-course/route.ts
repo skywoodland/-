@@ -3,6 +3,7 @@ import { DAYS, TIME_SLOTS } from "@/lib/mock";
 import type { GenerateCourseRequest, GenerateCourseResponse } from "@/lib/types";
 import { CourseGenError } from "@/lib/server/errors";
 import { generateRealCourse } from "@/lib/server/engine";
+import { currentUser, missingAuthEnv } from "@/lib/server/session";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -32,6 +33,17 @@ function validate(body: unknown): GenerateCourseRequest | string {
 }
 
 export async function POST(request: Request) {
+  // 코스 만들기는 로그인한 회원만 (AI·지도 API 비용 보호)
+  const miss = missingAuthEnv();
+  if (miss.length) {
+    return NextResponse.json({ error: `서버에 ${miss.join(", ")}이(가) 설정되지 않았어요`, code: "MISSING_KEYS" }, { status: 500 });
+  }
+  try {
+    if (!(await currentUser())) return NextResponse.json({ error: "로그인이 필요해요", code: "UNAUTHORIZED" }, { status: 401 });
+  } catch (e) {
+    console.error("[generate-course] auth", e);
+    return NextResponse.json({ error: "로그인 정보를 확인하지 못했어요 (DB 연결을 확인해 주세요)", code: "DB_ERROR" }, { status: 500 });
+  }
   let body: unknown;
   try {
     body = await request.json();

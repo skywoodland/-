@@ -83,3 +83,25 @@ npm run dev                  # .env 파일을 바꾸면 dev 서버를 다시 켜
 - `RouteThumb` (`src/components/ui.tsx`) — 인증 사진이 없는 내 코스 카드 썸네일. 목록에 여러 개라 SDK 대신 가벼운 SVG 동선 카드로 그려요. `coverPhotoUrl` 이 생기면 사진으로 바뀌어요.
 - `src/components/useLongPressReorder.ts` — 타임라인 카드 길게 누르기(0.32초) → 드래그로 순서 변경. 누르기 전에 손가락이 움직이면 그냥 스크롤, 드래그 중엔 스크롤 막고 화면 끝에서 자동 스크롤, 다른 카드는 부드럽게 자리 이동. 왼쪽 손잡이는 바로 드래그.
 - 목업 장소에도 지도용 가상 좌표를 붙였어요 (실제 가게 위치 아님).
+
+## 4단계: 회원·DB (AWS RDS + Prisma + Auth.js)
+
+### 설정 순서
+1. **RDS PostgreSQL 만들기** → 엔드포인트·사용자·비밀번호로 `DATABASE_URL` 작성 (`?sslmode=require` 붙이기). 보안 그룹 인바운드에 5432 포트 허용 (Vercel은 고정 IP가 없어서 `0.0.0.0/0` + 강한 비밀번호가 현실적, 퍼블릭 액세스 "예").
+2. **테이블 만들기**: `.env.local`에 `DATABASE_URL`을 넣고
+   ```bash
+   npx prisma db push      # prisma/schema.prisma 내용을 RDS에 반영
+   npx prisma studio       # (선택) 브라우저에서 데이터 보기
+   ```
+   스키마를 바꾼 뒤에도 `npx prisma db push`를 다시 실행하면 돼요.
+3. **로그인 키**: `AUTH_SECRET`, `AUTH_KAKAO_ID/SECRET`, `AUTH_NAVER_ID/SECRET` (`.env.example` 참고). Redirect URI는 `https://도메인/api/auth/callback/kakao`, `.../naver`.
+4. Vercel 환경변수에도 똑같이 넣고 Redeploy. (`npm install` 때 `prisma generate`가 자동 실행돼요)
+
+### 구조
+- `prisma/schema.prisma` — User · Profile · Course · FootprintLog. 클라이언트는 `src/generated/prisma`(git 제외)로 생성.
+- `src/auth.ts` — Auth.js v5, JWT 세션, 로그인 순간 `User`를 만들거나 찾음(`authProvider` + `authProviderId`).
+- 온보딩 `/onboarding`: 약관 동의 → 닉네임(실시간 중복 확인 `GET /api/nickname/check`) → 첫 취향 프로필. 서버 상태로 단계를 정해서 중간에 나가도 이어져요.
+- API: `GET/PATCH /api/me`, `POST /api/me/terms`, `POST /api/profiles`, `PATCH·DELETE /api/profiles/[id]`, `PUT /api/profiles/order`, `POST /api/courses`, `PATCH·DELETE /api/courses/[id]`. 모두 로그인 필수, 본인 데이터만.
+- 코스 편집(장소 교체·순서·±30분·📌)은 화면에 바로 반영하고 0.6초 모아서 저장.
+- 초대 링크 `/invite/코드` → 그 브라우저로 가입하면 초대한 사람·가입한 사람 모두 무료 발자국 5개(60일).
+- 코스 만들기(`/api/generate-course`)도 이제 로그인 필수 (AI·지도 API 비용 보호).

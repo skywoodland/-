@@ -43,11 +43,14 @@ export default function CourseDetailPage() {
   };
 
   const saveToMine = () =>
-    app.requireLogin(() => {
-      const mine = courseFromCommunity(course);
-      app.addMyCourse(mine);
-      app.markSaved(course.id);
-      app.toast("내 코스에 담았어요", { label: "편집하기", onClick: () => router.push(`/my-courses/${mine.id}`) });
+    app.requireLogin(async () => {
+      try {
+        const mine = await app.saveCourse({ ...courseFromCommunity(course), profileId: undefined });
+        app.markSaved(course.id);
+        app.toast("내 코스에 담았어요", { label: "편집하기", onClick: () => router.push(`/my-courses/${mine.id}`) });
+      } catch (e) {
+        app.toast(e instanceof Error ? e.message : "내 코스에 담지 못했어요");
+      }
     });
 
   return (

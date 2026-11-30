@@ -151,3 +151,27 @@ export interface GenerateCourseError {
   /** true면 잠시 뒤 같은 요청을 다시 보내면 될 가능성이 높음 (AI 과부하) */
   retryable?: boolean;
 }
+
+/** 로그인한 회원 (GET /api/me) */
+export interface Me {
+  id: string;
+  nickname: string | null;
+  email: string | null;
+  image: string | null;
+  authProvider: "kakao" | "naver";
+  freeFootprints: number;
+  inviteCode: string;
+  termsAgreed: boolean;
+  marketingAgreed: boolean;
+}
+
+export interface FootprintEntry {
+  id: string;
+  amount: number;
+  type: string;
+  reason: string;
+  expiresAt: string | null;
+  createdAt: string;
+}
+
+export type AuthProviderId = "kakao" | "naver";

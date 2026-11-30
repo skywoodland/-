@@ -1,5 +1,6 @@
 "use client";
 
+import { useEffect } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { CircleUserRound, Loader2, Route, TriangleAlert, Users, X } from "lucide-react";
@@ -15,8 +16,9 @@ const TABS = [
 
 export function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
-  // 상세/에디터 같은 하위 화면에서는 탭바를 숨깁니다.
-  const isSubPage = pathname.split("/").filter(Boolean).length >= 2;
+  // 상세/에디터·온보딩 같은 화면에서는 탭바를 숨깁니다.
+  const isSubPage = pathname.split("/").filter(Boolean).length >= 2 || pathname.startsWith("/onboarding");
+  useOnboardingGate(pathname);
 
   return (
     <div className="relative mx-auto min-h-dvh w-full max-w-[430px] bg-white shadow-[0_0_24px_rgba(0,0,0,0.06)]">
@@ -27,6 +29,16 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       <LoginSheet />
     </div>
   );
+}
+
+/** 가입을 덜 마친 회원(약관·닉네임·첫 프로필)은 어느 화면에 있든 온보딩으로 */
+function useOnboardingGate(pathname: string) {
+  const { session, me, profiles } = useApp();
+  const router = useRouter();
+  const needs = session.status === "member" && !!me && (!me.termsAgreed || !me.nickname || profiles.length === 0);
+  useEffect(() => {
+    if (needs && !pathname.startsWith("/onboarding") && !pathname.startsWith("/auth-error")) router.replace("/onboarding");
+  }, [needs, pathname, router]);
 }
 
 function BottomNav({ pathname }: { pathname: string }) {
@@ -152,22 +164,37 @@ function Toasts({ lifted }: { lifted: boolean }) {
 }
 
 function LoginSheet() {
-  const { loginSheetOpen, closeLoginSheet, login } = useApp();
+  const { loginSheetOpen, closeLoginSheet, login, session } = useApp();
+  const has = (p: "kakao" | "naver") => session.providers.includes(p);
   return (
     <BottomSheet open={loginSheetOpen} onClose={closeLoginSheet}>
       <div className="px-5 pt-2 pb-6 text-center">
         <p className="text-3xl">👣</p>
         <h2 className="mt-2 text-lg font-bold">로그인하고 내 코스를 만들어 보세요</h2>
         <p className="mt-1 text-sm text-gray-500">코스 만들기, 담기, 게시하기는 로그인 후 쓸 수 있어요.</p>
+        {!session.configured && (
+          <p className="mt-4 rounded-xl bg-amber-50 px-3 py-2.5 text-left text-xs leading-relaxed text-amber-800">
+            <TriangleAlert size={14} className="mr-1 inline -translate-y-px" />
+            서버에 {session.missing.join(", ")}이(가) 설정되지 않아서 지금은 로그인할 수 없어요.
+          </p>
+        )}
         <div className="mt-6 flex flex-col gap-2">
-          <button onClick={login} className="h-12 rounded-xl bg-[#FEE500] font-semibold text-[#191919]">
+          <button
+            disabled={!session.configured || !has("kakao")}
+            onClick={() => login("kakao")}
+            className="h-12 rounded-xl bg-[#FEE500] font-semibold text-[#191919] disabled:opacity-40"
+          >
             카카오로 시작하기
           </button>
-          <button onClick={login} className="h-12 rounded-xl bg-[#03C75A] font-semibold text-white">
+          <button
+            disabled={!session.configured || !has("naver")}
+            onClick={() => login("naver")}
+            className="h-12 rounded-xl bg-[#03C75A] font-semibold text-white disabled:opacity-40"
+          >
             네이버로 시작하기
           </button>
         </div>
-        <p className="mt-3 text-xs text-gray-400">1단계 목업이라 버튼을 누르면 바로 로그인돼요.</p>
+        <p className="mt-3 text-xs text-gray-400">처음이면 약관 동의와 닉네임 설정 후 바로 시작할 수 있어요.</p>
       </div>
     </BottomSheet>
   );

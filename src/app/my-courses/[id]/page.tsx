@@ -31,7 +31,13 @@ export default function CourseEditorPage() {
     return (
       <div>
         <SubHeader title="코스" />
-        <p className="py-24 text-center text-gray-400">코스를 찾을 수 없어요.</p>
+        <p className="py-24 text-center text-gray-400">
+          {app.session.status === "loading"
+            ? "코스를 불러오는 중이에요…"
+            : !app.loggedIn
+              ? "로그인하면 내 코스를 볼 수 있어요."
+              : "코스를 찾을 수 없어요."}
+        </p>
       </div>
     );
   }

@@ -17,9 +17,18 @@ export function ProfileEditSheet({
   open: boolean;
   profile: TasteProfile | null; // null = 새 프로필
   onClose: () => void;
-  onSave: (p: TasteProfile) => void;
-  onDelete?: (id: string) => void;
+  onSave: (p: TasteProfile) => void | Promise<void>;
+  onDelete?: (id: string) => void | Promise<void>;
 }) {
+  const [busy, setBusy] = useState(false);
+  const run = async (fn: () => void | Promise<void>) => {
+    setBusy(true);
+    try {
+      await fn();
+    } finally {
+      setBusy(false);
+    }
+  };
   const [emoji, setEmoji] = useState("🙂");
   const [name, setName] = useState("");
   const [cards, setCards] = useState<string[]>([]);
@@ -91,16 +100,14 @@ export function ProfileEditSheet({
         </div>
 
         <button
-          disabled={!valid}
-          onClick={() =>
-            onSave({ id: profile?.id ?? `pf-${Date.now()}`, emoji, name: name.trim(), tasteCardIds: cards })
-          }
+          disabled={!valid || busy}
+          onClick={() => run(() => onSave({ id: profile?.id ?? "", emoji, name: name.trim(), tasteCardIds: cards }))}
           className="mt-6 h-13 w-full rounded-xl bg-primary py-3.5 font-bold text-white disabled:bg-gray-200 disabled:text-gray-400"
         >
-          {profile ? "저장하기" : "프로필 만들기"}
+          {busy ? "저장하는 중…" : profile ? "저장하기" : "프로필 만들기"}
         </button>
         {profile && onDelete && (
-          <button onClick={() => onDelete(profile.id)} className="mt-2 w-full py-2 text-sm text-gray-400 underline">
+          <button disabled={busy} onClick={() => run(() => onDelete(profile.id))} className="mt-2 w-full py-2 text-sm text-gray-400 underline">
             이 프로필 삭제
           </button>
         )}
@@ -118,7 +125,7 @@ export function ReorderSheet({
   open: boolean;
   profiles: TasteProfile[];
   onClose: () => void;
-  onSave: (p: TasteProfile[]) => void;
+  onSave: (p: TasteProfile[]) => void | Promise<void>;
 }) {
   const [list, setList] = useState(profiles);
   useEffect(() => {

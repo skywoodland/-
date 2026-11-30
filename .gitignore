@@ -42,3 +42,4 @@ next-env.d.ts
 
 # 예시 환경변수 파일은 커밋합니다
 !.env.example
+/src/generated

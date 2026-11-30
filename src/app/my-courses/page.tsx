@@ -3,7 +3,7 @@
 import { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { ArrowUpDown, Pencil, Pin, Plus } from "lucide-react";
+import { ArrowUpDown, Loader2, Pencil, Pin, Plus } from "lucide-react";
 import { useApp } from "@/components/AppProvider";
 import { BottomSheet, RouteThumb } from "@/components/ui";
 import { ProfileEditSheet, ReorderSheet } from "@/components/ProfileSheets";
@@ -25,6 +25,35 @@ export default function MyCoursesPage() {
     setActionOpen(false);
     setSelected(null);
   };
+  const fail = (e: unknown, fallback: string) => app.toast(e instanceof Error ? e.message : fallback);
+
+  if (app.session.status === "loading") {
+    return (
+      <div className="flex min-h-[70dvh] items-center justify-center">
+        <Loader2 className="animate-spin text-gray-300" />
+      </div>
+    );
+  }
+  if (!app.loggedIn) {
+    return (
+      <div>
+        <header className="px-4 pt-4 pb-2">
+          <h1 className="text-[22px] font-extrabold">내 코스</h1>
+        </header>
+        <div className="flex min-h-[60dvh] flex-col items-center justify-center px-8 text-center">
+          <p className="text-5xl">🗺️</p>
+          <h2 className="mt-4 text-lg font-bold">로그인하고 나만의 코스를 모아 보세요</h2>
+          <p className="mt-1 text-sm text-gray-500">취향 프로필을 만들고, AI 코스를 만들어 보관할 수 있어요.</p>
+          {app.session.status === "error" && (
+            <p className="mt-3 text-xs text-red-500">{app.session.error}</p>
+          )}
+          <button onClick={() => app.requireLogin(() => {})} className="mt-6 h-12 w-full rounded-xl bg-primary font-bold text-white">
+            로그인 / 회원가입
+          </button>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div>
@@ -177,29 +206,46 @@ export default function MyCoursesPage() {
           setEditing({ open: false, profile: null });
           setSelected(null);
         }}
-        onSave={(p) => {
+        onSave={async (p) => {
           const exists = app.profiles.some((x) => x.id === p.id);
-          app.setProfiles(exists ? app.profiles.map((x) => (x.id === p.id ? p : x)) : [...app.profiles, p]);
+          try {
+            if (exists) await app.updateProfile(p);
+            else await app.createProfile({ emoji: p.emoji, name: p.name, tasteCardIds: p.tasteCardIds });
+          } catch (e) {
+            return fail(e, "프로필을 저장하지 못했어요");
+          }
           setEditing({ open: false, profile: null });
           setSelected(null);
           app.toast(exists ? "프로필을 저장했어요" : `'${p.name}' 프로필을 만들었어요`);
         }}
-        onDelete={(id) => {
-          app.setProfiles(app.profiles.filter((x) => x.id !== id));
-          setEditing({ open: false, profile: null });
-          setSelected(null);
-          app.toast("프로필을 삭제했어요");
-        }}
+        onDelete={
+          app.profiles.length > 1
+            ? async (id) => {
+                try {
+                  await app.deleteProfile(id);
+                } catch (e) {
+                  return fail(e, "프로필을 삭제하지 못했어요");
+                }
+                setEditing({ open: false, profile: null });
+                setSelected(null);
+                app.toast("프로필을 삭제했어요");
+              }
+            : undefined
+        }
       />
 
       <ReorderSheet
         open={reorderOpen}
         profiles={app.profiles}
         onClose={() => setReorderOpen(false)}
-        onSave={(list) => {
-          app.setProfiles(list);
+        onSave={async (list) => {
           setReorderOpen(false);
-          app.toast("순서를 바꿨어요");
+          try {
+            await app.reorderProfiles(list);
+            app.toast("순서를 바꿨어요");
+          } catch (e) {
+            fail(e, "순서를 저장하지 못했어요");
+          }
         }}
       />
     </div>

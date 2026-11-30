@@ -1,0 +1,107 @@
+// 맘대로 DB 스키마 (AWS RDS PostgreSQL)
+// 반영: npx prisma db push   ·   클라이언트 생성: npx prisma generate (npm install 때 자동)
+
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+model User {
+  id              String    @id @default(cuid())
+  /// 카카오는 비즈 앱이 아니면 이메일을 주지 않아서 비어 있을 수 있어요
+  email           String?
+  /// 온보딩에서 정하기 전까지는 비어 있어요. 한글·영어·숫자·-·_ 2~12자
+  nickname        String?   @unique
+  /// "kakao" | "naver"
+  authProvider    String
+  /// 소셜 계정 고유 id (같은 사람인지 알아보는 기준)
+  authProviderId  String
+  image           String?
+  freeFootprints  Int       @default(0)
+  inviteCode      String    @unique
+  /// 나를 초대한 사람의 User.id
+  invitedBy       String?
+  /// 필수 약관 동의 시각 (비어 있으면 온보딩 전)
+  termsAgreedAt   DateTime?
+  marketingAgreed Boolean   @default(false)
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  profiles      Profile[]
+  courses       Course[]
+  footprintLogs FootprintLog[]
+
+  @@unique([authProvider, authProviderId])
+  @@index([email])
+}
+
+model Profile {
+  id         String   @id @default(cuid())
+  userId     String
+  name       String
+  emoji      String
+  /// 취향 카드 id 배열 (예: ["cafe","food"])
+  tasteCards Json
+  sortOrder  Int      @default(0)
+  createdAt  DateTime @default(now())
+
+  user    User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  courses Course[]
+
+  @@index([userId, sortOrder])
+}
+
+model Course {
+  id             String   @id @default(cuid())
+  userId         String
+  profileId      String?
+  title          String
+  region         String
+  /// 월~일
+  dayOfWeek      String
+  /// 오전/오후/저녁/하루 종일
+  timeSlot       String
+  /// 첫 장소 시작 시각 (자정부터 분)
+  startMin       Int      @default(600)
+  /// 장소 목록: [{ key, options: Place[5](A~E), selected, duration, fixed }]
+  spots          Json
+  summary        String?
+  /// "ai" | "mock"
+  source         String?
+  /// 생성 중 자동으로 바뀐 점 (문자열 배열)
+  notices        Json?
+  isPinned       Boolean  @default(false)
+  isPublic       Boolean  @default(false)
+  isVerified     Boolean  @default(false)
+  showTasteCards Boolean  @default(true)
+  likesCount     Int      @default(0)
+  savesCount     Int      @default(0)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  user    User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  profile Profile? @relation(fields: [profileId], references: [id], onDelete: SetNull)
+
+  @@index([userId, isPinned, createdAt])
+}
+
+model FootprintLog {
+  id        String    @id @default(cuid())
+  userId    String
+  /// +면 받음, -면 사용
+  amount    Int
+  /// "free" | "paid" | "use"
+  type      String
+  reason    String
+  /// 무료 발자국은 받은 날부터 60일
+  expiresAt DateTime?
+  createdAt DateTime  @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, createdAt])
+}
