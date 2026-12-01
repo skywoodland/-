@@ -86,6 +86,29 @@ body {
   animation: pop-in 0.18s ease-out;
 }
 
+/* AI 아바타 만드는 중 */
+@keyframes avatar-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@keyframes avatar-float {
+  0%,
+  100% {
+    transform: translateY(0) scale(1);
+  }
+  50% {
+    transform: translateY(-6px) scale(1.06);
+  }
+}
+.animate-avatar-ring {
+  background: conic-gradient(from 0deg, var(--primary), #a5b4fc, #fbcfe8, #fde68a, var(--primary));
+  animation: avatar-spin 1.6s linear infinite;
+}
+.animate-avatar-float {
+  animation: avatar-float 1.4s ease-in-out infinite;
+}
+
 /* 카카오맵 번호 핀 (CustomOverlay) */
 .mdr-pin {
   display: flex;

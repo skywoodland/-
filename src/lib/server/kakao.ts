@@ -5,7 +5,9 @@
  *
  * 여기서 모은 '실제 매장 목록'만 AI에게 넘기고, AI는 이 목록의 id 중에서만 고릅니다.
  */
+import type { TasteDetail } from "@/lib/taste";
 import { CourseGenError } from "./errors";
+import { avoidHit, isDrinkPlace, radiusOf, tasteQueries } from "./tasteRules";
 
 const BASE = process.env.KAKAO_LOCAL_BASE_URL || "https://dapi.kakao.com";
 
@@ -151,6 +153,8 @@ export interface CollectResult {
   candidates: KakaoPlace[];
   unresolvedMustVisit: string[];
   queries: string[];
+  /** 제외 음식·술집 규칙으로 뺀 매장 수 */
+  excluded: number;
 }
 
 const TARGET = 30;
@@ -158,7 +162,7 @@ const MIN_CANDIDATES = 12;
 
 /**
  * 1) 필수 방문 장소를 먼저 검색해 고정
- * 2) 취향 카드 기반 카테고리별 3~4회 검색 (필수 장소/지역 중심 반경 4km)
+ * 2) 취향 기반 카테고리별 검색 (필수 장소/지역 중심, 반경은 이동 수단에 따라 1.5~8km)
  * 3) 중복 제거 후 카테고리를 고르게 섞어 25~30곳
  */
 export async function collectPlaces(input: {
@@ -166,6 +170,7 @@ export async function collectPlaces(input: {
   tasteCards: string[];
   timeSlot: string;
   mustVisit: string[];
+  taste?: TasteDetail;
 }): Promise<CollectResult> {
   const key = process.env.KAKAO_REST_API_KEY;
   if (!key) throw new CourseGenError("MISSING_KEYS", "KAKAO_REST_API_KEY가 설정되지 않았어요", 500);
@@ -182,11 +187,26 @@ export async function collectPlaces(input: {
 
   // 지역 중심 (필수 장소가 있으면 그 근처)
   const center = fixed[0] ?? (await keyword(key, region, { size: 1 }))[0];
-  const near = center ? { x: center.x, y: center.y, radius: 4000 } : {};
+  // 이동 수단에 따라 반경 조절 (도보 1.5km · 자전거 3km · 대중교통 4km · 자가용 8km)
+  const near = center ? { x: center.x, y: center.y, radius: radiusOf(input.taste) } : {};
 
-  // 2) 카테고리별 검색 (3~4회)
-  const queries = buildCategoryQueries(region, input.tasteCards, input.timeSlot);
+  // 2) 카테고리별 검색 (상세 취향이 있으면 1·2등 음식·취미 기준 4~6회, 예전 프로필은 3~4회)
+  const queries = input.taste
+    ? tasteQueries(region, input.taste, input.timeSlot)
+    : buildCategoryQueries(region, input.tasteCards, input.timeSlot);
   const lists = await Promise.all(queries.map((q) => keyword(key, q.keyword, { size: 15, ...near })));
+
+  // 제외 음식(원천 배제)·'술 없이 마무리' → 후보 단계에서 아예 빼요
+  const avoid = input.taste?.avoidFoods ?? [];
+  const noDrink = input.taste?.swipes.finish === "B";
+  let excluded = 0;
+  const blocked = (p: KakaoPlace) => {
+    if ((avoid.length && avoidHit(p, avoid)) || (noDrink && isDrinkPlace(p))) {
+      excluded++;
+      return true;
+    }
+    return false;
+  };
 
   // 3) 중복 제거 + 카테고리 고르게 섞기 (라운드 로빈)
   const seen = new Set(fixed.map((f) => f.id));
@@ -197,6 +217,7 @@ export async function collectPlaces(input: {
       const p = list[i];
       if (!p || seen.has(p.id) || !Number.isFinite(p.x) || !Number.isFinite(p.y)) continue;
       seen.add(p.id);
+      if (blocked(p)) continue;
       candidates.push(p);
       if (candidates.length >= TARGET) break;
     }
@@ -209,8 +230,9 @@ export async function collectPlaces(input: {
     );
     for (const p of more.flat()) {
       if (candidates.length >= TARGET) break;
-      if (seen.has(p.id)) continue;
+      if (seen.has(p.id) || !Number.isFinite(p.x) || !Number.isFinite(p.y)) continue;
       seen.add(p.id);
+      if (blocked(p)) continue;
       candidates.push(p);
     }
   }
@@ -222,5 +244,6 @@ export async function collectPlaces(input: {
       422,
     );
   }
-  return { fixed, candidates, unresolvedMustVisit, queries: queries.map((q) => q.keyword) };
+  if (excluded) console.info(`[generate-course] 제외 음식·술집 규칙으로 ${excluded}곳을 뺐어요`);
+  return { fixed, candidates, unresolvedMustVisit, queries: queries.map((q) => q.keyword), excluded };
 }

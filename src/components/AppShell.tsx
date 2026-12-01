@@ -37,8 +37,10 @@ function useOnboardingGate(pathname: string) {
   const router = useRouter();
   const needs = session.status === "member" && !!me && (!me.termsAgreed || !me.nickname || profiles.length === 0);
   useEffect(() => {
-    if (needs && !pathname.startsWith("/onboarding") && !pathname.startsWith("/auth-error")) router.replace("/onboarding");
-  }, [needs, pathname, router]);
+    // 약관·닉네임까지 마쳤다면 첫 프로필은 /profile/new 에서 만들어요
+    const makingFirstProfile = pathname === "/profile/new" && !!me?.termsAgreed && !!me?.nickname;
+    if (needs && !makingFirstProfile && !pathname.startsWith("/onboarding") && !pathname.startsWith("/auth-error")) router.replace("/onboarding");
+  }, [needs, pathname, router, me]);
 }
 
 function BottomNav({ pathname }: { pathname: string }) {

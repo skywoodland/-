@@ -6,7 +6,6 @@ import type {
   PhotoTag,
   Region,
   TasteCard,
-  TasteProfile,
 } from "./types";
 
 /* ------------------------------------------------------------------ */
@@ -369,14 +368,7 @@ export const TASTE_CARDS: TasteCard[] = [
   { id: "parents", emoji: "👨‍👩‍👧", label: "부모님과 편하게" },
 ];
 
-export const PROFILE_EMOJIS = ["🥰", "🧑‍🤝‍🧑", "🎧", "👨‍👩‍👧", "🐶", "🍻", "🌿", "📸", "🍰", "🚗", "🎨", "🏃"];
-
-export const INITIAL_PROFILES: TasteProfile[] = [
-  { id: "pf-1", emoji: "🥰", name: "연인이랑", tasteCardIds: ["cafe", "photo", "drink"] },
-  { id: "pf-2", emoji: "🧑‍🤝‍🧑", name: "친구들이랑", tasteCardIds: ["food", "active", "drink"] },
-  { id: "pf-3", emoji: "🎧", name: "혼자만의 시간", tasteCardIds: ["quiet", "art", "walk"] },
-  { id: "pf-4", emoji: "👨‍👩‍👧", name: "부모님과", tasteCardIds: ["parents", "food", "walk"] },
-];
+export const PROFILE_EMOJIS = ["🎧", "💘", "🍻", "👨‍👩‍👧", "🐶", "✨", "🥰", "🧑‍🤝‍🧑", "🌿", "📸", "🍰", "🚗", "🎨", "🏃"];
 
 const daysAgo = (d: number) => new Date(Date.now() - d * 86400000).toISOString();
 

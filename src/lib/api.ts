@@ -14,8 +14,9 @@ export async function api<T>(path: string, method = "GET", body?: unknown): Prom
   }
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
-    const err = new Error(data?.error || `요청에 실패했어요 (HTTP ${res.status})`) as Error & { status?: number };
+    const err = new Error(data?.error || `요청에 실패했어요 (HTTP ${res.status})`) as Error & { status?: number; code?: string };
     err.status = res.status;
+    err.code = data?.code;
     throw err;
   }
   return data as T;

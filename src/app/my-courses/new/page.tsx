@@ -3,7 +3,9 @@
 import { useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Bell, Loader2, Plus, TriangleAlert, X } from "lucide-react";
-import { DAYS, REGIONS, TASTE_CARDS, TIME_SLOTS } from "@/lib/mock";
+import { DAYS, REGIONS, TIME_SLOTS } from "@/lib/mock";
+import { chipLabels, chipOf } from "@/lib/taste";
+import { ProfileAvatar } from "@/components/ProfileAvatar";
 import type { MyCourse } from "@/lib/types";
 import { useApp } from "@/components/AppProvider";
 import { Modal, SubHeader, Switch } from "@/components/ui";
@@ -44,7 +46,7 @@ export default function NewCoursePage() {
     const p = app.generateCourse({
       profileId: profile.id,
       profileName: profile.name,
-      tasteCards: profile.tasteCardIds.map((id) => TASTE_CARDS.find((t) => t.id === id)?.label).filter((x): x is string => !!x),
+      tasteCards: chipLabels(profile.tasteCardIds),
       title: title.trim(),
       region,
       day,
@@ -91,7 +93,7 @@ export default function NewCoursePage() {
                   profileId === p.id ? "border-primary bg-primary-soft text-primary" : "border-gray-200",
                 )}
               >
-                <span className="flex h-8 w-8 items-center justify-center rounded-full bg-white text-lg">{p.emoji}</span>
+                <ProfileAvatar emoji={p.emoji} url={p.avatarUrl} className="h-8 w-8 bg-white text-lg" />
                 {p.name}
               </button>
             ))}
@@ -99,7 +101,7 @@ export default function NewCoursePage() {
           {profile && (
             <div className="mt-3 flex flex-wrap gap-1.5">
               {profile.tasteCardIds.map((id) => {
-                const t = TASTE_CARDS.find((x) => x.id === id);
+                const t = chipOf(id);
                 return t ? (
                   <span key={id} className="rounded-full bg-gray-100 px-2.5 py-1 text-xs text-gray-600">
                     {t.emoji} {t.label}

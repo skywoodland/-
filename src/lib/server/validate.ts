@@ -1,15 +1,40 @@
-import { PROFILE_EMOJIS, TASTE_CARDS } from "@/lib/mock";
+import { PROFILE_EMOJIS } from "@/lib/mock";
+import { cleanTaste, type StoredTaste } from "@/lib/taste";
+import { isOwnUploadUrl } from "./s3";
 import type { EditorStop } from "@/lib/types";
 
-export function parseProfileInput(b: Record<string, unknown>): { name: string; emoji: string; tasteCards: string[] } | string {
+/** 사진·AI 아바타를 S3 없이 임시 저장할 때 DataURL 최대 길이 (작게 줄인 JPEG 기준 넉넉히) */
+const MAX_DATA_URL = 200_000;
+
+export function validAvatarUrl(url: unknown, userId: string): url is string {
+  if (isOwnUploadUrl(url, userId)) return true;
+  return typeof url === "string" && url.length <= MAX_DATA_URL && /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(url);
+}
+
+/**
+ * 프로필 저장 값 검사 → Profile 칼럼 값
+ * 이름은 중복·문자 종류 제한 없이 1~20글자 (이모지도 한 글자로 셈)
+ */
+export function parseProfileInput(
+  b: Record<string, unknown>,
+  userId: string,
+): { name: string; emoji: string; tasteCards: StoredTaste } | string {
   const name = String(b.name ?? "").trim();
   const emoji = String(b.emoji ?? "").trim();
-  const cards = Array.isArray(b.tasteCardIds) ? b.tasteCardIds.map(String) : [];
-  if (!name || name.length > 10) return "프로필 이름은 1~10자로 입력해 주세요";
+  const len = [...new Intl.Segmenter("ko", { granularity: "grapheme" }).segment(name)].length;
+  if (!name || len > 20) return "프로필 이름은 1~20글자로 입력해 주세요";
   if (!emoji || (emoji.length > 16 && !PROFILE_EMOJIS.includes(emoji))) return "이모지를 골라 주세요";
-  const valid = cards.filter((c) => TASTE_CARDS.some((t) => t.id === c));
-  if (!valid.length) return "취향 카드를 하나 이상 골라 주세요";
-  return { name, emoji, tasteCards: [...new Set(valid)] };
+  const taste = cleanTaste(b.taste);
+  if (!taste.companion) return "누구와 함께하는 프로필인지 골라 주세요";
+
+  const av = (b.avatar && typeof b.avatar === "object" ? b.avatar : {}) as Record<string, unknown>;
+  let avatar: StoredTaste["avatar"];
+  if (av.kind === "photo" || av.kind === "ai") {
+    if (!validAvatarUrl(av.url, userId)) return "프로필 사진을 다시 올려 주세요";
+    avatar = { kind: av.kind, url: av.url };
+  }
+  const avatarKey = typeof b.avatarKey === "string" && /^[\w-]{6,40}$/.test(b.avatarKey) ? b.avatarKey : undefined;
+  return { name, emoji, tasteCards: { v: 2, ...taste, avatar, avatarKey } };
 }
 
 const DAYS = ["월", "화", "수", "목", "금", "토", "일"];

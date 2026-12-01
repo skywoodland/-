@@ -6,6 +6,7 @@ import type { EditorStop, GenerateCourseRequest, MyCourse, Place } from "@/lib/t
 import { aiProvider, askCourse, buildPrompt, type AiSummary } from "./ai";
 import { CourseGenError } from "./errors";
 import { collectPlaces, type Bucket, type KakaoPlace } from "./kakao";
+import { avoidHit, stopDelta } from "./tasteRules";
 import { lookupHours, mapLimit, placesEnabled, type PlaceHours } from "./places";
 import { openStatus } from "@/lib/hours";
 import { stopStartTimes } from "@/lib/utils";
@@ -110,9 +111,13 @@ export async function generateRealCourse(req: GenerateCourseRequest): Promise<{ 
   // 1) 카카오 로컬 API로 실제 매장 수집
   const { fixed, candidates, unresolvedMustVisit } = await collectPlaces(req);
   if (unresolvedMustVisit.length) notices.push(`'${unresolvedMustVisit.join("', '")}'은(는) 카카오맵에서 찾지 못해 빠졌어요`);
+  for (const f of fixed) {
+    const hit = req.taste?.avoidFoods.length ? avoidHit(f, req.taste.avoidFoods) : undefined;
+    if (hit) notices.push(`필수 장소 '${f.name}'은(는) 제외 음식(${hit})에 해당할 수 있지만 직접 넣은 곳이라 그대로 넣었어요`);
+  }
 
-  // 2) AI는 이 목록의 id 중에서만 선택
-  const freeStops = Math.max(2, ts.slots.length - Math.min(fixed.length, 1));
+  // 2) AI는 이 목록의 id 중에서만 선택 (동선 취향: 꽉 찬 투어 +1곳, 느긋한 산책 -1곳)
+  const freeStops = Math.min(6, Math.max(2, ts.slots.length + stopDelta(req.taste) - Math.min(fixed.length, 1)));
   const ai = await askCourse(buildPrompt(req, fixed, candidates, freeStops, hhmm(ts.start)));
 
   // 3) 서버에서 id → 실제 데이터 매핑. 목록에 없는 id는 전부 버림 (가짜 매장 차단)

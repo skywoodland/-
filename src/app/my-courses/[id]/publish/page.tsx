@@ -8,7 +8,7 @@ import { BottomSheet, SubHeader, Switch } from "@/components/ui";
 import { TagPin } from "@/components/PhotoTags";
 import { api } from "@/lib/api";
 import { BOOKING_PROVIDERS, isLodging, validBookingUrl } from "@/lib/booking";
-import { TASTE_CARDS } from "@/lib/mock";
+import { chipLabels } from "@/lib/taste";
 import type { BookingProvider, CourseDetail, MyCourse, Place, StoredTag } from "@/lib/types";
 import { uploadPhoto } from "@/lib/upload";
 import { cn } from "@/lib/utils";
@@ -268,7 +268,7 @@ function PublishForm({ course }: { course: MyCourse }) {
             <p className="text-sm font-semibold">내 취향 카드 공개</p>
             <p className="truncate text-xs text-gray-500">
               {profile
-                ? `${profile.emoji} ${profile.tasteCardIds.map((t) => TASTE_CARDS.find((x) => x.id === t)?.label).filter(Boolean).join(" · ")}`
+                ? `${profile.emoji} ${chipLabels(profile.tasteCardIds).join(" · ")}`
                 : "이 코스에 연결된 프로필이 없어요"}
             </p>
           </div>

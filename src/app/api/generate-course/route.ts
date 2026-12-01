@@ -4,6 +4,8 @@ import type { GenerateCourseRequest, GenerateCourseResponse } from "@/lib/types"
 import { CourseGenError } from "@/lib/server/errors";
 import { generateRealCourse } from "@/lib/server/engine";
 import { currentUser, missingAuthEnv } from "@/lib/server/session";
+import { db } from "@/lib/server/db";
+import { chipLabels, readStoredTaste, tasteChipIds } from "@/lib/taste";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -38,8 +40,11 @@ export async function POST(request: Request) {
   if (miss.length) {
     return NextResponse.json({ error: `서버에 ${miss.join(", ")}이(가) 설정되지 않았어요`, code: "MISSING_KEYS" }, { status: 500 });
   }
+  let userId: string;
   try {
-    if (!(await currentUser())) return NextResponse.json({ error: "로그인이 필요해요", code: "UNAUTHORIZED" }, { status: 401 });
+    const user = await currentUser();
+    if (!user) return NextResponse.json({ error: "로그인이 필요해요", code: "UNAUTHORIZED" }, { status: 401 });
+    userId = user.id;
   } catch (e) {
     console.error("[generate-course] auth", e);
     return NextResponse.json({ error: "로그인 정보를 확인하지 못했어요 (DB 연결을 확인해 주세요)", code: "DB_ERROR" }, { status: 500 });
@@ -52,6 +57,19 @@ export async function POST(request: Request) {
   }
   const req = validate(body);
   if (typeof req === "string") return NextResponse.json({ error: req }, { status: 400 });
+
+  // 상세 취향은 화면이 보낸 값이 아니라 DB에 저장된 내 프로필에서 읽어요
+  if (req.profileId) {
+    const profile = await db()
+      .profile.findFirst({ where: { id: req.profileId, userId } })
+      .catch(() => null);
+    if (profile) {
+      const st = readStoredTaste(profile.tasteCards);
+      req.taste = st.taste;
+      req.profileName = profile.name.slice(0, 20);
+      req.tasteCards = chipLabels(st.legacyCards ?? tasteChipIds(st.taste)).slice(0, 20);
+    }
+  }
 
   try {
     const { course, notices } = await generateRealCourse(req);

@@ -58,3 +58,17 @@ export function isOwnUploadUrl(url: unknown, userId: string): url is string {
   const prefix = `${publicBase()}/uploads/${userId}/`;
   return url.startsWith(prefix) && /^[\w\-./]+$/.test(url.slice(prefix.length));
 }
+
+/** 서버가 만든 파일(AI 아바타 등)을 S3에 바로 저장하고 공개 주소를 돌려줘요 */
+export async function putObject(key: string, body: Uint8Array, contentType: string) {
+  await s3().send(
+    new PutObjectCommand({
+      Bucket: process.env.S3_BUCKET?.trim(),
+      Key: key,
+      Body: body,
+      ContentType: contentType,
+      CacheControl: "public, max-age=31536000, immutable",
+    }),
+  );
+  return `${publicBase()}/${key}`;
+}

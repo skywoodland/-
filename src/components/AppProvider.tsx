@@ -11,6 +11,7 @@ import type {
   GenerateCourseRequest,
   GenerateCourseResponse,
   MyCourse,
+  ProfileInput,
   TasteProfile,
 } from "@/lib/types";
 
@@ -61,8 +62,8 @@ interface AppState {
 
   // 취향 프로필 (DB)
   profiles: TasteProfile[];
-  createProfile: (p: Omit<TasteProfile, "id">) => Promise<TasteProfile>;
-  updateProfile: (p: TasteProfile) => Promise<void>;
+  createProfile: (p: ProfileInput) => Promise<TasteProfile>;
+  updateProfile: (id: string, p: ProfileInput) => Promise<TasteProfile>;
   deleteProfile: (id: string) => Promise<void>;
   reorderProfiles: (list: TasteProfile[]) => Promise<void>;
 
@@ -267,9 +268,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       setProfiles((list) => [...list, profile]);
       return profile;
     },
-    updateProfile: async (p) => {
-      const { profile } = await api<{ profile: TasteProfile }>(`/api/profiles/${p.id}`, "PATCH", p);
-      setProfiles((list) => list.map((x) => (x.id === p.id ? profile : x)));
+    updateProfile: async (id, p) => {
+      const { profile } = await api<{ profile: TasteProfile }>(`/api/profiles/${id}`, "PATCH", p);
+      setProfiles((list) => list.map((x) => (x.id === id ? profile : x)));
+      return profile;
     },
     deleteProfile: async (id) => {
       await api(`/api/profiles/${id}`, "DELETE");

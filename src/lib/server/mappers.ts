@@ -1,8 +1,19 @@
 import type { Course, Profile, User } from "@/generated/prisma/client";
+import { readStoredTaste, tasteChipIds } from "@/lib/taste";
 import type { EditorStop, Me, MyCourse, TasteProfile } from "@/lib/types";
 
 export function toProfile(p: Profile): TasteProfile {
-  return { id: p.id, emoji: p.emoji, name: p.name, tasteCardIds: Array.isArray(p.tasteCards) ? (p.tasteCards as string[]) : [] };
+  const st = readStoredTaste(p.tasteCards);
+  return {
+    id: p.id,
+    emoji: p.emoji,
+    name: p.name,
+    tasteCardIds: st.legacyCards ?? tasteChipIds(st.taste),
+    taste: st.taste,
+    avatarUrl: st.avatar?.url,
+    avatarKind: st.avatar?.kind ?? "emoji",
+    avatarKey: st.avatarKey,
+  };
 }
 
 export function toMyCourse(c: Course): MyCourse {

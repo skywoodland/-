@@ -1,4 +1,5 @@
 import type { Course, Profile, StopPhoto, User } from "@/generated/prisma/client";
+import { readStoredTaste, tasteChipIds } from "@/lib/taste";
 import type { CourseDetail, EditorStop, FeedCourse, StopPhotoData, StoredTag } from "@/lib/types";
 
 type Row = Course & { user: Pick<User, "nickname">; profile: Pick<Profile, "emoji" | "name" | "tasteCards"> | null };
@@ -7,6 +8,18 @@ export const feedInclude = {
   user: { select: { nickname: true } },
   profile: { select: { emoji: true, name: true, tasteCards: true } },
 } as const;
+
+/** 피드에 보여 줄 게시자 프로필 (사진 아바타는 S3 주소일 때만 — 임시 저장(DataURL)은 너무 커서 이모지로 대신) */
+function publicProfile(p: Pick<Profile, "emoji" | "name" | "tasteCards">) {
+  const st = readStoredTaste(p.tasteCards);
+  const url = st.avatar?.url;
+  return {
+    emoji: p.emoji,
+    name: p.name,
+    tasteCardIds: st.legacyCards ?? tasteChipIds(st.taste),
+    avatarUrl: url?.startsWith("https://") ? url : undefined,
+  };
+}
 
 function stopsOf(c: Course) {
   return (Array.isArray(c.spots) ? c.spots : []) as unknown as EditorStop[];
@@ -30,7 +43,7 @@ export function toFeed(c: Row, likedByMe: boolean): FeedCourse {
       nickname: c.user.nickname ?? "알 수 없음",
       profile:
         c.showTasteCards && c.profile
-          ? { emoji: c.profile.emoji, name: c.profile.name, tasteCardIds: (c.profile.tasteCards as string[]) ?? [] }
+          ? publicProfile(c.profile)
           : undefined,
     },
     points: stops.map((s) => {

@@ -36,6 +36,7 @@ model User {
   footprintLogs FootprintLog[]
   likes         Like[]
   comments      Comment[]
+  avatarGens    AvatarGeneration[]
 
   @@unique([authProvider, authProviderId])
   @@index([email])
@@ -46,7 +47,8 @@ model Profile {
   userId     String
   name       String
   emoji      String
-  /// 취향 카드 id 배열 (예: ["cafe","food"])
+  /// 상세 취향 JSON { v: 2, companion, swipes, likeFoods, avoidFoods, hobbies, pet, transport, waiting, budget, avatar, avatarKey }
+  /// (예전 프로필은 취향 카드 id 배열 ["cafe","food"] — 읽을 때 자동 변환)
   tasteCards Json
   sortOrder  Int      @default(0)
   createdAt  DateTime @default(now())
@@ -58,7 +60,7 @@ model Profile {
 }
 
 model Course {
-  id             String   @id @default(cuid())
+  id             String    @id @default(cuid())
   userId         String
   profileId      String?
   title          String
@@ -68,7 +70,7 @@ model Course {
   /// 오전/오후/저녁/하루 종일
   timeSlot       String
   /// 첫 장소 시작 시각 (자정부터 분)
-  startMin       Int      @default(600)
+  startMin       Int       @default(600)
   /// 장소 목록: [{ key, options: Place[5](A~E), selected, duration, fixed }]
   spots          Json
   summary        String?
@@ -76,13 +78,13 @@ model Course {
   source         String?
   /// 생성 중 자동으로 바뀐 점 (문자열 배열)
   notices        Json?
-  isPinned       Boolean  @default(false)
-  isPublic       Boolean  @default(false)
-  isVerified     Boolean  @default(false)
-  showTasteCards Boolean  @default(true)
-  likesCount     Int      @default(0)
-  savesCount     Int      @default(0)
-  commentsCount  Int      @default(0)
+  isPinned       Boolean   @default(false)
+  isPublic       Boolean   @default(false)
+  isVerified     Boolean   @default(false)
+  showTasteCards Boolean   @default(true)
+  likesCount     Int       @default(0)
+  savesCount     Int       @default(0)
+  commentsCount  Int       @default(0)
   /// 인증 사진 중 첫 장 (피드 썸네일)
   coverPhotoUrl  String?
   /// 커뮤니티에 게시한 시각 (isPublic=true일 때)
@@ -91,8 +93,8 @@ model Course {
   verifiedAt     DateTime?
   /// 커뮤니티 코스를 '내 코스로 담기'로 복사했다면 원본 코스 id
   remixedFromId  String?
-  createdAt      DateTime @default(now())
-  updatedAt      DateTime @updatedAt
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
 
   user     User        @relation(fields: [userId], references: [id], onDelete: Cascade)
   profile  Profile?    @relation(fields: [profileId], references: [id], onDelete: SetNull)
@@ -170,5 +172,19 @@ model FootprintLog {
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
+  @@index([userId, createdAt])
+}
+
+/// AI 아바타 생성 기록 (비용 방어: 프로필당 2회, 하루 횟수 제한)
+model AvatarGeneration {
+  id        String   @id @default(cuid())
+  userId    String
+  /// 프로필마다 하나인 키 (새 프로필은 저장 전이라 프로필 id 대신 이 키로 셈)
+  avatarKey String
+  createdAt DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, avatarKey])
   @@index([userId, createdAt])
 }

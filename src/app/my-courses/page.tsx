@@ -6,8 +6,9 @@ import { useRouter } from "next/navigation";
 import { ArrowUpDown, Loader2, Pencil, Pin, Plus } from "lucide-react";
 import { useApp } from "@/components/AppProvider";
 import { BottomSheet, RouteThumb } from "@/components/ui";
-import { ProfileEditSheet, ReorderSheet } from "@/components/ProfileSheets";
-import type { TasteProfile } from "@/lib/types";
+import { ReorderSheet } from "@/components/ProfileSheets";
+import { ProfileAvatar } from "@/components/ProfileAvatar";
+import { chipLabels } from "@/lib/taste";
 import { cn } from "@/lib/utils";
 
 export default function MyCoursesPage() {
@@ -15,7 +16,6 @@ export default function MyCoursesPage() {
   const router = useRouter();
   const [selected, setSelected] = useState<string | null>(null); // 기본 미선택
   const [actionOpen, setActionOpen] = useState(false);
-  const [editing, setEditing] = useState<{ open: boolean; profile: TasteProfile | null }>({ open: false, profile: null });
   const [reorderOpen, setReorderOpen] = useState(false);
 
   const selectedProfile = app.profiles.find((p) => p.id === selected) ?? null;
@@ -72,19 +72,19 @@ export default function MyCoursesPage() {
             }}
             className="flex w-16 shrink-0 flex-col items-center gap-1.5"
           >
-            <span
+            <ProfileAvatar
+              emoji={p.emoji}
+              url={p.avatarUrl}
               className={cn(
-                "flex h-16 w-16 items-center justify-center rounded-full bg-gray-100 text-3xl ring-offset-2 transition",
+                "h-16 w-16 bg-gray-100 text-3xl ring-offset-2 transition",
                 selected === p.id ? "ring-2 ring-primary" : "ring-1 ring-gray-200",
               )}
-            >
-              {p.emoji}
-            </span>
+            />
             <span className="w-full truncate text-center text-xs font-medium text-gray-700">{p.name}</span>
           </button>
         ))}
         <button
-          onClick={() => app.requireLogin(() => setEditing({ open: true, profile: null }))}
+          onClick={() => app.requireLogin(() => router.push("/profile/new"))}
           className="flex w-16 shrink-0 flex-col items-center gap-1.5"
           aria-label="프로필 추가"
         >
@@ -168,23 +168,24 @@ export default function MyCoursesPage() {
         {selectedProfile && (
           <div className="px-5 pb-5">
             <div className="flex items-center gap-3 pb-4">
-              <span className="flex h-12 w-12 items-center justify-center rounded-full bg-gray-100 text-2xl">{selectedProfile.emoji}</span>
-              <div>
-                <p className="font-bold">{selectedProfile.name}</p>
-                <p className="text-xs text-gray-500">취향 카드 {selectedProfile.tasteCardIds.length}개</p>
+              <ProfileAvatar emoji={selectedProfile.emoji} url={selectedProfile.avatarUrl} className="h-12 w-12 bg-gray-100 text-2xl" />
+              <div className="min-w-0">
+                <p className="truncate font-bold">{selectedProfile.name}</p>
+                <p className="truncate text-xs text-gray-500">{chipLabels(selectedProfile.tasteCardIds).slice(0, 4).join(" · ") || "취향을 골라 주세요"}</p>
               </div>
             </div>
             <button
               onClick={() => {
                 setActionOpen(false);
-                setEditing({ open: true, profile: selectedProfile });
+                setSelected(null);
+                router.push(`/profile/${selectedProfile.id}/edit`);
               }}
               className="flex w-full items-center gap-3 rounded-xl px-2 py-3.5 text-left active:bg-gray-50"
             >
               <Pencil size={20} className="text-gray-500" />
               <span>
                 <span className="block font-semibold">편집</span>
-                <span className="text-xs text-gray-500">취향 카드, 이름, 이모지 바꾸기</span>
+                <span className="text-xs text-gray-500">취향, 이름, 사진 바꾸기</span>
               </span>
             </button>
             <button
@@ -201,41 +202,6 @@ export default function MyCoursesPage() {
           </div>
         )}
       </BottomSheet>
-
-      <ProfileEditSheet
-        open={editing.open}
-        profile={editing.profile}
-        onClose={() => {
-          setEditing({ open: false, profile: null });
-          setSelected(null);
-        }}
-        onSave={async (p) => {
-          const exists = app.profiles.some((x) => x.id === p.id);
-          try {
-            if (exists) await app.updateProfile(p);
-            else await app.createProfile({ emoji: p.emoji, name: p.name, tasteCardIds: p.tasteCardIds });
-          } catch (e) {
-            return fail(e, "프로필을 저장하지 못했어요");
-          }
-          setEditing({ open: false, profile: null });
-          setSelected(null);
-          app.toast(exists ? "프로필을 저장했어요" : `'${p.name}' 프로필을 만들었어요`);
-        }}
-        onDelete={
-          app.profiles.length > 1
-            ? async (id) => {
-                try {
-                  await app.deleteProfile(id);
-                } catch (e) {
-                  return fail(e, "프로필을 삭제하지 못했어요");
-                }
-                setEditing({ open: false, profile: null });
-                setSelected(null);
-                app.toast("프로필을 삭제했어요");
-              }
-            : undefined
-        }
-      />
 
       <ReorderSheet
         open={reorderOpen}

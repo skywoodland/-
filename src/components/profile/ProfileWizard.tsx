@@ -1,0 +1,993 @@
+"use client";
+
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useRouter } from "next/navigation";
+import { Camera, Check, ChevronLeft, ImagePlus, Loader2, RotateCcw, Sparkles, Trash2 } from "lucide-react";
+import { useApp } from "@/components/AppProvider";
+import { ProfileAvatar } from "@/components/ProfileAvatar";
+import { Modal } from "@/components/ui";
+import { api } from "@/lib/api";
+import { tinyDataUrl, uploadAvatarPhoto } from "@/lib/avatarImage";
+import { PROFILE_EMOJIS } from "@/lib/mock";
+import {
+  AVOID_FOODS,
+  BUDGETS,
+  COMPANIONS,
+  HOBBIES,
+  LIKE_FOODS,
+  MAX_LIKE_FOODS,
+  PET_OPTIONS,
+  SWIPE_CARDS,
+  TRANSPORTS,
+  WAITING_OPTIONS,
+  chipOf,
+  companionEmoji,
+  emptyTaste,
+  tasteChipIds,
+  type AvatarKind,
+  type Companion,
+  type Option,
+  type SwipeAnswer,
+  type TasteDetail,
+} from "@/lib/taste";
+import type { TasteProfile } from "@/lib/types";
+import { cn } from "@/lib/utils";
+import { SwipeDeck } from "./SwipeDeck";
+
+type Step = 1 | 2 | "mid" | 3 | 4;
+const STEP_TABS: { step: Step; label: string }[] = [
+  { step: 1, label: "누구와" },
+  { step: 2, label: "밸런스 게임" },
+  { step: 3, label: "상세 취향" },
+  { step: 4, label: "이름·사진" },
+];
+const NAME_MAX = 20;
+const DRAFT_KEY = "mamdaero:profile-draft";
+
+interface Draft {
+  step: Step;
+  swipePos: number;
+  taste: TasteDetail;
+  petAuto: boolean;
+  name: string;
+  emoji: string;
+  avatarKind: AvatarKind;
+  photoUrl?: string;
+  aiUrls: string[];
+  aiSelected?: string;
+  avatarKey: string;
+}
+
+const graphemes = (s: string) => [...new Intl.Segmenter("ko", { granularity: "grapheme" }).segment(s)].length;
+const newAvatarKey = () => `nk-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
+
+function initialDraft(profile: TasteProfile | null): Draft {
+  if (profile) {
+    const done = SWIPE_CARDS.every((c) => profile.taste.swipes[c.key]);
+    return {
+      step: 1,
+      swipePos: done ? SWIPE_CARDS.length - 1 : SWIPE_CARDS.findIndex((c) => !profile.taste.swipes[c.key]),
+      taste: profile.taste,
+      petAuto: false,
+      name: profile.name,
+      emoji: profile.emoji,
+      avatarKind: profile.avatarKind ?? "emoji",
+      photoUrl: profile.avatarKind === "photo" ? profile.avatarUrl : undefined,
+      aiUrls: profile.avatarKind === "ai" && profile.avatarUrl ? [profile.avatarUrl] : [],
+      aiSelected: profile.avatarKind === "ai" ? profile.avatarUrl : undefined,
+      avatarKey: profile.avatarKey ?? profile.id,
+    };
+  }
+  return {
+    step: 1,
+    swipePos: 0,
+    taste: emptyTaste(),
+    petAuto: false,
+    name: "",
+    emoji: "",
+    avatarKind: "emoji",
+    aiUrls: [],
+    avatarKey: newAvatarKey(),
+  };
+}
+
+/**
+ * 취향 프로필 만들기·편집 (4단계)
+ * 1 누구와 → 2 밸런스 게임 6장 → (중간 선택) → 3 상세 취향(선택) → 4 이름·사진
+ * 편집 모드에서는 위쪽 단계 탭으로 원하는 단계로 바로 갈 수 있어요.
+ */
+export function ProfileWizard({ profileId, onboarding = false }: { profileId?: string; onboarding?: boolean }) {
+  const app = useApp();
+  const router = useRouter();
+  const editing = !!profileId;
+  const profile = profileId ? (app.profiles.find((p) => p.id === profileId) ?? null) : null;
+
+  if (app.session.status === "loading" || (app.loggedIn && !app.me)) {
+    return (
+      <div className="flex min-h-dvh items-center justify-center">
+        <Loader2 className="animate-spin text-gray-300" />
+      </div>
+    );
+  }
+  if (!app.loggedIn) {
+    return (
+      <Centered emoji="🔒" title="로그인하고 취향 프로필을 만들어 보세요">
+        <button onClick={() => app.requireLogin(() => {})} className="mt-6 h-12 w-full rounded-xl bg-primary font-bold text-white">
+          로그인 / 회원가입
+        </button>
+      </Centered>
+    );
+  }
+  if (editing && !profile) {
+    return (
+      <Centered emoji="🤔" title="프로필을 찾을 수 없어요">
+        <button onClick={() => router.replace("/my-courses")} className="mt-6 h-12 w-full rounded-xl bg-gray-100 font-bold text-gray-700">
+          내 코스로 돌아가기
+        </button>
+      </Centered>
+    );
+  }
+  return <Wizard key={profile?.id ?? "new"} profile={profile} onboarding={onboarding || app.profiles.length === 0} />;
+}
+
+function Centered({ emoji, title, children }: { emoji: string; title: string; children?: React.ReactNode }) {
+  return (
+    <div className="flex min-h-dvh flex-col items-center justify-center px-8 text-center">
+      <p className="text-5xl">{emoji}</p>
+      <h2 className="mt-4 text-lg font-bold">{title}</h2>
+      {children}
+    </div>
+  );
+}
+
+function Wizard({ profile, onboarding }: { profile: TasteProfile | null; onboarding: boolean }) {
+  const app = useApp();
+  const router = useRouter();
+  const editing = !!profile;
+
+  const [d, setD] = useState<Draft>(() => {
+    if (!editing) {
+      try {
+        const saved = sessionStorage.getItem(DRAFT_KEY);
+        if (saved) return { ...initialDraft(null), ...(JSON.parse(saved) as Draft) };
+      } catch {}
+    }
+    return initialDraft(profile);
+  });
+  const [history, setHistory] = useState<Step[]>([]);
+  const [busy, setBusy] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const patch = useCallback((p: Partial<Draft>) => setD((x) => ({ ...x, ...p })), []);
+  const setTaste = (fn: (t: TasteDetail) => TasteDetail) => setD((x) => ({ ...x, taste: fn(x.taste) }));
+
+  // 새 프로필은 새로고침(카메라 앱 다녀오기 등)해도 이어지게 이 탭에만 임시 저장
+  useEffect(() => {
+    if (editing) return;
+    try {
+      sessionStorage.setItem(DRAFT_KEY, JSON.stringify(d));
+    } catch {}
+  }, [d, editing]);
+
+  const go = (next: Step) => {
+    setHistory((h) => [...h, d.step]);
+    patch({ step: next });
+    window.scrollTo(0, 0);
+  };
+  const back = () => {
+    if (d.step === "mid") {
+      // 마지막 카드부터 다시
+      setTaste((t) => ({ ...t, swipes: { ...t.swipes, [SWIPE_CARDS[SWIPE_CARDS.length - 1].key]: undefined } }));
+      patch({ step: 2, swipePos: SWIPE_CARDS.length - 1 });
+      return;
+    }
+    const prev = history[history.length - 1];
+    if (prev !== undefined) {
+      setHistory((h) => h.slice(0, -1));
+      patch({ step: prev });
+      return;
+    }
+    if (d.step !== 1) return patch({ step: d.step === 4 || d.step === 3 ? "mid" : 1 });
+    if (!onboarding) router.back();
+  };
+
+  const swipesDone = SWIPE_CARDS.every((c) => d.taste.swipes[c.key]);
+  const jump = (s: Step) => {
+    if (s === 2 && swipesDone) s = "mid";
+    setHistory([]);
+    patch({ step: s });
+  };
+
+  /* -------- 저장 -------- */
+  const avatarUrl = d.avatarKind === "photo" ? d.photoUrl : d.avatarKind === "ai" ? d.aiSelected : undefined;
+  const emoji = d.emoji || companionEmoji(d.taste.companion) || "🙂";
+  const nameOk = d.name.trim().length > 0 && graphemes(d.name.trim()) <= NAME_MAX;
+
+  const save = async () => {
+    if (!d.taste.companion) {
+      app.toast("누구와 함께하는 프로필인지 먼저 골라 주세요");
+      return jump(1);
+    }
+    if (!nameOk) return app.toast("프로필 이름을 입력해 주세요");
+    setBusy(true);
+    const input = {
+      name: d.name.trim(),
+      emoji,
+      taste: d.taste,
+      avatar: { kind: avatarUrl ? d.avatarKind : ("emoji" as const), url: avatarUrl },
+      avatarKey: d.avatarKey,
+    };
+    try {
+      if (profile) await app.updateProfile(profile.id, input);
+      else await app.createProfile(input);
+    } catch (e) {
+      setBusy(false);
+      return app.toast(e instanceof Error ? e.message : "프로필을 저장하지 못했어요");
+    }
+    try {
+      sessionStorage.removeItem(DRAFT_KEY);
+    } catch {}
+    if (onboarding) app.toast(`${app.nickname ?? ""}님, 가입을 환영해요! 이제 코스를 만들어 보세요`);
+    else app.toast(profile ? "프로필을 저장했어요" : `'${input.name}' 프로필을 만들었어요`);
+    router.replace("/my-courses");
+  };
+
+  const remove = async () => {
+    if (!profile) return;
+    setBusy(true);
+    try {
+      await app.deleteProfile(profile.id);
+      app.toast("프로필을 삭제했어요");
+      router.replace("/my-courses");
+    } catch (e) {
+      setBusy(false);
+      setConfirmDelete(false);
+      app.toast(e instanceof Error ? e.message : "프로필을 삭제하지 못했어요");
+    }
+  };
+
+  const tabStep = d.step === "mid" ? 2 : d.step;
+
+  return (
+    <div className="flex min-h-dvh flex-col overflow-x-clip bg-white">
+      {/* 헤더 */}
+      <header className="sticky top-0 z-20 bg-white/95 backdrop-blur">
+        <div className="flex h-14 items-center px-2">
+          {!(onboarding && d.step === 1 && !history.length) ? (
+            <button aria-label="뒤로" onClick={back} className="flex h-10 w-10 items-center justify-center rounded-full active:bg-gray-100">
+              <ChevronLeft size={24} />
+            </button>
+          ) : (
+            <span className="w-10" />
+          )}
+          <h1 className="flex-1 text-center text-[16px] font-bold">{editing ? "프로필 편집" : "새 취향 프로필"}</h1>
+          {editing ? (
+            <button onClick={save} disabled={busy} className="h-10 rounded-full px-3 text-[15px] font-bold text-primary disabled:text-gray-300">
+              저장
+            </button>
+          ) : (
+            <span className="w-10" />
+          )}
+        </div>
+        <nav className="flex gap-1 px-4 pb-3" aria-label="단계">
+          {STEP_TABS.map((t, i) => {
+            const active = tabStep === t.step;
+            const done = typeof tabStep === "number" && i + 1 < tabStep;
+            return (
+              <button
+                key={t.label}
+                disabled={!editing}
+                onClick={() => jump(t.step)}
+                className="flex flex-1 flex-col items-stretch gap-1.5 text-left disabled:cursor-default"
+                aria-current={active ? "step" : undefined}
+              >
+                <span className={cn("h-1 rounded-full", active || done ? "bg-primary" : "bg-gray-100")} />
+                <span className={cn("text-[11px] font-semibold", active ? "text-primary" : "text-gray-400")}>
+                  {i + 1}. {t.label}
+                </span>
+              </button>
+            );
+          })}
+        </nav>
+      </header>
+
+      <main className="flex flex-1 flex-col px-5 pt-3 pb-32">
+        {d.step === 1 && (
+          <CompanionStep
+            taste={d.taste}
+            onPick={(c) => {
+              setD((x) => {
+                const t = { ...x.taste, companion: c };
+                let petAuto = x.petAuto;
+                // 반려견과 → '반려동물 동반 필수' 자동 선택 (직접 바꾸면 그 선택을 존중)
+                if (c === "pet" && !t.pet) {
+                  t.pet = "required";
+                  petAuto = true;
+                } else if (c !== "pet" && x.petAuto) {
+                  t.pet = undefined;
+                  petAuto = false;
+                }
+                if (c !== "etc") t.companionNote = undefined;
+                return { ...x, taste: t, petAuto };
+              });
+              if (!editing && c !== "etc") window.setTimeout(() => go(swipesDone ? "mid" : 2), 220);
+            }}
+            onNote={(v) => setTaste((t) => ({ ...t, companionNote: v }))}
+          />
+        )}
+
+        {d.step === 2 && (
+          <>
+            <StepTitle title="둘 중 더 끌리는 쪽은?" sub="6장만 고르면 기본 취향을 파악할 수 있어요" />
+            <div className="mt-5 flex flex-1 flex-col">
+              <SwipeDeck
+                pos={d.swipePos}
+                onAnswer={(a: SwipeAnswer) => {
+                  const key = SWIPE_CARDS[d.swipePos].key;
+                  setTaste((t) => ({ ...t, swipes: { ...t.swipes, [key]: a } }));
+                  if (d.swipePos + 1 >= SWIPE_CARDS.length) {
+                    patch({ step: "mid" });
+                    window.scrollTo(0, 0);
+                  } else patch({ swipePos: d.swipePos + 1 });
+                }}
+                onUndo={() => {
+                  if (d.swipePos === 0) return;
+                  const key = SWIPE_CARDS[d.swipePos - 1].key;
+                  setTaste((t) => ({ ...t, swipes: { ...t.swipes, [key]: undefined } }));
+                  patch({ swipePos: d.swipePos - 1 });
+                }}
+              />
+            </div>
+          </>
+        )}
+
+        {d.step === "mid" && (
+          <MidStep
+            taste={d.taste}
+            onMore={() => go(3)}
+            onSkip={() => go(4)}
+            onRedo={() => {
+              setTaste((t) => ({ ...t, swipes: {} }));
+              patch({ step: 2, swipePos: 0 });
+            }}
+          />
+        )}
+
+        {d.step === 3 && (
+          <DetailStep
+            taste={d.taste}
+            setTaste={setTaste}
+            onPetChange={() => patch({ petAuto: false })}
+            toast={app.toast}
+          />
+        )}
+
+        {d.step === 4 && (
+          <IdentityStep
+            draft={d}
+            patch={patch}
+            emoji={emoji}
+            avatarUrl={avatarUrl}
+            toast={app.toast}
+          />
+        )}
+
+        {editing && d.step === 4 && app.profiles.length > 1 && (
+          <button onClick={() => setConfirmDelete(true)} className="mx-auto mt-10 flex items-center gap-1 py-2 text-sm text-gray-400 underline">
+            <Trash2 size={14} /> 이 프로필 삭제
+          </button>
+        )}
+      </main>
+
+      {/* 하단 버튼 */}
+      {(d.step === 1 || d.step === 3 || d.step === 4) && (
+        <div className="fixed bottom-0 left-1/2 z-30 w-full max-w-[430px] -translate-x-1/2 border-t border-gray-100 bg-white px-5 pt-3 pb-[max(14px,env(safe-area-inset-bottom))]">
+          {d.step === 1 && (
+            <button
+              disabled={!d.taste.companion}
+              onClick={() => go(swipesDone ? "mid" : 2)}
+              className="h-14 w-full rounded-2xl bg-primary text-[16px] font-bold text-white disabled:bg-gray-200 disabled:text-gray-400"
+            >
+              {d.taste.companion ? "다음" : "함께할 사람을 골라 주세요"}
+            </button>
+          )}
+          {d.step === 3 && (
+            <button onClick={() => go(4)} className="h-14 w-full rounded-2xl bg-primary text-[16px] font-bold text-white">
+              다음
+            </button>
+          )}
+          {d.step === 4 && (
+            <button
+              disabled={!nameOk || busy}
+              onClick={save}
+              className="h-14 w-full rounded-2xl bg-primary text-[16px] font-bold text-white disabled:bg-gray-200 disabled:text-gray-400"
+            >
+              {busy ? "저장하는 중…" : editing ? "저장하기" : onboarding ? "맘대로 시작하기" : "프로필 만들기"}
+            </button>
+          )}
+        </div>
+      )}
+
+      <Modal open={confirmDelete} onClose={() => setConfirmDelete(false)}>
+        <p className="text-center text-lg font-bold">이 프로필을 삭제할까요?</p>
+        <p className="mt-2 text-center text-sm text-gray-500">이 프로필로 만든 코스는 그대로 남아요.</p>
+        <div className="mt-5 flex gap-2">
+          <button onClick={() => setConfirmDelete(false)} className="h-12 flex-1 rounded-xl bg-gray-100 font-semibold text-gray-600">
+            취소
+          </button>
+          <button disabled={busy} onClick={remove} className="h-12 flex-1 rounded-xl bg-red-500 font-bold text-white disabled:opacity-50">
+            삭제
+          </button>
+        </div>
+      </Modal>
+    </div>
+  );
+}
+
+function StepTitle({ title, sub }: { title: string; sub?: string }) {
+  return (
+    <div>
+      <h2 className="text-[22px] leading-snug font-extrabold">{title}</h2>
+      {sub && <p className="mt-1.5 text-sm text-gray-500">{sub}</p>}
+    </div>
+  );
+}
+
+/* ------------------------------ Step 1 ------------------------------ */
+
+function CompanionStep({
+  taste,
+  onPick,
+  onNote,
+}: {
+  taste: TasteDetail;
+  onPick: (c: Companion) => void;
+  onNote: (v: string) => void;
+}) {
+  return (
+    <>
+      <StepTitle title="누구와 함께하는 하루인가요?" sub="상황에 딱 맞는 코스를 짤 수 있게 알려주세요" />
+      <div className="mt-6 grid grid-cols-2 gap-3">
+        {COMPANIONS.map((c) => {
+          const on = taste.companion === c.id;
+          return (
+            <button
+              key={c.id}
+              onClick={() => onPick(c.id)}
+              aria-pressed={on}
+              className={cn(
+                "relative flex min-h-[124px] flex-col items-start rounded-2xl border-2 p-4 text-left transition active:scale-[0.98]",
+                on ? "border-primary bg-primary-soft" : "border-gray-100 bg-gray-50",
+              )}
+            >
+              {on && (
+                <span className="absolute top-3 right-3 flex h-6 w-6 items-center justify-center rounded-full bg-primary text-white">
+                  <Check size={14} strokeWidth={3} />
+                </span>
+              )}
+              <span className="text-4xl">{c.emoji}</span>
+              <span className={cn("mt-auto pt-3 text-[16px] font-bold", on && "text-primary")}>{c.label}</span>
+              <span className="mt-0.5 text-xs text-gray-500">{c.desc}</span>
+            </button>
+          );
+        })}
+      </div>
+      {taste.companion === "etc" && (
+        <label className="mt-5 block">
+          <span className="mb-2 block text-sm font-semibold">누구와 가나요? (선택)</span>
+          <input
+            value={taste.companionNote ?? ""}
+            maxLength={20}
+            onChange={(e) => onNote(e.target.value)}
+            placeholder="예: 회사 동료, 아이와, 소개팅"
+            className="h-12 w-full rounded-xl bg-gray-100 px-4 text-[15px] outline-none focus:ring-2 focus:ring-primary"
+            autoFocus
+          />
+        </label>
+      )}
+    </>
+  );
+}
+
+/* ------------------------------ 중간 선택 ------------------------------ */
+
+function MidStep({ taste, onMore, onSkip, onRedo }: { taste: TasteDetail; onMore: () => void; onSkip: () => void; onRedo: () => void }) {
+  return (
+    <div className="flex flex-1 flex-col items-center pt-6 text-center">
+      <span className="animate-pop-in text-6xl">🎉</span>
+      <h2 className="mt-5 text-[22px] leading-snug font-extrabold">
+        기본 취향 파악 완료!
+        <br />더 꼼꼼하게 골라볼까요?
+      </h2>
+      <p className="mt-2 text-sm text-gray-500">음식·취미·이동 수단까지 알려 주면 코스가 훨씬 정확해져요</p>
+      <ul className="mt-6 w-full space-y-2 rounded-2xl bg-gray-50 p-4 text-left">
+        {SWIPE_CARDS.map((c) => {
+          const a = taste.swipes[c.key];
+          const side = a === "A" ? c.a : a === "B" ? c.b : null;
+          return (
+            <li key={c.key} className="flex items-center gap-3 text-sm">
+              <span className="w-12 shrink-0 text-xs font-semibold text-gray-400">{c.title}</span>
+              <span className="font-semibold">{side ? `${side.emoji} ${side.label}` : "🤷 상관없음"}</span>
+            </li>
+          );
+        })}
+      </ul>
+      <button onClick={onRedo} className="mt-3 flex items-center gap-1 text-xs text-gray-400 underline">
+        <RotateCcw size={12} /> 밸런스 게임 다시 하기
+      </button>
+      <div className="mt-auto flex w-full flex-col gap-2 pt-8">
+        <button onClick={onMore} className="h-14 w-full rounded-2xl bg-primary text-[16px] font-bold text-white">
+          취향 더 고르기
+        </button>
+        <button onClick={onSkip} className="h-14 w-full rounded-2xl bg-gray-100 text-[16px] font-bold text-gray-600">
+          바로 넘어가기
+        </button>
+      </div>
+    </div>
+  );
+}
+
+/* ------------------------------ Step 3 ------------------------------ */
+
+function Section({ n, title, hint, children }: { n: number; title: string; hint?: string; children: React.ReactNode }) {
+  return (
+    <section className="border-b border-gray-100 py-6 last:border-b-0">
+      <h3 className="text-[16px] font-bold">
+        <span className="mr-1.5 text-primary">{n}</span>
+        {title}
+      </h3>
+      {hint && <p className="mt-1 text-xs text-gray-500">{hint}</p>}
+      <div className="mt-3">{children}</div>
+    </section>
+  );
+}
+
+function Chip({
+  option,
+  on,
+  onClick,
+  badge,
+  tone = "primary",
+}: {
+  option: Option;
+  on: boolean;
+  onClick: () => void;
+  badge?: string;
+  tone?: "primary" | "danger";
+}) {
+  return (
+    <button
+      onClick={onClick}
+      aria-pressed={on}
+      className={cn(
+        "relative flex items-center gap-1.5 rounded-full border px-3.5 py-2 text-sm font-medium transition active:scale-[0.97]",
+        on
+          ? tone === "danger"
+            ? "border-red-400 bg-red-50 text-red-600"
+            : "border-primary bg-primary-soft text-primary"
+          : "border-gray-200 text-gray-700",
+      )}
+    >
+      {badge && (
+        <span className="absolute -top-2 -left-1 rounded-full bg-primary px-1.5 py-0.5 text-[10px] leading-none font-extrabold text-white shadow">
+          {badge}
+        </span>
+      )}
+      <span>{option.emoji}</span>
+      {option.label}
+    </button>
+  );
+}
+
+function SingleChoice<T extends string>({
+  options,
+  value,
+  onChange,
+  cols = 2,
+}: {
+  options: Option<T>[];
+  value?: T;
+  onChange: (v: T | undefined) => void;
+  cols?: 2 | 3 | 4;
+}) {
+  return (
+    <div className={cn("grid gap-2", cols === 2 ? "grid-cols-2" : cols === 3 ? "grid-cols-3" : "grid-cols-4")}>
+      {options.map((o) => {
+        const on = value === o.id;
+        return (
+          <button
+            key={o.id}
+            onClick={() => onChange(on ? undefined : o.id)}
+            aria-pressed={on}
+            className={cn(
+              "flex flex-col items-center gap-1 rounded-xl border px-1 py-3 text-center text-xs font-semibold break-keep transition active:scale-[0.97]",
+              on ? "border-primary bg-primary-soft text-primary" : "border-gray-200 text-gray-700",
+            )}
+          >
+            <span className="text-2xl">{o.emoji}</span>
+            {o.label}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+function DetailStep({
+  taste,
+  setTaste,
+  onPetChange,
+  toast,
+}: {
+  taste: TasteDetail;
+  setTaste: (fn: (t: TasteDetail) => TasteDetail) => void;
+  onPetChange: () => void;
+  toast: (m: string) => void;
+}) {
+  const toggle = (key: "avoidFoods" | "hobbies", id: string) =>
+    setTaste((t) => ({ ...t, [key]: t[key].includes(id) ? t[key].filter((x) => x !== id) : [...t[key], id] }));
+
+  return (
+    <>
+      <StepTitle title="상세 취향을 골라 주세요" sub="모두 선택 사항이에요. 고른 만큼 AI 코스가 정확해져요" />
+
+      <Section n={1} title="좋아하는 음식" hint={`최대 ${MAX_LIKE_FOODS}개 · 먼저 고른 순서대로 1등, 2등이에요`}>
+        <div className="flex flex-wrap gap-2 pt-1">
+          {LIKE_FOODS.map((f) => {
+            const rank = taste.likeFoods.indexOf(f.id);
+            return (
+              <Chip
+                key={f.id}
+                option={f}
+                on={rank >= 0}
+                badge={rank >= 0 ? `${rank + 1}등` : undefined}
+                onClick={() =>
+                  setTaste((t) => {
+                    if (t.likeFoods.includes(f.id)) return { ...t, likeFoods: t.likeFoods.filter((x) => x !== f.id) };
+                    if (t.likeFoods.length >= MAX_LIKE_FOODS) {
+                      toast(`좋아하는 음식은 ${MAX_LIKE_FOODS}개까지 고를 수 있어요`);
+                      return t;
+                    }
+                    return { ...t, likeFoods: [...t.likeFoods, f.id] };
+                  })
+                }
+              />
+            );
+          })}
+        </div>
+      </Section>
+
+      <Section n={2} title="못 먹거나 안 좋아하는 음식" hint="여러 개 고를 수 있어요 · AI 코스 추천에서 완전히 빼요">
+        <div className="flex flex-wrap gap-2">
+          {AVOID_FOODS.map((f) => (
+            <Chip key={f.id} option={f} tone="danger" on={taste.avoidFoods.includes(f.id)} onClick={() => toggle("avoidFoods", f.id)} />
+          ))}
+        </div>
+      </Section>
+
+      <Section n={3} title="취미·활동" hint="여러 개 고를 수 있어요 · 지도에서 찾을 수 있는 장소 위주로 넣어요">
+        <div className="flex flex-wrap gap-2">
+          {HOBBIES.map((h) => (
+            <Chip key={h.id} option={h} on={taste.hobbies.includes(h.id)} onClick={() => toggle("hobbies", h.id)} />
+          ))}
+        </div>
+      </Section>
+
+      <Section n={4} title="반려동물 동반 여부">
+        <SingleChoice
+          options={PET_OPTIONS}
+          value={taste.pet}
+          onChange={(v) => {
+            onPetChange();
+            setTaste((t) => ({ ...t, pet: v }));
+          }}
+        />
+      </Section>
+
+      <Section n={5} title="선호하는 이동 수단" hint="장소 사이 거리를 이동 수단에 맞게 조절해요">
+        <SingleChoice options={TRANSPORTS} value={taste.transport} onChange={(v) => setTaste((t) => ({ ...t, transport: v }))} cols={4} />
+      </Section>
+
+      <Section n={6} title="추가 편의 옵션">
+        <p className="mb-2 text-xs font-semibold text-gray-500">웨이팅</p>
+        <SingleChoice options={WAITING_OPTIONS} value={taste.waiting} onChange={(v) => setTaste((t) => ({ ...t, waiting: v }))} />
+        <p className="mt-4 mb-2 text-xs font-semibold text-gray-500">1인 예산</p>
+        <SingleChoice options={BUDGETS} value={taste.budget} onChange={(v) => setTaste((t) => ({ ...t, budget: v }))} cols={3} />
+      </Section>
+    </>
+  );
+}
+
+/* ------------------------------ Step 4 ------------------------------ */
+
+type Tab = AvatarKind;
+const TABS: { id: Tab; label: string }[] = [
+  { id: "emoji", label: "이모지" },
+  { id: "photo", label: "사진" },
+  { id: "ai", label: "✨ AI 아바타" },
+];
+
+function IdentityStep({
+  draft: d,
+  patch,
+  emoji,
+  avatarUrl,
+  toast,
+}: {
+  draft: Draft;
+  patch: (p: Partial<Draft>) => void;
+  emoji: string;
+  avatarUrl?: string;
+  toast: (m: string) => void;
+}) {
+  const [tab, setTab] = useState<Tab>(d.avatarKind);
+  const count = graphemes(d.name.trim());
+  const placeholder = { solo: "예: 혼자만의 시간", couple: "예: 연인이랑 💘", friends: "예: 친구들이랑", parents: "예: 부모님과", pet: "예: 댕댕이랑 산책", etc: "예: 회사 동료와" }[
+    d.taste.companion ?? "etc"
+  ];
+
+  return (
+    <>
+      <StepTitle title="프로필 이름과 사진을 정해 주세요" sub="이름은 다른 프로필과 같아도 괜찮아요" />
+
+      <div className="mt-6 flex justify-center">
+        <ProfileAvatar emoji={emoji} url={avatarUrl} className="h-28 w-28 bg-primary-soft text-6xl ring-4 ring-white shadow-lg" alt="프로필 사진 미리보기" />
+      </div>
+
+      <label className="mt-6 block">
+        <span className="mb-2 flex items-end justify-between text-sm font-semibold">
+          프로필 이름
+          <span className={cn("text-xs font-normal", count > NAME_MAX ? "text-red-500" : "text-gray-400")}>
+            {count}/{NAME_MAX}
+          </span>
+        </span>
+        <input
+          value={d.name}
+          onChange={(e) => patch({ name: e.target.value })}
+          placeholder={placeholder}
+          className="h-12 w-full rounded-xl bg-gray-100 px-4 text-[15px] outline-none focus:ring-2 focus:ring-primary"
+        />
+      </label>
+
+      <p className="mt-6 mb-2 text-sm font-semibold">프로필 사진</p>
+      <div className="grid grid-cols-3 gap-1 rounded-xl bg-gray-100 p-1" role="tablist">
+        {TABS.map((t) => (
+          <button
+            key={t.id}
+            role="tab"
+            aria-selected={tab === t.id}
+            onClick={() => {
+              setTab(t.id);
+              if (t.id === "emoji") patch({ avatarKind: "emoji" });
+              if (t.id === "photo" && d.photoUrl) patch({ avatarKind: "photo" });
+              if (t.id === "ai" && d.aiSelected) patch({ avatarKind: "ai" });
+            }}
+            className={cn("h-10 rounded-lg text-sm font-semibold", tab === t.id ? "bg-white text-foreground shadow-sm" : "text-gray-500")}
+          >
+            {t.label}
+          </button>
+        ))}
+      </div>
+
+      <div className="mt-4">
+        {tab === "emoji" && (
+          <div className="grid grid-cols-7 gap-2">
+            {PROFILE_EMOJIS.map((e) => (
+              <button
+                key={e}
+                onClick={() => patch({ emoji: e, avatarKind: "emoji" })}
+                aria-pressed={d.avatarKind === "emoji" && emoji === e}
+                className={cn(
+                  "flex aspect-square items-center justify-center rounded-full text-xl",
+                  d.avatarKind === "emoji" && emoji === e ? "bg-primary-soft ring-2 ring-primary" : "bg-gray-100",
+                )}
+              >
+                {e}
+              </button>
+            ))}
+          </div>
+        )}
+        {tab === "photo" && <PhotoTab draft={d} patch={patch} toast={toast} />}
+        {tab === "ai" && <AiTab draft={d} patch={patch} toast={toast} />}
+      </div>
+    </>
+  );
+}
+
+function PhotoTab({ draft: d, patch, toast }: { draft: Draft; patch: (p: Partial<Draft>) => void; toast: (m: string) => void }) {
+  const [busy, setBusy] = useState(false);
+  const [temporary, setTemporary] = useState(!!d.photoUrl?.startsWith("data:"));
+  const input = useRef<HTMLInputElement>(null);
+
+  const onFile = async (file?: File) => {
+    if (!file) return;
+    setBusy(true);
+    try {
+      const r = await uploadAvatarPhoto(file);
+      setTemporary(r.temporary);
+      patch({ photoUrl: r.url, avatarKind: "photo" });
+    } catch (e) {
+      toast(e instanceof Error ? e.message : "사진을 올리지 못했어요");
+    } finally {
+      setBusy(false);
+      if (input.current) input.current.value = "";
+    }
+  };
+
+  return (
+    <div>
+      <label
+        className={cn(
+          "flex h-36 cursor-pointer flex-col items-center justify-center gap-2 rounded-2xl border-2 border-dashed text-sm font-semibold",
+          busy ? "border-gray-200 text-gray-400" : "border-gray-300 text-gray-600 active:bg-gray-50",
+        )}
+      >
+        {busy ? (
+          <>
+            <Loader2 className="animate-spin" /> 사진을 올리는 중…
+          </>
+        ) : (
+          <>
+            <span className="flex gap-3 text-gray-400">
+              <ImagePlus size={28} />
+              <Camera size={28} />
+            </span>
+            {d.photoUrl ? "다른 사진으로 바꾸기" : "사진 올리기 / 카메라 촬영"}
+            <span className="text-xs font-normal text-gray-400">갤러리에서 고르거나 바로 찍을 수 있어요</span>
+          </>
+        )}
+        <input ref={input} type="file" accept="image/*" className="hidden" disabled={busy} onChange={(e) => onFile(e.target.files?.[0])} />
+      </label>
+      {d.photoUrl && (
+        <div className="mt-3 flex items-center gap-3 rounded-xl bg-gray-50 p-3">
+          <ProfileAvatar emoji="" url={d.photoUrl} className="h-12 w-12" />
+          <p className="flex-1 text-xs text-gray-500">
+            {d.avatarKind === "photo" ? "이 사진을 프로필로 써요" : "올린 사진"}
+            {temporary && <span className="mt-0.5 block text-amber-600">사진 저장소(S3) 설정 전이라 작은 크기로 임시 저장돼요</span>}
+          </p>
+          {d.avatarKind !== "photo" && (
+            <button onClick={() => patch({ avatarKind: "photo" })} className="rounded-full bg-primary px-3 py-1.5 text-xs font-bold text-white">
+              이 사진 쓰기
+            </button>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+const AI_MESSAGES = ["취향 키워드를 섞는 중…", "귀여운 3D 캐릭터를 그리는 중…", "색감을 맞추는 중…", "마무리 손질 중…"];
+
+function AiTab({ draft: d, patch, toast }: { draft: Draft; patch: (p: Partial<Draft>) => void; toast: (m: string) => void }) {
+  const [status, setStatus] = useState<{ enabled: boolean; used: number; limit: number; reason?: string } | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [msg, setMsg] = useState(0);
+
+  useEffect(() => {
+    let alive = true;
+    api<{ enabled: boolean; used: number; limit: number; reason?: string }>(`/api/generate-avatar?key=${encodeURIComponent(d.avatarKey)}`)
+      .then((s) => alive && setStatus(s))
+      .catch((e) => alive && setStatus({ enabled: false, used: 0, limit: 2, reason: e instanceof Error ? e.message : undefined }));
+    return () => {
+      alive = false;
+    };
+  }, [d.avatarKey]);
+
+  useEffect(() => {
+    if (!loading) return;
+    const t = window.setInterval(() => setMsg((m) => (m + 1) % AI_MESSAGES.length), 2600);
+    return () => window.clearInterval(t);
+  }, [loading]);
+
+  const keywords = useMemo(
+    () =>
+      tasteChipIds(d.taste)
+        .filter((id) => /^(with|sw:mood|sw:cafe|sw:finish|like|hobby)/.test(id))
+        .slice(0, 6)
+        .map((id) => chipOf(id))
+        .filter((c): c is { emoji: string; label: string } => !!c),
+    [d.taste],
+  );
+
+  const left = status ? Math.max(0, status.limit - status.used) : 0;
+
+  const generate = async () => {
+    setLoading(true);
+    setMsg(0);
+    try {
+      const r = await api<{ url?: string; dataUrl?: string; used: number; limit: number }>("/api/generate-avatar", "POST", {
+        avatarKey: d.avatarKey,
+        taste: d.taste,
+      });
+      const url = r.url ?? (r.dataUrl ? await tinyDataUrl(r.dataUrl) : undefined);
+      if (!url) throw new Error("그림을 받지 못했어요");
+      setStatus((s) => (s ? { ...s, used: r.used, limit: r.limit } : s));
+      patch({ aiUrls: [...d.aiUrls, url], aiSelected: url, avatarKind: "ai" });
+    } catch (e) {
+      toast(e instanceof Error ? e.message : "AI 아바타를 만들지 못했어요");
+      // 횟수 다시 확인
+      api<{ enabled: boolean; used: number; limit: number }>(`/api/generate-avatar?key=${encodeURIComponent(d.avatarKey)}`)
+        .then(setStatus)
+        .catch(() => {});
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  if (!status) {
+    return (
+      <div className="flex h-36 items-center justify-center">
+        <Loader2 className="animate-spin text-gray-300" />
+      </div>
+    );
+  }
+
+  return (
+    <div className="rounded-2xl bg-gradient-to-b from-primary-soft to-white p-4">
+      {loading ? (
+        <div className="flex flex-col items-center py-4" role="status" aria-live="polite">
+          <div className="relative h-28 w-28">
+            <span className="animate-avatar-ring absolute inset-0 rounded-full" />
+            <span className="absolute inset-[5px] flex items-center justify-center rounded-full bg-white">
+              <Sparkles size={34} className="animate-avatar-float text-primary" />
+            </span>
+          </div>
+          <p className="mt-4 text-sm font-bold">{AI_MESSAGES[msg]}</p>
+          <p className="mt-1 text-xs text-gray-500">보통 10~30초 걸려요. 이 화면을 닫지 말아 주세요</p>
+        </div>
+      ) : (
+        <>
+          <p className="text-sm font-bold">내 취향으로 만드는 3D 아바타</p>
+          <p className="mt-1 text-xs text-gray-500">앞에서 고른 취향 키워드를 섞어서 귀여운 캐릭터를 그려 드려요</p>
+          {keywords.length > 0 && (
+            <div className="mt-3 flex flex-wrap gap-1.5">
+              {keywords.map((k) => (
+                <span key={k.label} className="rounded-full bg-white px-2.5 py-1 text-xs font-medium shadow-sm">
+                  {k.emoji} {k.label}
+                </span>
+              ))}
+            </div>
+          )}
+
+          {d.aiUrls.length > 0 && (
+            <div className="mt-4 flex gap-3">
+              {d.aiUrls.map((u, i) => (
+                <button
+                  key={i}
+                  onClick={() => patch({ aiSelected: u, avatarKind: "ai" })}
+                  aria-pressed={d.avatarKind === "ai" && d.aiSelected === u}
+                  className={cn(
+                    "rounded-full p-0.5",
+                    d.avatarKind === "ai" && d.aiSelected === u ? "ring-2 ring-primary" : "ring-1 ring-gray-200",
+                  )}
+                >
+                  <ProfileAvatar emoji="" url={u} className="h-16 w-16" />
+                </button>
+              ))}
+            </div>
+          )}
+
+          {status.enabled ? (
+            <>
+              <button
+                onClick={generate}
+                disabled={left <= 0}
+                className="mt-4 flex h-12 w-full items-center justify-center gap-1.5 rounded-xl bg-primary font-bold text-white disabled:bg-gray-200 disabled:text-gray-400"
+              >
+                <Sparkles size={18} />
+                {left <= 0 ? "이 프로필은 다 만들었어요" : d.aiUrls.length ? "한 번 더 만들기" : "AI 취향 아바타 만들기"}
+              </button>
+              <p className="mt-2 text-center text-xs text-gray-400">
+                프로필마다 {status.limit}번까지 · 남은 횟수 {left}번
+              </p>
+            </>
+          ) : (
+            <p className="mt-4 rounded-xl bg-white px-3 py-3 text-center text-xs leading-relaxed text-gray-500">
+              AI 아바타는 아직 준비 중이에요.
+              {status.reason && <span className="mt-1 block text-gray-400">{status.reason}</span>}
+            </p>
+          )}
+        </>
+      )}
+    </div>
+  );
+}

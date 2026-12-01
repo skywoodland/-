@@ -106,7 +106,9 @@ npm run dev                  # .env 파일을 바꾸면 dev 서버를 다시 켜
 ### 구조
 - `prisma/schema.prisma` — User · Profile · Course · FootprintLog. 클라이언트는 `src/generated/prisma`(git 제외)로 생성.
 - `src/auth.ts` — Auth.js v5, JWT 세션, 로그인 순간 `User`를 만들거나 찾음(`authProvider` + `authProviderId`).
-- 온보딩 `/onboarding`: 약관 동의 → 닉네임(실시간 중복 확인 `GET /api/nickname/check`) → 첫 취향 프로필. 서버 상태로 단계를 정해서 중간에 나가도 이어져요.
+- 온보딩 `/onboarding`: 약관 동의 → 닉네임(실시간 중복 확인 `GET /api/nickname/check`) → 첫 취향 프로필(`/profile/new?from=onboarding`). 서버 상태로 단계를 정해서 중간에 나가도 이어져요.
+- 취향 프로필 만들기 `/profile/new` · 편집 `/profile/[id]/edit` (같은 화면): 누구와 → 밸런스 게임 6장 → 상세 취향(선택) → 이름·사진. 상세 취향은 `Profile.tasteCards`에 `{ v: 2, ... }` JSON으로 저장(`src/lib/taste.ts`), 코스 생성 반영 규칙은 `src/lib/server/tasteRules.ts`.
+- AI 취향 아바타 `GET/POST /api/generate-avatar`: OpenAI 이미지 API, 프로필당 2회·하루 6회(`AvatarGeneration` 표). S3가 설정돼 있으면 S3에, 아니면 작은 DataURL로 임시 저장. DB에 `prisma/supabase-upgrade-6.sql` 실행 필요.
 - API: `GET/PATCH /api/me`, `POST /api/me/terms`, `POST /api/profiles`, `PATCH·DELETE /api/profiles/[id]`, `PUT /api/profiles/order`, `POST /api/courses`, `PATCH·DELETE /api/courses/[id]`. 모두 로그인 필수, 본인 데이터만.
 - 코스 편집(장소 교체·순서·±30분·📌)은 화면에 바로 반영하고 0.6초 모아서 저장.
 - 초대 링크 `/invite/코드` → 그 브라우저로 가입하면 초대한 사람·가입한 사람 모두 무료 발자국 5개(60일).

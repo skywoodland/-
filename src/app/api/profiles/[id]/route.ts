@@ -10,14 +10,14 @@ type Ctx = { params: Promise<{ id: string }> };
 /** 프로필 편집 (취향 카드·이름·이모지) */
 export const PATCH = withUser<Ctx>(async (user, { params }, req) => {
   const { id } = await params;
-  const b = await readJson(req);
+  const b = await readJson(req, 300 * 1024);
   if (!b) return jsonError(400, "요청 형식이 올바르지 않아요");
-  const input = parseProfileInput(b);
+  const input = parseProfileInput(b, user.id);
   if (typeof input === "string") return jsonError(400, input);
   const prisma = db();
   const own = await prisma.profile.findFirst({ where: { id, userId: user.id } });
   if (!own) return jsonError(404, "프로필을 찾을 수 없어요");
-  const p = await prisma.profile.update({ where: { id }, data: input });
+  const p = await prisma.profile.update({ where: { id }, data: { ...input, tasteCards: { ...input.tasteCards } } });
   return NextResponse.json({ profile: toProfile(p) });
 });
 

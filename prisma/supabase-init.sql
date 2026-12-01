@@ -116,6 +116,16 @@ CREATE TABLE "FootprintLog" (
     CONSTRAINT "FootprintLog_pkey" PRIMARY KEY ("id")
 );
 
+-- CreateTable
+CREATE TABLE "AvatarGeneration" (
+    "id" TEXT NOT NULL,
+    "userId" TEXT NOT NULL,
+    "avatarKey" TEXT NOT NULL,
+    "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+
+    CONSTRAINT "AvatarGeneration_pkey" PRIMARY KEY ("id")
+);
+
 -- CreateIndex
 CREATE UNIQUE INDEX "User_nickname_key" ON "User"("nickname");
 
@@ -158,6 +168,12 @@ CREATE UNIQUE INDEX "FootprintLog_dedupeKey_key" ON "FootprintLog"("dedupeKey");
 -- CreateIndex
 CREATE INDEX "FootprintLog_userId_createdAt_idx" ON "FootprintLog"("userId", "createdAt");
 
+-- CreateIndex
+CREATE INDEX "AvatarGeneration_userId_avatarKey_idx" ON "AvatarGeneration"("userId", "avatarKey");
+
+-- CreateIndex
+CREATE INDEX "AvatarGeneration_userId_createdAt_idx" ON "AvatarGeneration"("userId", "createdAt");
+
 -- AddForeignKey
 ALTER TABLE "Profile" ADD CONSTRAINT "Profile_userId_fkey" FOREIGN KEY ("userId") REFERENCES "User"("id") ON DELETE CASCADE ON UPDATE CASCADE;
 
@@ -185,6 +201,9 @@ ALTER TABLE "Comment" ADD CONSTRAINT "Comment_courseId_fkey" FOREIGN KEY ("cours
 -- AddForeignKey
 ALTER TABLE "FootprintLog" ADD CONSTRAINT "FootprintLog_userId_fkey" FOREIGN KEY ("userId") REFERENCES "User"("id") ON DELETE CASCADE ON UPDATE CASCADE;
 
+-- AddForeignKey
+ALTER TABLE "AvatarGeneration" ADD CONSTRAINT "AvatarGeneration_userId_fkey" FOREIGN KEY ("userId") REFERENCES "User"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+
 -- Supabase 자동 API(anon 키)로는 이 테이블들에 접근하지 못하게 잠급니다.
 -- 앱은 Prisma로 DB 비밀번호를 써서 직접 접속하므로 영향이 없어요.
 ALTER TABLE "User" ENABLE ROW LEVEL SECURITY;
@@ -194,3 +213,4 @@ ALTER TABLE "FootprintLog" ENABLE ROW LEVEL SECURITY;
 ALTER TABLE "StopPhoto" ENABLE ROW LEVEL SECURITY;
 ALTER TABLE "Like" ENABLE ROW LEVEL SECURITY;
 ALTER TABLE "Comment" ENABLE ROW LEVEL SECURITY;
+ALTER TABLE "AvatarGeneration" ENABLE ROW LEVEL SECURITY;

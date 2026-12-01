@@ -4,7 +4,8 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { ExternalLink, Heart, Lock, MessageCircle, Send, Share2, Trash2 } from "lucide-react";
-import { TASTE_CARDS } from "@/lib/mock";
+import { chipOf } from "@/lib/taste";
+import { ProfileAvatar } from "@/components/ProfileAvatar";
 import { api } from "@/lib/api";
 import { BOOKING_PROVIDERS } from "@/lib/booking";
 import type { CommunityComment, CourseDetail } from "@/lib/types";
@@ -161,9 +162,7 @@ export default function CourseDetailPage() {
         {/* 게시자 취향 카드 */}
         <div className="mt-5 rounded-2xl bg-gray-50 p-4">
           <div className="flex items-center gap-2">
-            <span className="flex h-10 w-10 items-center justify-center rounded-full bg-white text-xl shadow-sm">
-              {author.profile ? author.profile.emoji : "🙂"}
-            </span>
+            <ProfileAvatar emoji={author.profile ? author.profile.emoji : "🙂"} url={author.profile?.avatarUrl} className="h-10 w-10 bg-white text-xl shadow-sm" />
             <div>
               <p className="text-sm font-bold">{author.nickname}</p>
               <p className="text-xs text-gray-500">{author.profile ? `'${author.profile.name}' 프로필로 만든 코스` : "게시자"}</p>
@@ -172,7 +171,7 @@ export default function CourseDetailPage() {
           {author.profile ? (
             <div className="mt-3 flex flex-wrap gap-1.5">
               {author.profile.tasteCardIds.map((tid) => {
-                const t = TASTE_CARDS.find((x) => x.id === tid);
+                const t = chipOf(tid);
                 return t ? (
                   <span key={tid} className="rounded-full bg-white px-2.5 py-1 text-xs font-medium shadow-sm">
                     {t.emoji} {t.label}

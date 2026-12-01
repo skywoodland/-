@@ -1,3 +1,5 @@
+import type { AvatarKind, TasteDetail } from "./taste";
+
 export type Region = "성수동" | "경주" | "부산";
 
 export interface PhotoTag {
@@ -60,7 +62,24 @@ export interface TasteProfile {
   id: string;
   emoji: string;
   name: string;
+  /** 표시용 칩 id (새 프로필은 "with:couple" 같은 형식, 예전 프로필은 취향 카드 id). chipOf()로 이름을 얻어요 */
   tasteCardIds: string[];
+  /** 4단계 흐름에서 고른 상세 취향 */
+  taste: TasteDetail;
+  /** 사진·AI 아바타 주소 (없으면 emoji) */
+  avatarUrl?: string;
+  avatarKind?: AvatarKind;
+  /** AI 아바타 생성 횟수를 세는 키 */
+  avatarKey?: string;
+}
+
+/** 프로필 만들기·편집 때 서버로 보내는 값 */
+export interface ProfileInput {
+  name: string;
+  emoji: string;
+  taste: TasteDetail;
+  avatar: { kind: AvatarKind; url?: string };
+  avatarKey: string;
 }
 
 /** 커뮤니티에 게시된 코스의 장소 (지역 풀의 슬롯/인덱스 참조) */
@@ -144,6 +163,8 @@ export interface GenerateCourseRequest {
   timeSlot: string; // 오전/오후/저녁/하루 종일
   mustVisit: string[];
   profileId?: string;
+  /** 서버가 DB의 프로필에서 채워 넣는 상세 취향 (화면에서 보내는 값은 쓰지 않아요) */
+  taste?: TasteDetail;
 }
 
 export interface GenerateCourseResponse {
@@ -207,7 +228,7 @@ export interface StopPhotoData {
 export interface FeedAuthor {
   nickname: string;
   /** 게시자가 취향 카드를 공개했을 때만 */
-  profile?: { emoji: string; name: string; tasteCardIds: string[] };
+  profile?: { emoji: string; name: string; tasteCardIds: string[]; avatarUrl?: string };
 }
 
 /** 커뮤니티 피드 카드 */
