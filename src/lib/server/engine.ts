@@ -91,6 +91,7 @@ export function toPlace(k: KakaoPlace, s?: AiSummary, bestTime?: string): Place 
     url: k.url,
     naverUrl: `https://map.naver.com/p/search/${encodeURIComponent(`${area} ${k.name}`)}`,
     bestTime,
+    reason: s?.reason?.trim().slice(0, 120) || undefined,
   };
 }
 

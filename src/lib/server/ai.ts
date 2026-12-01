@@ -25,6 +25,8 @@ export interface AiStop {
 }
 export interface AiSummary {
   id: string;
+  /** 이 사용자의 취향 중 무엇 때문에 이 장소를 골랐는지 (1~2문장) */
+  reason: string;
   menu: string;
   strength: string;
   tip: string;
@@ -193,6 +195,8 @@ ${candLines}
 3. 요일: 영업시간 데이터는 없으니 ${req.day}요일에 흔히 쉬는 곳(예: 국공립 박물관·미술관 월요일 휴관)은 피하고, 애매하면 tip에 "방문 전 영업일을 확인하세요"를 넣어.
 4. 예비안(다른 장소 후보)은 따로 찾으니 고르지 마.
 5. summaries: stops의 id마다 하나씩만. 자연스러운 한국어 존댓말 한 문장씩, 짧게.
+   - reason: 이 장소를 코스에 넣은 이유를 1~2문장(60자 안팎)으로. 반드시 이 사용자의 구체적인 취향(함께하는 사람, 연령대, 밸런스 게임 선택, 좋아하는 음식·활동, 예산, 이동 수단 등)이나 동선·시간대 중 무엇과 맞는지 짚어서.
+     예) "연인과 조용한 곳을 고르셔서, 대화하기 좋은 아늑한 좌석의 카페로 골랐어요." / "점심 시간대라 1등으로 고른 일식 맛집 중 다음 장소와 가장 가까운 곳이에요."
    - menu: 대표 메뉴나 즐길 거리 (이름·카테고리로 추정하는 것이니 "~가 주력인 곳이에요"처럼 단정하지 말 것)
    - strength: 이 사용자 취향에 맞는 핵심 장점
    - tip: 방문 팁 (추천 시간, 웨이팅, 예약, 휴무 확인 등)
@@ -229,8 +233,8 @@ const JSON_SCHEMA = {
       items: {
         type: "object",
         additionalProperties: false,
-        required: ["id", "menu", "strength", "tip"],
-        properties: { id: S("string"), menu: S("string"), strength: S("string"), tip: S("string") },
+        required: ["id", "reason", "menu", "strength", "tip"],
+        properties: { id: S("string"), reason: S("string"), menu: S("string"), strength: S("string"), tip: S("string") },
       },
     }),
   },
@@ -442,7 +446,7 @@ let groqResolvedModel: string | null = null;
 const JSON_SHAPE = `
 
 [출력 JSON 형식] 아래 모양의 JSON 객체 하나만 출력해.
-{"courseSummary":"...","stops":[{"id":"목록의 id","fixed":false,"timeRange":"HH:MM ~ HH:MM","stayMinutes":90,"waitMinutes":20,"timeBreakdown":"..."}],"summaries":[{"id":"목록의 id","menu":"...","strength":"...","tip":"..."}]}`;
+{"courseSummary":"...","stops":[{"id":"목록의 id","fixed":false,"timeRange":"HH:MM ~ HH:MM","stayMinutes":90,"waitMinutes":20,"timeBreakdown":"..."}],"summaries":[{"id":"목록의 id","reason":"...","menu":"...","strength":"...","tip":"..."}]}`;
 
 /** 모델이 없어졌을 때 Groq 모델 목록에서 대신 쓸 큰 대화 모델 찾기 */
 async function findGroqModel(base: string, exclude: string[]): Promise<string | null> {

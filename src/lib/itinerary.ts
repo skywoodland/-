@@ -54,6 +54,27 @@ export interface MoveContext {
   senior: boolean;
 }
 
+/** 대중교통 경로의 한 구간 (ODsay 길찾기 결과) */
+export interface TransitStep {
+  kind: "walk" | "bus" | "subway";
+  minutes: number;
+  /** 예: "2호선", "2016번" */
+  line?: string;
+  /** 승차·하차 역/정류장 */
+  from?: string;
+  to?: string;
+  /** 지나는 정거장 수 */
+  stops?: number;
+}
+
+/** 실제 대중교통 경로 (버스·지하철 노선과 걸리는 시간) */
+export interface TransitRoute {
+  totalMinutes: number;
+  steps: TransitStep[];
+  /** 요금(원) */
+  fare?: number;
+}
+
 /** 한 장소에서 다음 장소로 가는 구간 */
 export interface MoveLeg {
   distanceMeters: number;
@@ -61,6 +82,10 @@ export interface MoveLeg {
   /** 이 구간에 쓰는 이동 수단 */
   mode: MoveMode;
   moveTip: string;
+  /** moveTip이 따릉이·킥보드·택시 권유 같은 추천을 담고 있는지 (화면에서 강조) */
+  recommend?: boolean;
+  /** 대중교통 구간이고 실제 경로를 찾았으면 노선·시간 */
+  transit?: TransitRoute;
 }
 
 /** 두 지점 직선거리(m). x = 경도, y = 위도 */
@@ -182,21 +207,25 @@ export function planLeg(from: Pick<Place, "x" | "y">, to: Pick<Place, "x" | "y">
 
   const micro = mode === "car" || mode === "taxi" ? undefined : microSuggestion(d, ctx, walkMin);
   let tip: string;
+  let recommend = !!micro;
   if (micro && mode !== "transit") {
     tip = micro;
   } else {
     switch (mode) {
       case "walk":
+        // 어르신·아이·50대 이상이 15분 넘게 걸어야 하면 택시·대중교통을 권해요
+        if (d >= 300 && (ctx.senior || ctx.fragile) && walkMin >= 15) recommend = true;
         tip =
           d < 300
             ? `바로 근처예요. 걸어서 ${walkMin}분이면 도착해요.`
-            : (ctx.senior || ctx.fragile) && walkMin >= 15
+            : recommend
               ? `도보 ${walkMin}분 거리예요. ${ctx.fragile ? "어르신·아이와 함께라면 " : ""}무리하지 말고 택시(약 ${round5(rawMinutes("taxi", d, ctx))}분)나 대중교통을 이용해 보세요.`
               : `걸어서 약 ${dur(walkMin)} 거리예요.`;
         break;
       case "transit":
+        // 대중교통 시간·노선은 배지가 따로 보여 주니 추천 문구만
         tip = micro
-          ? `${micro.replace(/!$/, "")}. 대중교통이면 약 ${minutes}분이에요.`
+          ? micro
           : `대중교통으로 약 ${minutes}분이에요${walkMin <= 60 ? ` (걸으면 ${walkMin}분)` : ""}.`;
         break;
       case "car":
@@ -213,7 +242,7 @@ export function planLeg(from: Pick<Place, "x" | "y">, to: Pick<Place, "x" | "y">
         break;
     }
   }
-  return { distanceMeters: d, estimatedMoveMinutes: minutes, mode, moveTip: tip };
+  return { distanceMeters: d, estimatedMoveMinutes: minutes, mode, moveTip: tip, ...(recommend ? { recommend } : {}) };
 }
 
 /** 예전 코스(이동 조건 없음)·좌표 없는 장소의 이동 시간 */
@@ -222,14 +251,47 @@ export const DEFAULT_TRAVEL_MIN = 20;
 /** 코스에 저장된 이동 조건 (예전 코스는 없음) */
 export const courseMoveContext = (stops: EditorStop[]) => stops.find((s) => s.travel)?.travel;
 
-/** 지금 고른 장소 기준 구간 목록. legs[i] = i번째 → i+1번째 (마지막은 없음) */
+/** 지금 고른 장소 기준 구간 목록. legs[i] = i번째 → i+1번째 (마지막은 없음)
+ *  대중교통 구간은 실제 경로를 받아 두었으면(stop.transit) 그 시간과 노선을 써요 */
 export function courseLegs(stops: EditorStop[]): (MoveLeg | undefined)[] {
   const ctx = courseMoveContext(stops);
   return stops.slice(0, -1).map((s, i) => {
     if (!ctx) return undefined;
-    const next = stops[i + 1];
-    return planLeg(s.options[s.selected], next.options[next.selected], ctx);
+    const from = s.options[s.selected];
+    const to = stops[i + 1].options[stops[i + 1].selected];
+    const leg = planLeg(from, to, ctx);
+    if (leg?.mode === "transit") {
+      const cached = s.transit;
+      if (cached && cached.fromId === from.id && cached.toId === to.id && cached.route) {
+        leg.transit = cached.route;
+        // 실제 노선 시간은 5분 단위로 올려 잡아요 (늦게 도착하지 않게)
+        leg.estimatedMoveMinutes = Math.max(5, Math.ceil(cached.route.totalMinutes / 5) * 5);
+      }
+    }
+    return leg;
   });
+}
+
+/** 실제 경로를 아직 받지 않은 대중교통 구간 (화면이 /api/transit 으로 찾아요) */
+export function transitLegsToFetch(stops: EditorStop[]) {
+  const legs = courseLegs(stops);
+  return legs.flatMap((leg, i) => {
+    if (leg?.mode !== "transit") return [];
+    const from = stops[i].options[stops[i].selected];
+    const to = stops[i + 1].options[stops[i + 1].selected];
+    const c = stops[i].transit;
+    if (c && c.fromId === from.id && c.toId === to.id) return []; // 이미 찾음 (경로 없음 포함)
+    return [{ key: stops[i].key, fromId: from.id, toId: to.id, sx: from.x!, sy: from.y!, ex: to.x!, ey: to.y! }];
+  });
+}
+
+/** 장소 사이에 넣은 빈 시간(분). 첫 장소는 코스 출발 시각으로 조절해요 */
+export const gapOf = (stops: EditorStop[], i: number) => (i > 0 ? Math.max(0, stops[i].gapBefore ?? 0) : 0);
+
+/** 카카오맵 길찾기 링크 (by: traffic 대중교통 · car · walk · bicycle) */
+export function kakaoRouteUrl(from: Pick<Place, "name" | "x" | "y">, to: Pick<Place, "name" | "x" | "y">, by: "traffic" | "car" | "walk" | "bicycle") {
+  const seg = (p: Pick<Place, "name" | "x" | "y">) => `${encodeURIComponent(p.name.replace(/,/g, " "))},${p.y},${p.x}`;
+  return `https://map.kakao.com/link/by/${by}/${seg(from)}/${seg(to)}`;
 }
 
 /** 구간별 이동 시간(분) */

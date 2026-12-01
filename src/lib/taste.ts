@@ -98,7 +98,7 @@ export type AgeGroup = "10s" | "20s" | "30s" | "40s" | "50plus" | "mixed";
 export const AGE_GROUPS: Option<AgeGroup>[] = [
   { id: "10s", emoji: "🎒", label: "10대" },
   { id: "20s", emoji: "🙋", label: "20대" },
-  { id: "30s", emoji: "🧑‍💼", label: "30대" },
+  { id: "30s", emoji: "💼", label: "30대" },
   { id: "40s", emoji: "👔", label: "40대" },
   { id: "50plus", emoji: "🧓", label: "50대 이상" },
   { id: "mixed", emoji: "👨‍👩‍👧", label: "다양한 연령대(가족 등)" },

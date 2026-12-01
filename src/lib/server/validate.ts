@@ -60,7 +60,8 @@ export function validStops(v: unknown): v is EditorStop[] {
       s.selected < s.options.length &&
       typeof s.duration === "number" &&
       s.duration >= 10 &&
-      s.duration <= 600,
+      s.duration <= 600 &&
+      (s.gapBefore === undefined || (typeof s.gapBefore === "number" && s.gapBefore >= 0 && s.gapBefore <= 720)),
   );
 }
 

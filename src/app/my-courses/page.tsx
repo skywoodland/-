@@ -1,11 +1,11 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { ArrowUpDown, Loader2, Pencil, Pin, Plus } from "lucide-react";
 import { useApp } from "@/components/AppProvider";
-import { BottomSheet, RouteThumb } from "@/components/ui";
+import { BottomSheet, Modal, RouteThumb } from "@/components/ui";
 import { ReorderSheet } from "@/components/ProfileSheets";
 import { ProfileAvatar } from "@/components/ProfileAvatar";
 import { chipLabels } from "@/lib/taste";
@@ -17,6 +17,27 @@ export default function MyCoursesPage() {
   const [selected, setSelected] = useState<string | null>(null); // 기본 미선택
   const [actionOpen, setActionOpen] = useState(false);
   const [reorderOpen, setReorderOpen] = useState(false);
+  const [deleteId, setDeleteId] = useState<string | null>(null);
+  const [deleting, setDeleting] = useState(false);
+  const press = useLongPress((id) => {
+    navigator.vibrate?.(15);
+    setDeleteId(id);
+  });
+  const deleteTarget = app.myCourses.find((c) => c.id === deleteId);
+
+  const confirmDelete = async () => {
+    if (!deleteTarget) return;
+    setDeleting(true);
+    try {
+      await app.deleteCourse(deleteTarget.id);
+      app.toast(`'${deleteTarget.title}' 코스를 삭제했어요`);
+      setDeleteId(null);
+    } catch (e) {
+      fail(e, "코스를 삭제하지 못했어요");
+    } finally {
+      setDeleting(false);
+    }
+  };
 
   const selectedProfile = app.profiles.find((p) => p.id === selected) ?? null;
   const courses = [...app.myCourses].sort((a, b) => Number(b.pinned) - Number(a.pinned));
@@ -107,8 +128,11 @@ export default function MyCoursesPage() {
 
       {/* 내가 만든 코스 */}
       <section className="px-4 pb-8">
-        <h2 className="mb-3 text-[15px] font-bold">
-          내가 만든 코스 <span className="text-gray-400">{courses.length}</span>
+        <h2 className="mb-3 flex items-baseline gap-2 text-[15px] font-bold">
+          <span>
+            내가 만든 코스 <span className="text-gray-400">{courses.length}</span>
+          </span>
+          {courses.length > 0 && <span className="text-xs font-normal text-gray-400">길게 누르면 삭제할 수 있어요</span>}
         </h2>
         {courses.length === 0 ? (
           <p className="py-16 text-center text-sm text-gray-400">아직 만든 코스가 없어요.</p>
@@ -116,7 +140,11 @@ export default function MyCoursesPage() {
           <ul className="grid grid-cols-2 gap-x-3 gap-y-5">
             {courses.map((c) => (
               <li key={c.id} className="relative">
-                <Link href={`/my-courses/${c.id}`} className="block active:opacity-80">
+                <Link
+                  href={`/my-courses/${c.id}`}
+                  {...press.bind(c.id)}
+                  className="block select-none [-webkit-touch-callout:none] active:opacity-80"
+                >
                   {/* 인증 사진이 생기면 사진, 아니면 동선 지도 카드 */}
                   <RouteThumb
                     points={c.stops.map((s) => s.options[s.selected])}
@@ -203,6 +231,35 @@ export default function MyCoursesPage() {
         )}
       </BottomSheet>
 
+      {/* 코스 길게 누르기 → 삭제 확인 */}
+      <Modal open={!!deleteTarget} onClose={() => !deleting && setDeleteId(null)}>
+        {deleteTarget && (
+          <>
+            <p className="text-center text-lg font-bold">이 코스를 삭제할까요?</p>
+            <p className="mt-2 text-center text-sm break-keep text-gray-500">
+              &apos;{deleteTarget.title}&apos;
+              {deleteTarget.published ? " · 커뮤니티 게시글과 인증 사진도 함께 사라져요" : ""}
+            </p>
+            <div className="mt-5 flex gap-2">
+              <button
+                onClick={() => setDeleteId(null)}
+                disabled={deleting}
+                className="h-12 flex-1 rounded-xl bg-gray-100 font-semibold text-gray-600"
+              >
+                취소
+              </button>
+              <button
+                onClick={confirmDelete}
+                disabled={deleting}
+                className="h-12 flex-1 rounded-xl bg-red-500 font-bold text-white disabled:opacity-50"
+              >
+                {deleting ? "삭제 중…" : "삭제하기"}
+              </button>
+            </div>
+          </>
+        )}
+      </Modal>
+
       <ReorderSheet
         open={reorderOpen}
         profiles={app.profiles}
@@ -219,4 +276,43 @@ export default function MyCoursesPage() {
       />
     </div>
   );
+}
+
+/** 0.5초 길게 누르면 onLong(id). 길게 누른 뒤에는 링크 이동(클릭)을 막고, 손가락이 움직이면(스크롤) 취소해요 */
+function useLongPress(onLong: (id: string) => void, ms = 500) {
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const origin = useRef<{ x: number; y: number } | null>(null);
+  const fired = useRef(false);
+  const cancel = () => {
+    if (timer.current) clearTimeout(timer.current);
+    timer.current = null;
+  };
+  return {
+    bind: (id: string) => ({
+      onPointerDown: (e: React.PointerEvent) => {
+        fired.current = false;
+        origin.current = { x: e.clientX, y: e.clientY };
+        cancel();
+        timer.current = setTimeout(() => {
+          fired.current = true;
+          onLong(id);
+        }, ms);
+      },
+      onPointerMove: (e: React.PointerEvent) => {
+        const o = origin.current;
+        if (o && Math.hypot(e.clientX - o.x, e.clientY - o.y) > 10) cancel();
+      },
+      onPointerUp: cancel,
+      onPointerCancel: cancel,
+      onPointerLeave: cancel,
+      // 휴대폰 기본 '링크 길게 누르기' 메뉴 대신 삭제 팝업
+      onContextMenu: (e: React.MouseEvent) => e.preventDefault(),
+      onClick: (e: React.MouseEvent) => {
+        if (fired.current) {
+          e.preventDefault();
+          fired.current = false;
+        }
+      },
+    }),
+  };
 }

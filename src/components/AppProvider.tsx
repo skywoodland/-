@@ -81,6 +81,9 @@ interface AppState {
   /** 아직 예비안이 없는 장소들의 B~E를 백그라운드로 찾아 붙이기 */
   loadAlternatives: (courseId: string) => Promise<void>;
 
+  /** 내 코스 삭제 (DB에서도 지워요) */
+  deleteCourse: (id: string) => Promise<void>;
+
   /** 커뮤니티 코스를 내 보관함으로 복사 (리믹스) */
   remixCourse: (communityId: string) => Promise<MyCourse>;
 
@@ -368,6 +371,15 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     updateMyCourse,
     altStatus,
     loadAlternatives,
+    deleteCourse: async (id) => {
+      // 저장 대기 중인 변경은 버려요 (지운 코스를 다시 저장하지 않게)
+      const pending = saveTimers.current[id];
+      if (pending) clearTimeout(pending.timer);
+      delete saveTimers.current[id];
+      await api(`/api/courses/${id}`, "DELETE");
+      setMyCourses((list) => list.filter((c) => c.id !== id));
+      coursesRef.current = coursesRef.current.filter((c) => c.id !== id);
+    },
     remixCourse: async (communityId) => {
       const { course } = await api<{ course: MyCourse }>(`/api/community/${communityId}/remix`, "POST");
       const saved = { ...course, isNew: true };

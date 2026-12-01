@@ -54,7 +54,9 @@ export async function findAlternatives(
       if (stop.place.slotType && k.slot !== stop.place.slotType) continue; // 술집은 술집으로 (식당과 섞이지 않게)
       if (blocked(k)) continue;
       used.add(k.id);
-      out.push(toPlace(k));
+      const p = toPlace(k);
+      p.reason = `'${stop.place.name}' 대신 갈 수 있는 근처 ${p.category}예요. 동선이 거의 그대로예요.`;
+      out.push(p);
     }
     return { stop, places: out };
   });

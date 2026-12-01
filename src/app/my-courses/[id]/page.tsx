@@ -20,23 +20,49 @@ import {
   RefreshCw,
   Scooter,
   Sparkles,
+  TrainFront,
+  Trash2,
   TriangleAlert,
+  X,
   type LucideIcon,
 } from "lucide-react";
 import { hoursTextFor, openStatus } from "@/lib/hours";
 import { useApp } from "@/components/AppProvider";
 import { useLongPressReorder } from "@/components/useLongPressReorder";
-import { BottomSheet, MockPhoto, SubHeader } from "@/components/ui";
+import { BottomSheet, MockPhoto, Modal, SubHeader } from "@/components/ui";
+import { StopTimeSlider } from "@/components/StopTimeSlider";
+import { api } from "@/lib/api";
 import { CourseMap } from "@/components/CourseMap";
 import type { EditorStop, MyCourse, Place } from "@/lib/types";
 import { TRAVEL_MIN, cn, formatDuration, formatMin, stopStartTimes } from "@/lib/utils";
 import { timeSlotText } from "@/lib/timeRange";
-import { courseLegs, formatDistance, moveModeLabel, stayText, type MoveLeg, type MoveMode } from "@/lib/itinerary";
+import {
+  courseLegs,
+  formatDistance,
+  gapOf,
+  kakaoRouteUrl,
+  moveModeLabel,
+  stayText,
+  transitLegsToFetch,
+  type MoveLeg,
+  type MoveMode,
+  type TransitRoute,
+  type TransitStep,
+} from "@/lib/itinerary";
 
 const LETTERS = ["A", "B", "C", "D", "E"];
 const SUMMARY_LABELS = ["대표 메뉴", "핵심 장점", "방문 팁"];
-const MIN_STAY = 30;
-const MAX_STAY = 300;
+/** 장소 사이 여유 시간 버튼 단위·최대 */
+const GAP_STEP = 30;
+const MAX_GAP = 720;
+/** 서버에 대중교통 길찾기 키(ODSAY_API_KEY)가 없으면 이번 접속 동안은 다시 묻지 않아요 */
+let transitOff = false;
+
+interface TransitResponse {
+  enabled: boolean;
+  /** "출발 장소 id>도착 장소 id" → 경로 (null = 경로 없음) */
+  routes: Record<string, TransitRoute | null>;
+}
 
 export default function CourseEditorPage() {
   const { id } = useParams<{ id: string }>();
@@ -88,11 +114,35 @@ function Editor({ course }: { course: MyCourse }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [course.id, hasPending, altStatus]);
 
-  const adjust = (i: number, delta: number) => {
-    const d = stops[i].duration + delta;
-    if (d < MIN_STAY || d > MAX_STAY) return;
+  const [removeIdx, setRemoveIdx] = useState<number | null>(null);
+
+  /** 슬라이더로 i번째 장소의 도착·떠나는 시각을 바꿔요. 첫 장소는 코스 출발 시각, 나머지는 앞에 여유 시간으로 */
+  const setStopTime = (i: number, start: number, end: number) => {
+    const next = stops.map((s, j) => (j === i ? { ...s, duration: end - start } : s));
+    if (i === 0) {
+      app.updateMyCourse(course.id, { startMin: start, stops: next });
+      return;
+    }
+    const earliest = times[i] - gapOf(stops, i);
+    const gap = Math.max(0, Math.min(MAX_GAP, start - earliest));
+    next[i] = { ...next[i], gapBefore: gap || undefined };
+    setStops(next);
+  };
+
+  const setGap = (i: number, gap: number) => {
+    const g = Math.max(0, Math.min(MAX_GAP, gap));
     navigator.vibrate?.(6);
-    setStops(stops.map((s, j) => (j === i ? { ...s, duration: d } : s)));
+    setStops(stops.map((s, j) => (j === i ? { ...s, gapBefore: g || undefined } : s)));
+  };
+
+  const removeStop = (i: number) => {
+    const name = stops[i].options[stops[i].selected].name;
+    const next = stops.filter((_, j) => j !== i);
+    // 첫 장소를 빼면 다음 장소가 원래 시각에 시작하도록 출발 시각을 옮겨요
+    if (i === 0) app.updateMyCourse(course.id, { startMin: times[1], stops: next.map((s, j) => (j === 0 ? { ...s, gapBefore: undefined } : s)) });
+    else setStops(next);
+    setRemoveIdx(null);
+    app.toast(`'${name}'을(를) 코스에서 뺐어요`);
   };
 
   const swapTo = (i: number, optionIdx: number) => {
@@ -115,6 +165,37 @@ function Editor({ course }: { course: MyCourse }) {
     },
     onEnd: (moved) => moved && app.toast("순서를 바꾸고 시간을 다시 맞췄어요"),
   });
+
+  /* ---- 대중교통 구간은 실제 버스·지하철 경로를 받아 와요 (한 번 찾은 구간은 코스에 저장) ---- */
+  const asked = useRef(new Set<string>());
+  const toFetch = transitOff ? [] : transitLegsToFetch(stops).filter((l) => !asked.current.has(`${l.fromId}>${l.toId}`));
+  const fetchKey = toFetch.map((l) => `${l.fromId}>${l.toId}`).join(",");
+  useEffect(() => {
+    if (!toFetch.length) return;
+    toFetch.forEach((l) => asked.current.add(`${l.fromId}>${l.toId}`));
+    api<TransitResponse>("/api/transit", "POST", { legs: toFetch.map(({ fromId, toId, sx, sy, ex, ey }) => ({ fromId, toId, sx, sy, ex, ey })) })
+      .then(({ enabled, routes }) => {
+        if (!enabled) {
+          transitOff = true;
+          return;
+        }
+        const latest = stopsRef.current;
+        let changed = false;
+        const next = latest.map((s, i) => {
+          const to = latest[i + 1];
+          if (!to) return s;
+          const fromId = s.options[s.selected].id;
+          const toId = to.options[to.selected].id;
+          const k = `${fromId}>${toId}`;
+          if (!(k in routes)) return s;
+          changed = true;
+          return { ...s, transit: { fromId, toId, route: routes[k] } };
+        });
+        if (changed) app.updateMyCourse(course.id, { stops: next });
+      })
+      .catch((e) => console.warn("[transit]", e));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [fetchKey]);
 
   const detailStop = detailIdx !== null ? stops[detailIdx] : null;
   const detailPlace = detailStop ? detailStop.options[detailStop.selected] : null;
@@ -165,7 +246,7 @@ function Editor({ course }: { course: MyCourse }) {
           · 총 {formatDuration(endMin - course.startMin)}
         </p>
         <p className="mt-1 text-xs text-gray-400">
-          카드를 <b>길게 눌러 끌면</b> 순서가 바뀌고, −30분 / +30분으로 머무는 시간을 조절할 수 있어요.
+          카드를 <b>길게 눌러 끌면</b> 순서가 바뀌어요. 카드 아래 막대를 드래그해 시간을 바꾸고, 장소 사이에 <b>여유 시간</b>을 넣어 쉬어 갈 수 있어요.
         </p>
       </section>
 
@@ -174,28 +255,35 @@ function Editor({ course }: { course: MyCourse }) {
           const p = s.options[s.selected];
           return (
             <li key={s.key} ref={(el) => { itemRefs.current[i] = el; }}>
-              {i > 0 &&
-                (legs[i - 1] ? (
-                  <MoveBadge leg={legs[i - 1]!} />
-                ) : (
-                  <div className="flex items-center gap-1.5 py-2 pl-12 text-xs text-gray-400">
-                    <Footprints size={13} /> 이동 약 {TRAVEL_MIN}분
-                  </div>
-                ))}
+              {i > 0 && (
+                <>
+                  {legs[i - 1] ? (
+                    <MoveBadge leg={legs[i - 1]!} from={stops[i - 1].options[stops[i - 1].selected]} to={p} />
+                  ) : (
+                    <div className="flex items-center gap-1.5 py-2 pl-12 text-xs text-gray-400">
+                      <Footprints size={13} /> 이동 약 {TRAVEL_MIN}분
+                    </div>
+                  )}
+                  <GapRow gap={gapOf(stops, i)} onChange={(g) => setGap(i, g)} />
+                </>
+              )}
               <div
-                role="button"
-                tabIndex={0}
-                {...bind(i)}
-                onClick={() => !shouldIgnoreClick() && setDetailIdx(i)}
-                onKeyDown={(e) => e.key === "Enter" && setDetailIdx(i)}
                 className={cn(
-                  "flex gap-3 rounded-2xl border bg-white p-3 transition-[box-shadow,border-color,transform] duration-150 select-none [-webkit-touch-callout:none]",
+                  "overflow-hidden rounded-2xl border bg-white transition-[box-shadow,border-color,transform] duration-150",
                   dragIdx === i
                     ? "border-primary shadow-2xl"
                     : pressIdx === i
                       ? "scale-[0.98] border-primary/40 shadow-md"
                       : "border-gray-100 shadow-sm",
                 )}
+              >
+              <div
+                role="button"
+                tabIndex={0}
+                {...bind(i)}
+                onClick={() => !shouldIgnoreClick() && setDetailIdx(i)}
+                onKeyDown={(e) => e.key === "Enter" && setDetailIdx(i)}
+                className="flex gap-3 p-3 select-none [-webkit-touch-callout:none]"
               >
                 <span
                   data-drag-handle
@@ -213,45 +301,19 @@ function Editor({ course }: { course: MyCourse }) {
                     {s.fixed ? "📍 " : ""}
                     {p.name}
                   </p>
-                  <p className="truncate text-xs text-gray-400">
-                    {p.category} · {formatDuration(s.duration)}
-                  </p>
-                  {p.real && (
-                    <p className="mt-1 text-[11px] leading-snug text-gray-500">
-                      ⏱️ {stayText(p, s.duration, times[i])}
-                      <span className="text-gray-400"> · 총 {formatDuration(s.duration)}</span>
+                  {/* 이 장소를 넣은 이유 (AI, 취향 기준) */}
+                  {(p.reason || (p.real && p.summary[1])) && (
+                    <p className="mt-0.5 line-clamp-2 text-xs leading-snug text-gray-600">
+                      <Sparkles size={11} className="mr-0.5 inline -translate-y-px text-primary" />
+                      {p.reason ?? p.summary[1]}
                     </p>
                   )}
-                  {/* 머무는 시간 막대 (±30분에 따라 부드럽게 늘고 줄어듦) */}
-                  <div className="mt-1.5 h-1 w-full overflow-hidden rounded-full bg-gray-100">
-                    <div
-                      className="h-full rounded-full bg-primary/70 transition-[width] duration-300 ease-out"
-                      style={{ width: `${(s.duration / MAX_STAY) * 100}%` }}
-                    />
-                  </div>
+                  <p className="mt-1 truncate text-[11px] text-gray-400">{p.category}</p>
+                  {p.real && <p className="text-[11px] leading-snug text-gray-500">⏱️ {stayText(p, s.duration, times[i])}</p>}
                   <HoursLine place={p} day={course.day} start={times[i]} end={times[i] + s.duration} />
                   <div className="mt-2 flex items-center gap-1.5" onClick={(e) => e.stopPropagation()}>
-                    <button
-                      onClick={() => adjust(i, -30)}
-                      disabled={s.duration <= MIN_STAY}
-                      aria-label="30분 줄이기"
-                      className="flex h-8 items-center gap-0.5 rounded-lg bg-gray-100 px-2.5 text-xs font-semibold text-gray-600 transition active:scale-95 active:bg-gray-200 disabled:opacity-40"
-                    >
-                      <Minus size={12} />
-                      30분
-                    </button>
-                    <button
-                      onClick={() => adjust(i, 30)}
-                      disabled={s.duration >= MAX_STAY}
-                      aria-label="30분 늘리기"
-                      className="flex h-8 items-center gap-0.5 rounded-lg bg-gray-100 px-2.5 text-xs font-semibold text-gray-600 transition active:scale-95 active:bg-gray-200 disabled:opacity-40"
-                    >
-                      <Plus size={12} />
-                      30분
-                    </button>
-                    {s.fixed ? (
-                      <span className="ml-auto text-[11px] text-gray-400">필수 장소</span>
-                    ) : (
+                    {s.fixed && <span className="text-[11px] text-gray-400">📍 필수 장소</span>}
+                    {!s.fixed && (
                       <button
                         onClick={() => setSwapIdx(i)}
                         className="ml-auto flex h-8 items-center gap-1 rounded-lg bg-primary-soft px-2.5 text-xs font-bold text-primary transition active:scale-95"
@@ -259,8 +321,37 @@ function Editor({ course }: { course: MyCourse }) {
                         <RefreshCw size={12} /> 바꾸기
                       </button>
                     )}
+                    <button
+                      onClick={() => setRemoveIdx(i)}
+                      disabled={stops.length <= 1}
+                      aria-label={`${p.name} 삭제`}
+                      className={cn(
+                        "flex h-8 items-center gap-1 rounded-lg bg-gray-100 px-2.5 text-xs font-semibold text-gray-500 transition active:scale-95 disabled:opacity-40",
+                        s.fixed && "ml-auto",
+                      )}
+                    >
+                      <Trash2 size={12} /> 삭제
+                    </button>
                   </div>
                 </div>
+              </div>
+              {/* 시간 조절: 도착·떠나는 시각을 드래그 (앞에 생긴 틈은 여유 시간) */}
+              <div className="border-t border-gray-100 bg-gray-50/70 px-4 pt-1 pb-2">
+                <StopTimeSlider
+                  start={times[i]}
+                  end={times[i] + s.duration}
+                  free={i > 0 ? times[i] - gapOf(stops, i) : undefined}
+                  min={i > 0 ? times[i] - gapOf(stops, i) : Math.max(0, Math.floor((times[0] - 180) / 30) * 30)}
+                  max={Math.min(
+                    24 * 60,
+                    Math.max(
+                      (i > 0 ? times[i] - gapOf(stops, i) : Math.max(0, Math.floor((times[0] - 180) / 30) * 30)) + 360,
+                      times[i] + s.duration + 60,
+                    ),
+                  )}
+                  onChange={(a, b) => setStopTime(i, a, b)}
+                />
+              </div>
               </div>
             </li>
           );
@@ -280,6 +371,26 @@ function Editor({ course }: { course: MyCourse }) {
           {course.published ? "인증·게시 관리" : "다녀와서 인증하고 게시하기"}
         </Link>
       </div>
+
+      {/* 장소 삭제 확인 */}
+      <Modal open={removeIdx !== null} onClose={() => setRemoveIdx(null)}>
+        {removeIdx !== null && stops[removeIdx] && (
+          <>
+            <p className="text-center text-lg font-bold">이 장소를 코스에서 뺄까요?</p>
+            <p className="mt-2 text-center text-sm text-gray-500">
+              &apos;{stops[removeIdx].options[stops[removeIdx].selected].name}&apos; · 뒤 장소들의 시간이 앞당겨져요
+            </p>
+            <div className="mt-5 flex gap-2">
+              <button onClick={() => setRemoveIdx(null)} className="h-12 flex-1 rounded-xl bg-gray-100 font-semibold text-gray-600">
+                취소
+              </button>
+              <button onClick={() => removeStop(removeIdx)} className="h-12 flex-1 rounded-xl bg-red-500 font-bold text-white">
+                삭제하기
+              </button>
+            </div>
+          </>
+        )}
+      </Modal>
 
       {/* 장소 상세: AI 3줄 요약 */}
       <BottomSheet open={!!detailPlace} onClose={() => setDetailIdx(null)}>
@@ -463,22 +574,126 @@ const MODE_ICON: Record<MoveMode, LucideIcon> = {
   kickboard: Scooter,
 };
 
-/** 장소 사이 이동 구간 배지: 이동 수단·시간·거리 + 이동 팁 (따릉이·킥보드 추천이면 강조) */
-function MoveBadge({ leg }: { leg: MoveLeg }) {
+/**
+ * 장소 사이 이동 구간 배지.
+ * 대중교통이면 실제 버스·지하철 노선과 정거장·시간까지, 도보·자전거·자가용·택시는 걸리는 시간만 보여 줘요.
+ * 따릉이·킥보드·택시 권유 같은 추천이 있으면 파란 한 줄로 덧붙여요.
+ */
+function MoveBadge({ leg, from, to }: { leg: MoveLeg; from: Place; to: Place }) {
   const Icon = MODE_ICON[leg.mode];
-  const micro = /따릉이|킥보드|공유 자전거/.test(leg.moveTip);
+  const isTransit = leg.mode === "transit";
   return (
     <div className="flex gap-2 py-2 pl-3">
       <span className="flex w-6 shrink-0 justify-center" aria-hidden>
         <span className="w-px border-l-2 border-dashed border-gray-200" />
       </span>
-      <div className={cn("min-w-0 flex-1 rounded-xl px-3 py-2", micro ? "bg-primary-soft" : "bg-gray-50")}>
+      <div className="min-w-0 flex-1 rounded-xl bg-gray-50 px-3 py-2">
         <p className="flex items-center gap-1.5 text-xs font-semibold text-gray-800">
           <Icon size={14} className="shrink-0 text-primary" />
-          {moveModeLabel(leg.mode)} 약 {leg.estimatedMoveMinutes}분
+          {moveModeLabel(leg.mode)} {leg.transit ? "" : "약 "}
+          {leg.transit ? leg.transit.totalMinutes : leg.estimatedMoveMinutes}분
           <span className="font-normal text-gray-400">· {formatDistance(leg.distanceMeters)}</span>
+          {isTransit && (
+            <a
+              href={kakaoRouteUrl(from, to, "traffic")}
+              target="_blank"
+              rel="noreferrer"
+              className="ml-auto flex shrink-0 items-center gap-0.5 font-medium text-gray-400 underline"
+            >
+              길찾기 <ExternalLink size={11} />
+            </a>
+          )}
         </p>
-        <p className={cn("mt-0.5 text-[11px] leading-snug", micro ? "font-medium text-primary" : "text-gray-500")}>{leg.moveTip}</p>
+        {isTransit &&
+          (leg.transit ? (
+            <ol className="mt-1.5 flex flex-col gap-1">
+              {leg.transit.steps.map((st, k) => (
+                <TransitStepLine key={k} step={st} />
+              ))}
+              {leg.transit.fare ? <li className="text-[10px] text-gray-400">요금 약 {leg.transit.fare.toLocaleString()}원</li> : null}
+            </ol>
+          ) : (
+            <p className="mt-0.5 text-[11px] text-gray-400">거리로 계산한 예상 시간이에요. 노선은 길찾기에서 확인해 주세요.</p>
+          ))}
+        {leg.recommend && <p className="mt-1 text-[11px] leading-snug font-medium text-primary">{leg.moveTip}</p>}
+      </div>
+    </div>
+  );
+}
+
+function TransitStepLine({ step }: { step: TransitStep }) {
+  if (step.kind === "walk") {
+    return (
+      <li className="flex items-center gap-1 text-[11px] text-gray-400">
+        <Footprints size={11} /> 도보 {step.minutes}분
+      </li>
+    );
+  }
+  const Icon = step.kind === "subway" ? TrainFront : Bus;
+  return (
+    <li className="flex items-start gap-1.5 text-[11px] leading-snug text-gray-700">
+      <span
+        className={cn(
+          "flex shrink-0 items-center gap-0.5 rounded-md px-1.5 py-0.5 text-[10px] font-bold text-white",
+          step.kind === "subway" ? "bg-primary" : "bg-emerald-600",
+        )}
+      >
+        <Icon size={10} /> {step.line}
+      </span>
+      <span className="min-w-0">
+        {step.from} → {step.to}
+        <span className="text-gray-400">
+          {" "}
+          · {step.stops ? `${step.stops}정거장 · ` : ""}
+          {step.minutes}분
+        </span>
+      </span>
+    </li>
+  );
+}
+
+/** 장소 사이 여유 시간: 없으면 '+ 여유 시간' 버튼, 있으면 줄이기·늘리기·없애기 */
+function GapRow({ gap, onChange }: { gap: number; onChange: (g: number) => void }) {
+  if (!gap) {
+    return (
+      <div className="flex py-0.5 pl-11">
+        <button
+          onClick={() => onChange(GAP_STEP)}
+          className="flex items-center gap-1 rounded-full px-2 py-1 text-[11px] font-semibold text-gray-400 active:bg-gray-100"
+        >
+          <Plus size={12} /> 여유 시간 넣기
+        </button>
+      </div>
+    );
+  }
+  return (
+    <div className="flex gap-2 pb-2 pl-3">
+      <span className="flex w-6 shrink-0 justify-center" aria-hidden>
+        <span className="w-px border-l-2 border-dashed border-gray-200" />
+      </span>
+      <div className="flex min-w-0 flex-1 items-center gap-2 rounded-xl border border-dashed border-primary/40 bg-primary-soft/40 px-3 py-2">
+        <span className="text-base">☕</span>
+        <span className="min-w-0 flex-1 text-xs">
+          <b className="text-primary">여유 시간 {formatDuration(gap)}</b>
+          <span className="block text-[11px] text-gray-500">쉬어 가거나 자유롭게 둘러보는 시간이에요</span>
+        </span>
+        <button
+          onClick={() => onChange(gap - GAP_STEP)}
+          aria-label="여유 시간 30분 줄이기"
+          className="flex h-7 w-7 items-center justify-center rounded-lg bg-white text-gray-600 shadow-sm active:scale-95"
+        >
+          <Minus size={13} />
+        </button>
+        <button
+          onClick={() => onChange(gap + GAP_STEP)}
+          aria-label="여유 시간 30분 늘리기"
+          className="flex h-7 w-7 items-center justify-center rounded-lg bg-white text-gray-600 shadow-sm active:scale-95"
+        >
+          <Plus size={13} />
+        </button>
+        <button onClick={() => onChange(0)} aria-label="여유 시간 없애기" className="flex h-7 w-7 items-center justify-center text-gray-400">
+          <X size={14} />
+        </button>
       </div>
     </div>
   );

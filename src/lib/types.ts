@@ -1,5 +1,5 @@
 import type { AvatarKind, TasteDetail } from "./taste";
-import type { MoveContext, MoveLeg, MoveMode, SlotType } from "./itinerary";
+import type { MoveContext, MoveLeg, MoveMode, SlotType, TransitRoute } from "./itinerary";
 
 export type Region = "성수동" | "경주" | "부산";
 
@@ -20,6 +20,8 @@ export interface Place {
   hue: number;
   /** AI 3줄 요약 */
   summary: [string, string, string];
+  /** 이 장소를 코스에 넣은 이유 (AI, 취향 기준 1~2문장). 예비안은 'OO 대신 갈 수 있는 근처 카페' 같은 기본 문구 */
+  reason?: string;
   menuTags: PhotoTag[];
   spotTags: PhotoTag[];
   /** 2단계: 카카오 로컬 API에서 가져온 실제 장소 정보 */
@@ -141,6 +143,10 @@ export interface EditorStop {
   travel?: MoveContext;
   /** 만들 때 계산한 다음 장소까지의 구간 (거리·예상 이동 시간·이동 팁) */
   moveToNext?: MoveLeg;
+  /** 앞 장소에서 이동한 뒤 이 장소 전까지 비워 둔 시간(분) — 쉬어 가는 여유 시간 */
+  gapBefore?: number;
+  /** 다음 장소까지 찾아 둔 실제 대중교통 경로 (어느 장소 사이인지 함께 저장, route=null이면 경로 없음) */
+  transit?: { fromId: string; toId: string; route: TransitRoute | null };
 }
 
 /** POST /api/alternatives 요청: 예비안을 찾을 장소들 */
