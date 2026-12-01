@@ -1,9 +1,13 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { Bell, Loader2, Plus, TriangleAlert, X } from "lucide-react";
-import { DAYS, REGIONS, TIME_SLOTS } from "@/lib/mock";
+import { Bell, Loader2, RefreshCw, TriangleAlert, X } from "lucide-react";
+import { DAYS, TIME_SLOTS } from "@/lib/mock";
+import { TITLE_TEMPLATE_COUNT, exampleTitle, pickRegions } from "@/lib/regions";
+import { rangeLabel } from "@/lib/timeRange";
+import { PlaceSearch } from "@/components/PlaceSearch";
+import { TimeRangeSlider } from "@/components/TimeRangeSlider";
 import { chipLabels, chipOf } from "@/lib/taste";
 import { ProfileAvatar } from "@/components/ProfileAvatar";
 import type { MyCourse } from "@/lib/types";
@@ -12,16 +16,21 @@ import { Modal, SubHeader, Switch } from "@/components/ui";
 import { cn } from "@/lib/utils";
 
 const CUSTOM = "직접 입력";
+const REGION_CHIPS = 6;
 
 export default function NewCoursePage() {
   const app = useApp();
   const router = useRouter();
   const [profileId, setProfileId] = useState<string | null>(null);
   const [title, setTitle] = useState("");
-  const [regionChoice, setRegionChoice] = useState<string>("성수동");
+  // 추천 지역은 화면을 열 때마다 무작위로 (서버 렌더와 어긋나지 않게 화면에서 뽑아요)
+  const [regions, setRegions] = useState<string[]>([]);
+  const [regionChoice, setRegionChoice] = useState<string>("");
   const [customRegion, setCustomRegion] = useState("");
+  const [titleSeed, setTitleSeed] = useState(0);
   const [day, setDay] = useState("토");
-  const [timeSlot, setTimeSlot] = useState("하루 종일");
+  const [startMin, setStartMin] = useState(600);
+  const [endMin, setEndMin] = useState(1260);
   const [mustInput, setMustInput] = useState("");
   const [mustVisit, setMustVisit] = useState<string[]>([]);
   const [modalOpen, setModalOpen] = useState(false);
@@ -31,12 +40,28 @@ export default function NewCoursePage() {
   const profile = app.profiles.find((p) => p.id === profileId);
   const region = regionChoice === CUSTOM ? customRegion.trim() : regionChoice;
   const canSubmit = !!profileId && title.trim().length > 0 && region.length > 0;
+  const timeSlot = rangeLabel(startMin, endMin);
+  const titleExample = exampleTitle(region, titleSeed);
 
-  const addMust = () => {
-    const v = mustInput.trim();
+  const shuffleRegions = () => {
+    const next = pickRegions(REGION_CHIPS);
+    setRegions(next);
+    if (regionChoice !== CUSTOM) chooseRegion(next[0]);
+  };
+  const chooseRegion = (r: string) => {
+    setRegionChoice(r);
+    // 지역을 누를 때마다 그 지역 이름이 들어간 다른 제목 예시를 보여 줘요
+    setTitleSeed((s) => s + 1 + Math.floor(Math.random() * (TITLE_TEMPLATE_COUNT - 1)));
+  };
+  useEffect(() => {
+    shuffleRegions();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const addMust = (name: string) => {
+    const v = name.trim();
     if (!v || mustVisit.includes(v) || mustVisit.length >= 3) return;
     setMustVisit([...mustVisit, v]);
-    setMustInput("");
   };
 
   const submit = () => {
@@ -125,15 +150,20 @@ export default function NewCoursePage() {
             value={title}
             maxLength={30}
             onChange={(e) => setTitle(e.target.value)}
-            placeholder="예: 100일 기념 성수 데이트"
+            placeholder={`예: ${titleExample}`}
             className="h-12 w-full rounded-xl bg-gray-100 px-4 text-[15px] outline-none focus:ring-2 focus:ring-primary"
           />
         </Field>
 
         {/* 3. 지역/요일/시간대 */}
         <Field step={3} label="언제, 어디로 가나요?">
-          <p className="mb-2 text-xs font-medium text-gray-500">지역</p>
-          <Chips options={[...REGIONS, CUSTOM]} value={regionChoice} onChange={setRegionChoice} />
+          <div className="mb-2 flex items-center justify-between">
+            <p className="text-xs font-medium text-gray-500">지역</p>
+            <button onClick={shuffleRegions} className="flex items-center gap-1 text-xs font-medium text-gray-500">
+              <RefreshCw size={12} /> 다른 지역 보기
+            </button>
+          </div>
+          <Chips options={[...regions, CUSTOM]} value={regionChoice} onChange={chooseRegion} />
           {regionChoice === CUSTOM && (
             <input
               value={customRegion}
@@ -161,47 +191,49 @@ export default function NewCoursePage() {
               </button>
             ))}
           </div>
-          <p className="mt-4 mb-2 text-xs font-medium text-gray-500">시간대</p>
-          <div className="grid grid-cols-2 gap-2">
-            {TIME_SLOTS.map((t) => (
-              <button
-                key={t.label}
-                onClick={() => setTimeSlot(t.label)}
-                className={cn(
-                  "rounded-xl border px-3 py-2.5 text-left",
-                  timeSlot === t.label ? "border-primary bg-primary-soft" : "border-gray-200",
-                )}
-              >
-                <p className={cn("text-sm font-bold", timeSlot === t.label && "text-primary")}>{t.label}</p>
-                <p className="text-xs text-gray-500">{t.desc}</p>
-              </button>
-            ))}
+          <p className="mt-5 mb-2 text-xs font-medium text-gray-500">시간대 · 드래그해서 정해 주세요</p>
+          <TimeRangeSlider
+            start={startMin}
+            end={endMin}
+            onChange={(a, b) => {
+              setStartMin(a);
+              setEndMin(b);
+            }}
+          />
+          <div className="mt-3 flex flex-wrap gap-1.5">
+            {TIME_SLOTS.map((t) => {
+              const on = startMin === t.start && endMin === t.end;
+              return (
+                <button
+                  key={t.label}
+                  onClick={() => {
+                    setStartMin(t.start);
+                    setEndMin(t.end);
+                  }}
+                  className={cn(
+                    "rounded-full border px-3 py-1.5 text-xs font-semibold",
+                    on ? "border-primary bg-primary-soft text-primary" : "border-gray-200 text-gray-500",
+                  )}
+                >
+                  {t.label}
+                </button>
+              );
+            })}
           </div>
         </Field>
 
         {/* 4. 필수 방문 장소 */}
         <Field step={4} label="꼭 가고 싶은 곳이 있나요?" hint="선택 · 최대 3곳">
-          <div className="flex gap-2">
-            <input
-              value={mustInput}
-              onChange={(e) => setMustInput(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === "Enter" && !e.nativeEvent.isComposing) {
-                  e.preventDefault();
-                  addMust();
-                }
-              }}
-              placeholder="장소 이름 입력"
-              className="h-12 flex-1 rounded-xl bg-gray-100 px-4 text-[15px] outline-none focus:ring-2 focus:ring-primary"
-            />
-            <button
-              onClick={addMust}
-              aria-label="필수 장소 추가"
-              className="flex h-12 w-12 items-center justify-center rounded-xl bg-gray-900 text-white"
-            >
-              <Plus size={20} />
-            </button>
-          </div>
+          <PlaceSearch
+            query={mustInput}
+            onQueryChange={setMustInput}
+            region={region}
+            disabled={mustVisit.length >= 3}
+            onPick={(name) => {
+              addMust(name);
+              setMustInput("");
+            }}
+          />
           {mustVisit.length > 0 && (
             <div className="mt-3 flex flex-wrap gap-2">
               {mustVisit.map((m) => (

@@ -6,6 +6,7 @@
  * 여기서 모은 '실제 매장 목록'만 AI에게 넘기고, AI는 이 목록의 id 중에서만 고릅니다.
  */
 import type { TasteDetail } from "@/lib/taste";
+import { includesEvening } from "@/lib/timeRange";
 import { CourseGenError } from "./errors";
 import { avoidHit, isDrinkPlace, radiusOf, tasteQueries } from "./tasteRules";
 
@@ -25,6 +26,8 @@ export interface KakaoPlace {
   y: number; // 위도
   url: string; // place_url
   bucket: Bucket;
+  /** 중심 좌표를 주고 검색했을 때 그 중심에서의 거리(m) */
+  distance?: number;
 }
 
 interface KakaoDoc {
@@ -38,6 +41,7 @@ interface KakaoDoc {
   x: string;
   y: string;
   place_url: string;
+  distance?: string;
 }
 
 function bucketOf(groupCode: string, categoryName: string): Bucket {
@@ -58,6 +62,7 @@ function toPlace(d: KakaoDoc): KakaoPlace {
     y: Number(d.y),
     url: d.place_url,
     bucket: bucketOf(d.category_group_code, d.category_name),
+    ...(d.distance ? { distance: Number(d.distance) } : {}),
   };
 }
 
@@ -142,7 +147,7 @@ export function buildCategoryQueries(region: string, tasteCards: string[], timeS
     { label: "카페", keyword: `${region} ${pick(tasteCards, CAFE_WORDS, "카페")}` },
     { label: "놀거리", keyword: `${region} ${pick(tasteCards, PLAY_WORDS, "가볼만한곳")}` },
   ];
-  const wantsDrink = tasteCards.some((c) => DRINK_WORDS[c]) || timeSlot === "저녁" || timeSlot === "하루 종일";
+  const wantsDrink = tasteCards.some((c) => DRINK_WORDS[c]) || includesEvening(timeSlot);
   if (wantsDrink) qs.push({ label: "술집", keyword: `${region} ${pick(tasteCards, DRINK_WORDS, "술집")}` });
   return qs;
 }

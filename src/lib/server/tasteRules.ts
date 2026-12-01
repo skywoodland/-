@@ -1,6 +1,7 @@
 /**
  * 상세 취향(TasteDetail) → 카카오 검색어·동선 반경·제외 규칙·AI 지시문. 서버 전용.
  */
+import { includesEvening } from "@/lib/timeRange";
 import {
   AVOID_FOODS,
   BUDGETS,
@@ -131,7 +132,7 @@ export function tasteQueries(region: string, t: TasteDetail, timeSlot: string): 
 
   // 마무리 술: '술 없이'면 검색 안 함
   const withKid = t.companionDetails?.members?.includes("아이");
-  const wantsDrink = !withKid && (t.swipes.finish === "A" || (t.swipes.finish !== "B" && (timeSlot === "저녁" || timeSlot === "하루 종일")));
+  const wantsDrink = !withKid && (t.swipes.finish === "A" || (t.swipes.finish !== "B" && includesEvening(timeSlot)));
   if (wantsDrink) qs.push({ label: "술집", keyword: `${region} ${t.swipes.mood === "A" ? "칵테일바" : "와인바"}` });
   return qs;
 }

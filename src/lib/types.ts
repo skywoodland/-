@@ -181,6 +181,17 @@ export interface MyCourse {
   remixedFromId?: string;
 }
 
+/** GET /api/places/search 결과 한 줄 (필수 방문 장소 자동완성) */
+export interface PlaceSuggestion {
+  id: string;
+  name: string;
+  /** 카테고리 마지막 단계, 예: "카페" */
+  category: string;
+  address: string;
+  /** 고른 지역 중심에서의 거리(m). 전국 검색이면 없음 */
+  distance?: number;
+}
+
 /** POST /api/generate-course 요청 */
 export interface GenerateCourseRequest {
   profileName: string;
@@ -188,7 +199,7 @@ export interface GenerateCourseRequest {
   title: string;
   region: string;
   day: string; // 월~일
-  timeSlot: string; // 오전/오후/저녁/하루 종일
+  timeSlot: string; // "10:00~21:00" (예전 코스는 오전/오후/저녁/하루 종일)
   mustVisit: string[];
   profileId?: string;
   /** 서버가 DB의 프로필에서 채워 넣는 상세 취향 (화면에서 보내는 값은 쓰지 않아요) */

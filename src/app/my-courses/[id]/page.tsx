@@ -11,6 +11,7 @@ import { BottomSheet, MockPhoto, SubHeader } from "@/components/ui";
 import { CourseMap } from "@/components/CourseMap";
 import type { EditorStop, MyCourse, Place } from "@/lib/types";
 import { TRAVEL_MIN, cn, formatDuration, formatMin, stopStartTimes } from "@/lib/utils";
+import { timeSlotText } from "@/lib/timeRange";
 
 const LETTERS = ["A", "B", "C", "D", "E"];
 const SUMMARY_LABELS = ["대표 메뉴", "핵심 장점", "방문 팁"];
@@ -135,7 +136,7 @@ function Editor({ course }: { course: MyCourse }) {
           )}
           <span className="rounded-full bg-gray-100 px-2.5 py-1 text-gray-600">{course.region}</span>
           <span className="rounded-full bg-gray-100 px-2.5 py-1 text-gray-600">{course.day}요일</span>
-          <span className="rounded-full bg-gray-100 px-2.5 py-1 text-gray-600">{course.timeSlot}</span>
+          <span className="rounded-full bg-gray-100 px-2.5 py-1 text-gray-600">{timeSlotText(course.timeSlot)}</span>
         </div>
         <p className="mt-3 text-sm text-gray-600">
           <b className="text-gray-900">{formatMin(course.startMin)}</b> 출발 · <b className="text-gray-900">{formatMin(endMin)}</b> 마무리

@@ -14,6 +14,7 @@ import { BottomSheet, MockPhoto, SubHeader, VerifiedMark } from "@/components/ui
 import { CourseMap } from "@/components/CourseMap";
 import { TagPin } from "@/components/PhotoTags";
 import { TRAVEL_MIN, cn, formatCount, formatMin } from "@/lib/utils";
+import { timeSlotText } from "@/lib/timeRange";
 
 function ago(iso: string) {
   const s = (Date.now() - new Date(iso).getTime()) / 1000;
@@ -151,7 +152,7 @@ export default function CourseDetailPage() {
         </div>
         {course.summary && <p className="mt-2 text-[15px] text-gray-600">{course.summary}</p>}
         <p className="mt-1 text-xs text-gray-400">
-          {course.day}요일 · {course.timeSlot} · {ago(course.publishedAt)} 게시
+          {course.day}요일 · {timeSlotText(course.timeSlot)} · {ago(course.publishedAt)} 게시
         </p>
         {course.verified && (
           <p className="mt-2 inline-flex rounded-full bg-primary-soft px-2.5 py-1 text-xs font-semibold text-primary">

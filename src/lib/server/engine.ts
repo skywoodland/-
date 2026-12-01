@@ -2,7 +2,7 @@
  * 2단계 AI 코스 생성 엔진: 카카오 로컬(실제 장소) → LLM(선정·요약) → 검증·보정 → MyCourse
  * 예비안 B~E는 여기서 만들지 않고, 코스를 보여 준 뒤 ./alternatives.ts 가 백그라운드로 찾아요.
  */
-import { TIME_SLOTS } from "@/lib/mock";
+import { parseTimeRange } from "@/lib/timeRange";
 import type { EditorStop, GenerateCourseRequest, MyCourse, Place } from "@/lib/types";
 import { aiProvider, askCourse, buildPrompt, type AiSummary } from "./ai";
 import { CourseGenError } from "./errors";
@@ -140,7 +140,7 @@ export async function generateRealCourse(req: GenerateCourseRequest): Promise<{ 
   const notices: string[] = [];
   const t0 = Date.now();
   const lap = (label: string, since: number) => console.info(`[generate-course] ${label} ${Date.now() - since}ms`);
-  const ts = TIME_SLOTS.find((t) => t.label === req.timeSlot) ?? TIME_SLOTS[3];
+  const ts = parseTimeRange(req.timeSlot) ?? parseTimeRange("하루 종일")!;
 
   // 키 확인 (빠진 키를 한 번에 알려 줌)
   const missing = [

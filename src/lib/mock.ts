@@ -7,6 +7,7 @@ import type {
   Region,
   TasteCard,
 } from "./types";
+import { parseTimeRange } from "./timeRange";
 
 /* ------------------------------------------------------------------ */
 /*  1단계 목업 데이터. 실제 API/DB 연결 전까지 화면 동작 확인용입니다.     */
@@ -492,7 +493,7 @@ export function mockGenerateCourse(input: {
   profileId?: string;
   mustVisit: string[];
 }): MyCourse {
-  const ts = TIME_SLOTS.find((t) => t.label === input.timeSlot) ?? TIME_SLOTS[3];
+  const ts = parseTimeRange(input.timeSlot) ?? TIME_SLOTS[3];
   const seed = Math.floor(Math.random() * 5);
   // 목업 풀은 성수동·경주·부산뿐이라, 그 외 지역은 성수동 풀로 대신합니다.
   const pool: Region = (REGIONS as string[]).includes(input.region) ? (input.region as Region) : "성수동";

@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
-import { DAYS, TIME_SLOTS } from "@/lib/mock";
+import { DAYS } from "@/lib/mock";
+import { parseTimeRange } from "@/lib/timeRange";
 import type { GenerateCourseRequest, GenerateCourseResponse } from "@/lib/types";
 import { CourseGenError } from "@/lib/server/errors";
 import { generateRealCourse } from "@/lib/server/engine";
@@ -23,13 +24,13 @@ function validate(body: unknown): GenerateCourseRequest | string {
     title: str(b.title, 30),
     region: str(b.region, 30),
     day: str(b.day, 1),
-    timeSlot: str(b.timeSlot, 10),
+    timeSlot: str(b.timeSlot, 20),
     mustVisit: strList(b.mustVisit, 3, 40),
     profileId: str(b.profileId, 40) || undefined,
   };
   if (!req.region) return "지역을 입력해 주세요";
   if (!DAYS.includes(req.day)) return "요일이 올바르지 않아요";
-  if (!TIME_SLOTS.some((t) => t.label === req.timeSlot)) return "시간대가 올바르지 않아요";
+  if (!parseTimeRange(req.timeSlot)) return "시간대가 올바르지 않아요";
   if (!req.title) return "코스 제목을 입력해 주세요";
   return req;
 }
