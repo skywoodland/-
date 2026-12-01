@@ -41,6 +41,13 @@ export default function NewCoursePage() {
 
   const submit = () => {
     if (!profile) return;
+    // 입력칸에 쓰고 [+]를 안 누른 장소도 빠뜨리지 않고 함께 보냅니다
+    const typed = mustInput.trim();
+    const must = typed && !mustVisit.includes(typed) && mustVisit.length < 3 ? [...mustVisit, typed] : mustVisit;
+    if (must !== mustVisit) {
+      setMustVisit(must);
+      setMustInput("");
+    }
     setWaitingHere(false);
     setModalOpen(true);
     const p = app.generateCourse({
@@ -51,7 +58,7 @@ export default function NewCoursePage() {
       region,
       day,
       timeSlot,
-      mustVisit,
+      mustVisit: must,
     });
     pending.current = p;
     // 실패하면 모달을 닫고 입력 화면에 머뭅니다 (에러는 토스트로 안내)

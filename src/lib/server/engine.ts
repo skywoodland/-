@@ -10,7 +10,7 @@ import { collectPlaces, type Bucket, type KakaoPlace } from "./kakao";
 import { avoidHit, stopDelta } from "./tasteRules";
 import { lookupHours, mapLimit, placesEnabled, type PlaceHours } from "./places";
 import { openStatus } from "@/lib/hours";
-import { stopStartTimes } from "@/lib/utils";
+import { stopStartTimes, TRAVEL_MIN } from "@/lib/utils";
 
 /** 카테고리 → 목업 사진용 이모지 */
 function emojiOf(cat: string, bucket: Bucket): string {
@@ -98,6 +98,42 @@ const clampStay = (n: number | undefined) => {
 /** 서버 함수 제한(60초) 안에서 AI에 줄 시간. 나머지는 영업시간 조회·응답에 남겨 둬요 */
 const AI_BUDGET_MS = 45000;
 
+/**
+ * AI가 고를 추천 장소 수. 시간대 길이 기준 (오전·오후·저녁 3곳, 하루 종일 5곳) + 동선 취향 ±1.
+ * 필수 장소는 이 수를 줄이지 않고 더하되, 한 곳 평균 50분도 못 머물 만큼 많아지면 그만큼만 줄여요
+ * (최대 총 장소: 오전 3 · 오후 5 · 저녁 4 · 하루 종일 9).
+ */
+export function aiStopCount(windowMin: number, slotCount: number, paceDelta: number, fixedCount: number) {
+  const base = Math.max(slotCount, Math.round(windowMin / 130));
+  const wanted = Math.min(7, Math.max(2, base + paceDelta));
+  const maxTotal = Math.floor(windowMin / 70);
+  return Math.max(2, Math.min(wanted, maxTotal - fixedCount));
+}
+
+const STAY_MIN = 30;
+const STAY_MAX = 180;
+
+/**
+ * 첫 장소 시작부터 시간대 끝까지 일정이 이어지도록 머무는 시간을 늘리거나 줄여요 (10분 단위, 30~180분).
+ * 남는 시간은 늘릴 여유가 큰 곳부터 나눠 주고, 넘치면 긴 곳부터 줄여요.
+ */
+export function fitDurations(stops: EditorStop[], windowMin: number) {
+  if (!stops.length) return;
+  const budget = windowMin - TRAVEL_MIN * (stops.length - 1);
+  const total = () => stops.reduce((s, x) => s + x.duration, 0);
+  let diff = budget - total();
+  // 10분씩 한 곳씩 조정 (늘릴 땐 가장 짧은 곳, 줄일 땐 가장 긴 곳부터) → 비율이 자연스럽게 맞춰짐
+  while (Math.abs(diff) >= 10) {
+    const grow = diff > 0;
+    const pick = stops
+      .filter((s) => (grow ? s.duration < STAY_MAX : s.duration > STAY_MIN))
+      .sort((a, b) => (grow ? a.duration - b.duration : b.duration - a.duration))[0];
+    if (!pick) break;
+    pick.duration += grow ? 10 : -10;
+    diff += grow ? -10 : 10;
+  }
+}
+
 const hhmm = (min: number) => `${String(Math.floor(min / 60)).padStart(2, "0")}:${String(min % 60).padStart(2, "0")}`;
 
 export async function generateRealCourse(req: GenerateCourseRequest): Promise<{ course: MyCourse; notices: string[] }> {
@@ -124,10 +160,11 @@ export async function generateRealCourse(req: GenerateCourseRequest): Promise<{ 
     if (hit) notices.push(`필수 장소 '${f.name}'은(는) 제외 음식(${hit})에 해당할 수 있지만 직접 넣은 곳이라 그대로 넣었어요`);
   }
 
-  // 2) AI는 이 목록의 id 중에서만 선택 (동선 취향: 꽉 찬 투어 +1곳, 느긋한 산책 -1곳)
-  const freeStops = Math.min(6, Math.max(2, ts.slots.length + stopDelta(req.taste) - Math.min(fixed.length, 1)));
+  // 2) AI는 이 목록의 id 중에서만 선택. 추천 장소 수는 시간대 길이로 정하고 (약 2시간 10분에 1곳),
+  //    동선 취향(꽉 찬 투어 +1곳, 느긋한 산책 -1곳)을 반영. 필수 장소는 추천을 줄이지 않고 그 위에 더해요.
+  const freeStops = aiStopCount(ts.end - ts.start, ts.slots.length, stopDelta(req.taste), fixed.length);
   const tAi = Date.now();
-  const ai = await askCourse(buildPrompt(req, fixed, candidates, freeStops, hhmm(ts.start)), t0 + AI_BUDGET_MS);
+  const ai = await askCourse(buildPrompt(req, fixed, candidates, freeStops, hhmm(ts.start), hhmm(ts.end)), t0 + AI_BUDGET_MS);
   lap("AI 전체", tAi);
 
   // 3) 서버에서 id → 실제 데이터 매핑. 목록에 없는 id는 전부 버림 (가짜 매장 차단)
@@ -185,6 +222,9 @@ export async function generateRealCourse(req: GenerateCourseRequest): Promise<{ 
       502,
     );
   }
+
+  // 시간대 끝까지 일정이 이어지도록 머무는 시간 조정 (화면 타임라인과 같은 이동 시간 기준)
+  fitDurations(stops, ts.end - ts.start);
 
   // 4) 영업시간 반영 (GOOGLE_PLACES_API_KEY 가 있을 때만) — 코스에 들어간 장소만 조회
   if (placesEnabled()) {

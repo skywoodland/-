@@ -346,11 +346,12 @@ const REGION_CENTER: Record<Region, { x: number; y: number }> = {
 
 export const REGIONS: Region[] = ["성수동", "경주", "부산"];
 export const DAYS = ["월", "화", "수", "목", "금", "토", "일"];
-export const TIME_SLOTS: { label: string; desc: string; start: number; slots: number[] }[] = [
-  { label: "오전", desc: "10시~2시", start: 600, slots: [0, 1, 2] },
-  { label: "오후", desc: "12시~6시", start: 720, slots: [1, 0, 2] },
-  { label: "저녁", desc: "5시~10시", start: 1020, slots: [1, 2, 3] },
-  { label: "하루 종일", desc: "10시~9시", start: 600, slots: [0, 1, 2, 3] },
+/** start·end: 자정부터 분. AI 코스는 end까지 일정을 채워요 */
+export const TIME_SLOTS: { label: string; desc: string; start: number; end: number; slots: number[] }[] = [
+  { label: "오전", desc: "10시~2시", start: 600, end: 840, slots: [0, 1, 2] },
+  { label: "오후", desc: "12시~6시", start: 720, end: 1080, slots: [1, 0, 2] },
+  { label: "저녁", desc: "5시~10시", start: 1020, end: 1320, slots: [1, 2, 3] },
+  { label: "하루 종일", desc: "10시~9시", start: 600, end: 1260, slots: [0, 1, 2, 3] },
 ];
 
 export const TASTE_CARDS: TasteCard[] = [

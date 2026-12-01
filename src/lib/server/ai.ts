@@ -100,6 +100,7 @@ export function buildPrompt(
   candidates: KakaoPlace[],
   freeStops: number,
   startHHMM: string,
+  endHHMM: string,
 ) {
   const line = (p: KakaoPlace) => `${p.id} | ${p.name} | ${p.categoryName} | ${p.address}`;
   const detail = req.taste ? tastePromptLines(req.taste) : { must: [], prefer: [] };
@@ -123,7 +124,7 @@ ${detail.prefer.map((l) => `- ${l}`).join("\n") || "- (없음)"}
 - 코스 제목: ${req.title}
 - 지역: ${req.region}
 - 요일: ${req.day}요일
-- 시간대: ${req.timeSlot} (첫 장소는 ${startHHMM}에 시작)
+- 시간대: ${req.timeSlot} (첫 장소는 ${startHHMM}에 시작, 마지막 장소는 ${endHHMM} 무렵에 끝)
 ${detailBlock}
 [필수 방문 장소] (id | 이름 | 카테고리 | 주소) — 모두 fixed=true로 반드시 포함
 ${fixedLines}
@@ -133,7 +134,9 @@ ${candLines}
 
 [할 일]
 1. 반드시 제공된 리스트의 id 중에서만 A안 ${freeStops}곳(fixed=false)을 골라. 리스트에 없는 매장은 절대 지어내지 마.
-   필수 방문 장소는 fixed=true인 stop으로 넣고, 동선이 자연스러운 자리에 배치해.
+   필수 방문 장소는 이 ${freeStops}곳과 별도로 fixed=true인 stop으로 모두 넣고, 동선이 자연스러운 자리에 배치해.
+   (총 stop 수 = ${freeStops} + 필수 방문 장소 수). ${startHHMM}부터 ${endHHMM}까지 빈 시간이 없도록 이어서 짜.
+   시간대에 점심·저녁 시간이 모두 들어 있으면 음식점을 두 번(점심 한 곳, 저녁 한 곳) 넣어.
    stops는 방문 순서대로 정렬하고, 주소가 가까운 곳끼리 이어서 이동을 짧게 해.
    점심(12~13시)·저녁(18~19시) 시간에는 음식점을 배치하고, 취향 카드·상세 취향에 맞는 곳을 우선해.
    [상세 취향 — 반드시 지킬 것]이 있으면 모든 장소가 그 조건을 지켜야 해. 같은 id는 한 번만.
