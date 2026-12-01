@@ -182,6 +182,39 @@ function geoToBox(pts: { x: number; y: number }[]) {
 
 /* ---------------- Route thumbnail ---------------- */
 
+const PIN_GAP = 13; // 핀 지름(10.4) + 여유. 이보다 가까우면 번호가 겹쳐 보입니다.
+
+/** 겹치는 핀을 서로 밀어내 최소 간격을 확보합니다 (같은 좌표여도 펼쳐짐). 썸네일 안쪽으로만 움직입니다. */
+function spreadPins(pts: { x: number; y: number }[]) {
+  const out = pts.map((p) => ({ ...p }));
+  for (let iter = 0; iter < 40; iter++) {
+    let moved = false;
+    for (let i = 0; i < out.length; i++) {
+      for (let j = i + 1; j < out.length; j++) {
+        let dx = out[j].x - out[i].x, dy = out[j].y - out[i].y;
+        let dist = Math.hypot(dx, dy);
+        if (dist >= PIN_GAP) continue;
+        if (dist < 0.01) {
+          // 같은 자리: 순서에 따라 다른 방향으로 벌립니다
+          const a = (j * 2.4) % (Math.PI * 2);
+          dx = Math.cos(a); dy = Math.sin(a); dist = 1;
+        }
+        const push = (PIN_GAP - dist) / 2 + 0.01;
+        const ux = dx / dist, uy = dy / dist;
+        out[i].x -= ux * push; out[i].y -= uy * push;
+        out[j].x += ux * push; out[j].y += uy * push;
+        moved = true;
+      }
+    }
+    for (const p of out) {
+      p.x = Math.min(90, Math.max(10, p.x));
+      p.y = Math.min(80, Math.max(10, p.y));
+    }
+    if (!moved) break;
+  }
+  return out;
+}
+
 /**
  * 인증 사진이 아직 없는 코스의 대표 썸네일. 동선 지도 스타일의 정사각 카드.
  * (목록에 여러 개가 뜨므로 SDK 지도 대신 가벼운 SVG로 그립니다)
@@ -201,9 +234,10 @@ export function RouteThumb({
   if (geo) {
     const xs = points.map((p) => p.x!), ys = points.map((p) => p.y!);
     const minX = Math.min(...xs), maxX = Math.max(...xs), minY = Math.min(...ys), maxY = Math.max(...ys);
-    const span = Math.max(maxX - minX, (maxY - minY) * 1.25, 0.002);
+    // 최소 범위는 약 35m: 걸어서 닿는 가까운 장소들도 한가운데로 뭉치지 않게 펼칩니다.
+    const span = Math.max(maxX - minX, (maxY - minY) * 1.25, 0.0004);
     const cx = (minX + maxX) / 2, cy = (minY + maxY) / 2;
-    pts = points.map((p) => ({ x: 48 + ((p.x! - cx) / span) * 56, y: 46 - ((p.y! - cy) / span) * 56 * 1.25 }));
+    pts = spreadPins(points.map((p) => ({ x: 48 + ((p.x! - cx) / span) * 56, y: 46 - ((p.y! - cy) / span) * 56 * 1.25 })));
   } else {
     pts = points.map((_, i) => ({ x: n === 1 ? 50 : 18 + (i * 64) / (n - 1), y: [64, 36, 60, 32, 66][i % 5] }));
   }
