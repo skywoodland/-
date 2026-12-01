@@ -14,8 +14,6 @@ import type {
   TasteProfile,
 } from "@/lib/types";
 
-type PointColor = "blue" | "coral";
-
 interface Toast {
   id: number;
   message: string;
@@ -90,10 +88,6 @@ interface AppState {
   // 토스트
   toasts: Toast[];
   toast: (message: string, action?: Toast["action"]) => void;
-
-  // 포인트 컬러 미리보기 (확정 전 임시)
-  pointColor: PointColor;
-  setPointColor: (c: PointColor) => void;
 }
 
 const MIN_GENERATE_MS = 3000;
@@ -139,22 +133,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const saveTimers = useRef<Record<string, { timer: ReturnType<typeof setTimeout>; patch: Partial<MyCourse> }>>({});
   const [generation, setGeneration] = useState<Generation>({ status: "idle", notify: true });
   const [toasts, setToasts] = useState<Toast[]>([]);
-  const [pointColor, setPointColor] = useState<PointColor>("blue");
   const genRun = useRef(0);
-
-  // 포인트 컬러 미리보기는 새로고침해도 유지 (기기별 편의 설정)
-  useEffect(() => {
-    try {
-      const saved = localStorage.getItem("mamdaero:point");
-      if (saved === "blue" || saved === "coral") setPointColor(saved);
-    } catch {}
-  }, []);
-  useEffect(() => {
-    document.documentElement.dataset.point = pointColor;
-    try {
-      localStorage.setItem("mamdaero:point", pointColor);
-    } catch {}
-  }, [pointColor]);
 
   const toast = useCallback<AppState["toast"]>((message, action) => {
     const id = Date.now() + Math.random();
@@ -399,8 +378,6 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     clearGeneration: () => setGeneration((g) => ({ status: "idle", notify: g.notify })),
     toasts,
     toast,
-    pointColor,
-    setPointColor,
   };
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
