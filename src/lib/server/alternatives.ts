@@ -8,7 +8,7 @@ import { openStatus } from "@/lib/hours";
 import { fillHours, isOffDay, toPlace } from "./engine";
 import { keyword, type Bucket, type KakaoPlace } from "./kakao";
 import { placesEnabled } from "./places";
-import { avoidHit, isDrinkPlace, radiusOf } from "./tasteRules";
+import { avoidHit, isDrinkPlace, noDrinks, radiusOf } from "./tasteRules";
 
 const WANT = 4;
 /** A안 바로 근처 (동선이 크게 바뀌지 않게) */
@@ -39,7 +39,7 @@ export async function findAlternatives(
   if (!key) throw new Error("KAKAO_REST_API_KEY가 설정되지 않았어요");
 
   const avoid = taste?.avoidFoods ?? [];
-  const noDrink = taste?.swipes.finish === "B";
+  const noDrink = noDrinks(taste);
   const blocked = (p: KakaoPlace) => (avoid.length > 0 && !!avoidHit(p, avoid)) || (noDrink && isDrinkPlace(p));
 
   // 검색은 장소마다 동시에, 고르기는 순서대로 (같은 매장이 두 장소의 예비안에 겹치지 않게)
@@ -51,6 +51,7 @@ export async function findAlternatives(
       if (out.length >= WANT + 3) break; // 영업시간으로 몇 곳 빠질 수 있어 조금 넉넉히
       if (used.has(k.id) || !Number.isFinite(k.x) || !Number.isFinite(k.y)) continue;
       if (stop.place.kind && k.bucket !== stop.place.kind) continue; // 식사는 식사로, 카페는 카페로
+      if (stop.place.slotType && k.slot !== stop.place.slotType) continue; // 술집은 술집으로 (식당과 섞이지 않게)
       if (blocked(k)) continue;
       used.add(k.id);
       out.push(toPlace(k));

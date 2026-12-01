@@ -5,14 +5,23 @@
 import type { GenerateCourseRequest } from "@/lib/types";
 import type { KakaoPlace } from "./kakao";
 import { CourseGenError } from "./errors";
-import { tastePromptLines, travelMinOf } from "./tasteRules";
+import { tastePromptLines } from "./tasteRules";
+import { haversineMeters, moveModeLabel, type MoveContext } from "@/lib/itinerary";
 
 export interface AiStop {
   /** 카카오 장소 id (목록에 있는 것만) */
   id: string;
   fixed: boolean;
-  /** 추천 방문 시간대 "HH:MM-HH:MM" (24시간제) */
-  recommendedTime: string;
+  /** 방문 시간대 "HH:MM ~ HH:MM" (24시간제) */
+  timeRange: string;
+  /** 총 체류 시간(분): 웨이팅·음식 대기 + 식사/체류 + 여유 */
+  stayMinutes: number;
+  /** 웨이팅·음식(음료) 대기 시간(분) */
+  waitMinutes: number;
+  /** 예: "웨이팅·음식 대기 약 20분 + 식사 50분 + 여유 20분" */
+  timeBreakdown: string;
+  /** 예전 응답 형식 (timeRange 대신) */
+  recommendedTime?: string;
 }
 export interface AiSummary {
   id: string;
@@ -94,6 +103,14 @@ const SYSTEM = `너는 한국 하루 코스를 짜는 '맘대로'의 코스 플�
 목록에 없는 매장, 목록에 없는 id, 지어낸 이름은 절대 쓰지 마. 이 규칙을 어기면 응답 전체가 버려져.
 응답은 지정된 JSON 하나만 출력하고, 설명·마크다운·코드블록은 쓰지 마.`;
 
+export interface PromptTravel {
+  ctx: MoveContext;
+  /** 연달아 가는 두 장소 사이 최대 직선거리(m) */
+  maxHopMeters: number;
+  /** 거리 계산 기준점 (필수 장소 또는 지역 중심) */
+  origin?: { x: number; y: number };
+}
+
 export function buildPrompt(
   req: GenerateCourseRequest,
   fixed: KakaoPlace[],
@@ -101,10 +118,21 @@ export function buildPrompt(
   freeStops: number,
   startHHMM: string,
   endHHMM: string,
+  travel: PromptTravel,
 ) {
-  const line = (p: KakaoPlace) => `${p.id} | ${p.name} | ${p.categoryName} | ${p.address}`;
-  const detail = req.taste ? tastePromptLines(req.taste) : { must: [], prefer: [] };
-  const travel = travelMinOf(req.taste);
+  const o = travel.origin;
+  // id | 종류 | 이름 | 카테고리 | 주소 | 위도,경도 | 기준점에서 거리
+  const line = (p: KakaoPlace) =>
+    `${p.id} | ${p.slot} | ${p.name} | ${p.categoryName} | ${p.address} | ${p.y.toFixed(4)},${p.x.toFixed(4)}${o ? ` | ${(haversineMeters(o, p) / 1000).toFixed(1)}km` : ""}`;
+  const detail = req.taste ? tastePromptLines(req.taste, { transportGiven: true }) : { must: [], prefer: [] };
+  const { ctx, maxHopMeters } = travel;
+  const modeText = ctx.modes.map(moveModeLabel).join(" + ") || "도보 + 대중교통";
+  const hopText = maxHopMeters >= 1000 ? `${(maxHopMeters / 1000).toFixed(1)}km` : `${maxHopMeters}m`;
+  const easyText = ctx.fragile
+    ? " (어르신·아이 동반: 구간마다 짧게, 평지 위주)"
+    : ctx.senior
+      ? " (연령대에 맞춰 걷는 구간은 짧게)"
+      : "";
   const detailBlock =
     detail.must.length || detail.prefer.length
       ? `
@@ -126,21 +154,42 @@ ${detail.prefer.map((l) => `- ${l}`).join("\n") || "- (없음)"}
 - 요일: ${req.day}요일
 - 시간대: ${req.timeSlot} (첫 장소는 ${startHHMM}에 시작, 마지막 장소는 ${endHHMM} 무렵에 끝)
 ${detailBlock}
-[필수 방문 장소] (id | 이름 | 카테고리 | 주소) — 모두 fixed=true로 반드시 포함
+[이동 조건]
+- 주 이동 수단: ${modeText}${easyText}
+- 연달아 가는 두 장소 사이 직선거리는 ${hopText} 이내로 (위도·경도로 확인)
+
+[필수 방문 장소] (id | 종류 | 이름 | 카테고리 | 주소 | 위도,경도 | 기준점 거리) — 모두 fixed=true로 반드시 포함
 ${fixedLines}
 
-[실제 매장 목록] (id | 이름 | 카테고리 | 주소) — 카카오맵에서 검색한 실제 매장
+[실제 매장 목록] (id | 종류 | 이름 | 카테고리 | 주소 | 위도,경도 | 기준점 거리) — 카카오맵에서 검색한 실제 매장
+종류: MEAL=식당, CAFE=카페·디저트, ACTIVITY=놀거리·산책·전시·소품샵, BAR=술집
 ${candLines}
+
+[코스 흐름 — 절대 규칙]
+- MEAL 장소를 절대 연속으로 배치하지 마. (MEAL 바로 다음에 MEAL 금지)
+- 식사(MEAL)와 다음 식사(MEAL)는 시작 시각 기준 최소 4시간(최소 3시간 30분) 간격을 두고, 그 사이에는 반드시 CAFE나 ACTIVITY를 넣어.
+- CAFE도 두 곳을 연달아 넣지 마.
+- 시작~종료 시간대에 맞춰 현실적인 흐름으로 짜. 예) 12:00~18:00 → 점심 MEAL → CAFE → ACTIVITY(산책·구경),
+  14:00~20:00 → CAFE → ACTIVITY → 저녁 MEAL, 10:00~21:00 → ACTIVITY → 점심 MEAL → CAFE → ACTIVITY → 저녁 MEAL (→ 원하면 BAR).
+- 점심은 11:30~13:30, 저녁은 17:30~19:30 사이에 시작하는 게 자연스러워. 식사 시간이 아닌 때 MEAL을 억지로 넣지 마.
+- BAR는 저녁 식사 뒤 마지막에만.
+
+[동선 — 절대 규칙]
+- 위도·경도를 보고 지그재그로 왔다 갔다 하지 말고, 한 방향으로 자연스럽게 이어지는 순서로 골라.
+- 연달아 가는 두 장소 사이는 직선거리 ${hopText} 이내. 기준점 거리가 비슷한 곳끼리 묶고, 멀리 떨어진 곳 하나만 튀지 않게.
 
 [할 일]
 1. 반드시 제공된 리스트의 id 중에서만 A안 ${freeStops}곳(fixed=false)을 골라. 리스트에 없는 매장은 절대 지어내지 마.
    필수 방문 장소는 이 ${freeStops}곳과 별도로 fixed=true인 stop으로 모두 넣고, 동선이 자연스러운 자리에 배치해.
    (총 stop 수 = ${freeStops} + 필수 방문 장소 수). ${startHHMM}부터 ${endHHMM}까지 빈 시간이 없도록 이어서 짜.
-   시간대에 점심·저녁 시간이 모두 들어 있으면 음식점을 두 번(점심 한 곳, 저녁 한 곳) 넣어.
-   stops는 방문 순서대로 정렬하고, 주소가 가까운 곳끼리 이어서 이동을 짧게 해.
-   점심(12~13시)·저녁(18~19시) 시간에는 음식점을 배치하고, 취향 카드·상세 취향에 맞는 곳을 우선해.
+   stops는 방문 순서대로 정렬하고, 취향 카드·상세 취향에 맞는 곳을 우선해.
    [상세 취향 — 반드시 지킬 것]이 있으면 모든 장소가 그 조건을 지켜야 해. 같은 id는 한 번만.
-2. recommendedTime: 그 장소의 추천 방문 시간대를 "HH:MM-HH:MM"(24시간제)로. 장소 사이 이동 ${travel}분을 비워 두고, 한 곳에 30~180분.
+2. 시간은 현실적으로 계산해:
+   - timeRange: 방문 시간대 "HH:MM ~ HH:MM"(24시간제). 다음 장소와의 사이에는 거리에 맞는 이동 시간을 비워 둬.
+   - stayMinutes: 총 체류 시간(분, 30~180). waitMinutes: 웨이팅·음식(음료) 대기 시간(분).
+   - timeBreakdown: 웨이팅, 음식 나오는 시간, 식사/체류 시간을 고려한 한 줄 안내. stayMinutes와 합이 맞아야 해.
+     예) MEAL "웨이팅·음식 대기 약 20분 + 식사 50분 + 여유 20분", CAFE "커피 주문 및 대화·휴식 약 1시간 20분", ACTIVITY "전시 관람 약 1시간 + 굿즈숍 20분"
+   - 인기 맛집이거나 점심(12~13시)·저녁(18~19시) 붐비는 시간의 MEAL은 웨이팅 버퍼를 넉넉히(25~40분) 잡아. 한산한 시간은 10~15분.
 3. 요일: 영업시간 데이터는 없으니 ${req.day}요일에 흔히 쉬는 곳(예: 국공립 박물관·미술관 월요일 휴관)은 피하고, 애매하면 tip에 "방문 전 영업일을 확인하세요"를 넣어.
 4. 예비안(다른 장소 후보)은 따로 찾으니 고르지 마.
 5. summaries: stops의 id마다 하나씩만. 자연스러운 한국어 존댓말 한 문장씩, 짧게.
@@ -165,11 +214,14 @@ const JSON_SCHEMA = {
       items: {
         type: "object",
         additionalProperties: false,
-        required: ["id", "fixed", "recommendedTime"],
+        required: ["id", "fixed", "timeRange", "stayMinutes", "waitMinutes", "timeBreakdown"],
         properties: {
           id: S("string"),
           fixed: S("boolean"),
-          recommendedTime: S("string"),
+          timeRange: S("string"),
+          stayMinutes: S("integer"),
+          waitMinutes: S("integer"),
+          timeBreakdown: S("string"),
         },
       },
     }),
@@ -390,7 +442,7 @@ let groqResolvedModel: string | null = null;
 const JSON_SHAPE = `
 
 [출력 JSON 형식] 아래 모양의 JSON 객체 하나만 출력해.
-{"courseSummary":"...","stops":[{"id":"목록의 id","fixed":false,"recommendedTime":"HH:MM-HH:MM"}],"summaries":[{"id":"목록의 id","menu":"...","strength":"...","tip":"..."}]}`;
+{"courseSummary":"...","stops":[{"id":"목록의 id","fixed":false,"timeRange":"HH:MM ~ HH:MM","stayMinutes":90,"waitMinutes":20,"timeBreakdown":"..."}],"summaries":[{"id":"목록의 id","menu":"...","strength":"...","tip":"..."}]}`;
 
 /** 모델이 없어졌을 때 Groq 모델 목록에서 대신 쓸 큰 대화 모델 찾기 */
 async function findGroqModel(base: string, exclude: string[]): Promise<string | null> {

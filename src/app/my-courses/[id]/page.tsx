@@ -3,7 +3,26 @@
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
-import { Clock, ExternalLink, Footprints, GripVertical, Loader2, MapPin, Minus, Phone, Plus, RefreshCw, Sparkles, TriangleAlert } from "lucide-react";
+import {
+  Bike,
+  Bus,
+  Car,
+  CarTaxiFront,
+  Clock,
+  ExternalLink,
+  Footprints,
+  GripVertical,
+  Loader2,
+  MapPin,
+  Minus,
+  Phone,
+  Plus,
+  RefreshCw,
+  Scooter,
+  Sparkles,
+  TriangleAlert,
+  type LucideIcon,
+} from "lucide-react";
 import { hoursTextFor, openStatus } from "@/lib/hours";
 import { useApp } from "@/components/AppProvider";
 import { useLongPressReorder } from "@/components/useLongPressReorder";
@@ -12,6 +31,7 @@ import { CourseMap } from "@/components/CourseMap";
 import type { EditorStop, MyCourse, Place } from "@/lib/types";
 import { TRAVEL_MIN, cn, formatDuration, formatMin, stopStartTimes } from "@/lib/utils";
 import { timeSlotText } from "@/lib/timeRange";
+import { courseLegs, formatDistance, moveModeLabel, stayText, type MoveLeg, type MoveMode } from "@/lib/itinerary";
 
 const LETTERS = ["A", "B", "C", "D", "E"];
 const SUMMARY_LABELS = ["대표 메뉴", "핵심 장점", "방문 팁"];
@@ -53,6 +73,8 @@ function Editor({ course }: { course: MyCourse }) {
 
   const stops = course.stops;
   const times = stopStartTimes(course.startMin, stops);
+  // 장소를 바꾸거나 순서를 바꾸면 지금 고른 장소 기준으로 구간을 다시 계산해요
+  const legs = courseLegs(stops);
   const endMin = times[times.length - 1] + stops[stops.length - 1].duration;
   const profile = app.profiles.find((p) => p.id === course.profileId);
 
@@ -152,11 +174,14 @@ function Editor({ course }: { course: MyCourse }) {
           const p = s.options[s.selected];
           return (
             <li key={s.key} ref={(el) => { itemRefs.current[i] = el; }}>
-              {i > 0 && (
-                <div className="flex items-center gap-1.5 py-2 pl-12 text-xs text-gray-400">
-                  <Footprints size={13} /> 이동 약 {TRAVEL_MIN}분
-                </div>
-              )}
+              {i > 0 &&
+                (legs[i - 1] ? (
+                  <MoveBadge leg={legs[i - 1]!} />
+                ) : (
+                  <div className="flex items-center gap-1.5 py-2 pl-12 text-xs text-gray-400">
+                    <Footprints size={13} /> 이동 약 {TRAVEL_MIN}분
+                  </div>
+                ))}
               <div
                 role="button"
                 tabIndex={0}
@@ -191,6 +216,12 @@ function Editor({ course }: { course: MyCourse }) {
                   <p className="truncate text-xs text-gray-400">
                     {p.category} · {formatDuration(s.duration)}
                   </p>
+                  {p.real && (
+                    <p className="mt-1 text-[11px] leading-snug text-gray-500">
+                      ⏱️ {stayText(p, s.duration, times[i])}
+                      <span className="text-gray-400"> · 총 {formatDuration(s.duration)}</span>
+                    </p>
+                  )}
                   {/* 머무는 시간 막대 (±30분에 따라 부드럽게 늘고 줄어듦) */}
                   <div className="mt-1.5 h-1 w-full overflow-hidden rounded-full bg-gray-100">
                     <div
@@ -419,6 +450,36 @@ function Editor({ course }: { course: MyCourse }) {
           </div>
         )}
       </BottomSheet>
+    </div>
+  );
+}
+
+const MODE_ICON: Record<MoveMode, LucideIcon> = {
+  walk: Footprints,
+  transit: Bus,
+  car: Car,
+  taxi: CarTaxiFront,
+  bike: Bike,
+  kickboard: Scooter,
+};
+
+/** 장소 사이 이동 구간 배지: 이동 수단·시간·거리 + 이동 팁 (따릉이·킥보드 추천이면 강조) */
+function MoveBadge({ leg }: { leg: MoveLeg }) {
+  const Icon = MODE_ICON[leg.mode];
+  const micro = /따릉이|킥보드|공유 자전거/.test(leg.moveTip);
+  return (
+    <div className="flex gap-2 py-2 pl-3">
+      <span className="flex w-6 shrink-0 justify-center" aria-hidden>
+        <span className="w-px border-l-2 border-dashed border-gray-200" />
+      </span>
+      <div className={cn("min-w-0 flex-1 rounded-xl px-3 py-2", micro ? "bg-primary-soft" : "bg-gray-50")}>
+        <p className="flex items-center gap-1.5 text-xs font-semibold text-gray-800">
+          <Icon size={14} className="shrink-0 text-primary" />
+          {moveModeLabel(leg.mode)} 약 {leg.estimatedMoveMinutes}분
+          <span className="font-normal text-gray-400">· {formatDistance(leg.distanceMeters)}</span>
+        </p>
+        <p className={cn("mt-0.5 text-[11px] leading-snug", micro ? "font-medium text-primary" : "text-gray-500")}>{leg.moveTip}</p>
+      </div>
     </div>
   );
 }

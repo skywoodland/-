@@ -270,7 +270,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           const p = s.options[s.selected];
           return {
             key: s.key,
-            place: { id: p.id, name: p.name, category: p.category, kind: p.kind, x: p.x, y: p.y },
+            place: { id: p.id, name: p.name, category: p.category, kind: p.kind, slotType: p.slotType, x: p.x, y: p.y },
             start: times[i],
             end: times[i] + s.duration,
           };

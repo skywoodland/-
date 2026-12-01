@@ -1,4 +1,5 @@
 import type { AvatarKind, TasteDetail } from "./taste";
+import type { MoveContext, MoveLeg, MoveMode, SlotType } from "./itinerary";
 
 export type Region = "성수동" | "경주" | "부산";
 
@@ -38,6 +39,14 @@ export interface Place {
   bestTime?: string;
   /** Google Places에서 받은 영업시간 (없으면 정보 없음) */
   openingHours?: OpeningHours;
+  /** 코스 흐름용 장소 종류: MEAL 식당 · CAFE 카페 · ACTIVITY 놀거리 · BAR 술집 */
+  slotType?: SlotType;
+  /** AI가 잡은 총 체류 시간(분) — timeBreakdown이 이 시간 기준이에요 */
+  stayMinutes?: number;
+  /** 웨이팅·음식(음료) 대기 시간(분) */
+  waitMinutes?: number;
+  /** 예: "웨이팅·음식 대기 약 20분 + 식사 50분 + 여유 20분" */
+  timeBreakdown?: string;
 }
 
 export interface HoursPoint {
@@ -128,6 +137,10 @@ export interface EditorStop {
   fixed?: boolean; // 필수 방문 장소
   /** 예비안 B~E를 아직 찾지 않음 (코스를 먼저 보여 주고 백그라운드에서 찾아요) */
   altsPending?: boolean;
+  /** 코스를 만들 때 정한 이동 조건 (이동 수단·서울 여부·동반자 안전) — 장소를 바꾸면 이 기준으로 구간을 다시 계산 */
+  travel?: MoveContext;
+  /** 만들 때 계산한 다음 장소까지의 구간 (거리·예상 이동 시간·이동 팁) */
+  moveToNext?: MoveLeg;
 }
 
 /** POST /api/alternatives 요청: 예비안을 찾을 장소들 */
@@ -139,7 +152,7 @@ export interface AlternativesRequest {
   stops: {
     key: string;
     /** 지금 A안 */
-    place: Pick<Place, "id" | "name" | "category" | "kind" | "x" | "y">;
+    place: Pick<Place, "id" | "name" | "category" | "kind" | "slotType" | "x" | "y">;
     /** 그 장소 머무는 시간 (자정부터 분) — 영업시간 확인용 */
     start: number;
     end: number;
@@ -202,6 +215,8 @@ export interface GenerateCourseRequest {
   timeSlot: string; // "10:00~21:00" (예전 코스는 오전/오후/저녁/하루 종일)
   mustVisit: string[];
   profileId?: string;
+  /** 주 이동 수단 (최대 2개). 비어 있으면 프로필의 이동 수단 */
+  transportModes?: MoveMode[];
   /** 서버가 DB의 프로필에서 채워 넣는 상세 취향 (화면에서 보내는 값은 쓰지 않아요) */
   taste?: TasteDetail;
 }

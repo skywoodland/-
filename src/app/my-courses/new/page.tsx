@@ -8,7 +8,8 @@ import { TITLE_TEMPLATE_COUNT, exampleTitle, pickRegions } from "@/lib/regions";
 import { rangeLabel } from "@/lib/timeRange";
 import { PlaceSearch } from "@/components/PlaceSearch";
 import { TimeRangeSlider } from "@/components/TimeRangeSlider";
-import { chipLabels, chipOf } from "@/lib/taste";
+import { chipLabels, chipOf, type TasteDetail } from "@/lib/taste";
+import { MAX_MOVE_MODES, MOVE_MODES, type MoveMode } from "@/lib/itinerary";
 import { ProfileAvatar } from "@/components/ProfileAvatar";
 import type { MyCourse } from "@/lib/types";
 import { useApp } from "@/components/AppProvider";
@@ -17,6 +18,19 @@ import { cn } from "@/lib/utils";
 
 const CUSTOM = "직접 입력";
 const REGION_CHIPS = 6;
+
+/** 프로필에 저장된 이동 수단 → 코스 만들기 기본값 (없으면 도보 + 대중교통) */
+function defaultModes(t?: TasteDetail): MoveMode[] {
+  return t?.transport ? [t.transport] : ["walk", "transit"];
+}
+
+/** 킥보드·따릉이 추천을 줄이는 동반자·연령대인지 */
+function safetyNote(t?: TasteDetail) {
+  const m = t?.companionDetails?.members ?? [];
+  if (m.includes("할머니") || m.includes("할아버지") || m.includes("아이")) return "어르신·아이와 함께라 따릉이·전동킥보드 대신 도보·택시·대중교통 위주로 안내해요";
+  if (t?.ageGroup === "50plus" || t?.ageGroup === "mixed") return "연령대에 맞춰 전동킥보드 추천은 빼고 안내해요";
+  return undefined;
+}
 
 export default function NewCoursePage() {
   const app = useApp();
@@ -33,6 +47,7 @@ export default function NewCoursePage() {
   const [endMin, setEndMin] = useState(1260);
   const [mustInput, setMustInput] = useState("");
   const [mustVisit, setMustVisit] = useState<string[]>([]);
+  const [modes, setModes] = useState<MoveMode[]>(["walk", "transit"]);
   const [modalOpen, setModalOpen] = useState(false);
   const [waitingHere, setWaitingHere] = useState(false);
   const pending = useRef<Promise<MyCourse> | null>(null);
@@ -57,6 +72,20 @@ export default function NewCoursePage() {
     shuffleRegions();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  const pickProfile = (id: string) => {
+    setProfileId(id);
+    // 프로필을 고르면 그 프로필의 이동 수단을 기본값으로 (이번 코스에서만 자유롭게 바꿀 수 있어요)
+    setModes(defaultModes(app.profiles.find((p) => p.id === id)?.taste));
+  };
+
+  const toggleMode = (m: MoveMode) => {
+    setModes((cur) => {
+      if (cur.includes(m)) return cur.length > 1 ? cur.filter((x) => x !== m) : cur; // 최소 1개
+      // 이미 2개면 먼저 고른 것을 빼고 새로 고른 것을 넣어요
+      return [...cur, m].slice(-MAX_MOVE_MODES);
+    });
+  };
 
   const addMust = (name: string) => {
     const v = name.trim();
@@ -84,6 +113,7 @@ export default function NewCoursePage() {
       day,
       timeSlot,
       mustVisit: must,
+      transportModes: modes,
     });
     pending.current = p;
     // 실패하면 모달을 닫고 입력 화면에 머뭅니다 (에러는 토스트로 안내)
@@ -119,7 +149,7 @@ export default function NewCoursePage() {
             {app.profiles.map((p) => (
               <button
                 key={p.id}
-                onClick={() => setProfileId(p.id)}
+                onClick={() => pickProfile(p.id)}
                 className={cn(
                   "flex shrink-0 items-center gap-2 rounded-full border py-2 pr-4 pl-2 text-sm font-semibold",
                   profileId === p.id ? "border-primary bg-primary-soft text-primary" : "border-gray-200",
@@ -222,8 +252,36 @@ export default function NewCoursePage() {
           </div>
         </Field>
 
-        {/* 4. 필수 방문 장소 */}
-        <Field step={4} label="꼭 가고 싶은 곳이 있나요?" hint="선택 · 최대 3곳">
+        {/* 4. 주 이동 수단 */}
+        <Field step={4} label="주 이동 수단" hint={`최대 ${MAX_MOVE_MODES}개 선택`}>
+          <div className="grid grid-cols-3 gap-2">
+            {MOVE_MODES.map((o) => {
+              const on = modes.includes(o.id);
+              return (
+                <button
+                  key={o.id}
+                  onClick={() => toggleMode(o.id)}
+                  aria-pressed={on}
+                  className={cn(
+                    "flex flex-col items-center gap-1 rounded-xl border px-1 py-3 text-center text-xs font-semibold break-keep transition active:scale-[0.97]",
+                    on ? "border-primary bg-primary-soft text-primary" : "border-gray-200 text-gray-700",
+                  )}
+                >
+                  <span className="text-2xl">{o.emoji}</span>
+                  {o.label}
+                </button>
+              );
+            })}
+          </div>
+          <p className="mt-2 text-xs text-gray-500">
+            {modes.map((m) => MOVE_MODES.find((x) => x.id === m)?.label).join(" + ")}
+            {" "}기준으로 장소 사이 거리와 이동 시간을 맞춰요
+          </p>
+          {profile && safetyNote(profile.taste) && <p className="mt-1 text-xs text-primary">{safetyNote(profile.taste)}</p>}
+        </Field>
+
+        {/* 5. 필수 방문 장소 */}
+        <Field step={5} label="꼭 가고 싶은 곳이 있나요?" hint="선택 · 최대 3곳">
           <PlaceSearch
             query={mustInput}
             onQueryChange={setMustInput}

@@ -12,6 +12,7 @@ export const dynamic = "force-dynamic";
 export const maxDuration = 30;
 
 const KINDS = new Set(["food", "cafe", "play"]);
+const SLOTS = new Set(["MEAL", "CAFE", "ACTIVITY", "BAR"]);
 const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : undefined);
 const str = (v: unknown, max: number) => (typeof v === "string" ? v.trim().slice(0, max) : "");
 
@@ -34,6 +35,7 @@ function validate(b: Record<string, unknown>): AlternativesRequest | string {
         name: str(p.name, 80),
         category,
         kind: KINDS.has(p.kind as string) ? (p.kind as "food" | "cafe" | "play") : undefined,
+        slotType: SLOTS.has(p.slotType as string) ? (p.slotType as "MEAL" | "CAFE" | "ACTIVITY" | "BAR") : undefined,
         x,
         y,
       },

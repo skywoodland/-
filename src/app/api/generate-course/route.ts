@@ -7,6 +7,7 @@ import { generateRealCourse } from "@/lib/server/engine";
 import { currentUser, missingAuthEnv } from "@/lib/server/session";
 import { db } from "@/lib/server/db";
 import { chipLabels, readStoredTaste, tasteChipIds } from "@/lib/taste";
+import { cleanMoveModes } from "@/lib/itinerary";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -27,6 +28,8 @@ function validate(body: unknown): GenerateCourseRequest | string {
     timeSlot: str(b.timeSlot, 20),
     mustVisit: strList(b.mustVisit, 3, 40),
     profileId: str(b.profileId, 40) || undefined,
+    // 주 이동 수단 (최대 2개, 알 수 없는 값은 버림). 비어 있으면 프로필 이동 수단을 써요
+    transportModes: cleanMoveModes(b.transportModes),
   };
   if (!req.region) return "지역을 입력해 주세요";
   if (!DAYS.includes(req.day)) return "요일이 올바르지 않아요";

@@ -2,7 +2,9 @@
  * 상세 취향(TasteDetail) → 카카오 검색어·동선 반경·제외 규칙·AI 지시문. 서버 전용.
  */
 import { includesEvening } from "@/lib/timeRange";
+import type { SlotType } from "@/lib/itinerary";
 import {
+  AGE_GROUPS,
   AVOID_FOODS,
   BUDGETS,
   COMPANIONS,
@@ -38,12 +40,25 @@ export function hasElders(t: TasteDetail) {
   return m.includes("할머니") || m.includes("할아버지");
 }
 
+/** 어린아이와 함께인지 */
+export function hasKids(t?: TasteDetail) {
+  return !!t?.companionDetails?.members?.includes("아이");
+}
+
+/** 50대 이상·다양한 연령대 → 걷는 양을 줄이고 템포를 느긋하게 */
+export const isSeniorAge = (t?: TasteDetail) => t?.ageGroup === "50plus" || t?.ageGroup === "mixed";
+
+/** 술집을 후보에서 뺄지: '술 없이 마무리', 10대, 아이 동반 */
+export const noDrinks = (t?: TasteDetail) => t?.swipes.finish === "B" || t?.ageGroup === "10s" || hasKids(t);
+
 export const radiusOf = (t?: TasteDetail) => RADIUS[t?.transport ?? "transit"];
 export const travelMinOf = (t?: TasteDetail) => TRAVEL_MIN[t?.transport ?? "transit"];
 
 /** 동선 스와이프: 꽉 찬 투어면 한 곳 더, 느긋한 산책이면 한 곳 덜 */
 export function stopDelta(t?: TasteDetail) {
-  return t?.swipes.pace === "A" ? 1 : t?.swipes.pace === "B" ? -1 : 0;
+  const pace = t?.swipes.pace === "A" ? 1 : t?.swipes.pace === "B" ? -1 : 0;
+  // 50대 이상·다양한 연령대는 한 곳 덜 (느긋한 템포), 10·20대는 그대로
+  return Math.max(-1, pace - (isSeniorAge(t) ? 1 : 0));
 }
 
 /* ------------------------------ 제외 음식 (원천 배제) ------------------------------ */
@@ -70,6 +85,14 @@ export function avoidHit(p: { name: string; categoryName: string }, avoidFoods: 
 }
 
 const DRINK_RE = /술집|주점|호프|요리주점|와인|칵테일|> 바|바$|이자카야|포차|포장마차|맥주|펍|막걸리|전통주|위스키/;
+/** 장소 종류 태깅: BAR 술집 · CAFE 카페/디저트 · MEAL 식당 · ACTIVITY 놀거리/산책/전시/소품샵 */
+export function slotOf(p: { name: string; categoryName: string }, bucket: "food" | "cafe" | "play"): SlotType {
+  if (DRINK_RE.test(p.categoryName) || /LP바|와인바|칵테일바/.test(p.name)) return "BAR";
+  if (bucket === "cafe") return "CAFE";
+  if (bucket === "food") return "MEAL";
+  return "ACTIVITY";
+}
+
 /** '술 없이 마무리'면 술집은 후보에서 빼요 (LP바처럼 취미로 고른 곳은 남김) */
 export function isDrinkPlace(p: { name: string; categoryName: string }) {
   return DRINK_RE.test(p.categoryName) && !/LP|엘피|만화/i.test(p.name);
@@ -131,8 +154,7 @@ export function tasteQueries(region: string, t: TasteDetail, timeSlot: string): 
   }
 
   // 마무리 술: '술 없이'면 검색 안 함
-  const withKid = t.companionDetails?.members?.includes("아이");
-  const wantsDrink = !withKid && (t.swipes.finish === "A" || (t.swipes.finish !== "B" && includesEvening(timeSlot)));
+  const wantsDrink = !noDrinks(t) && (t.swipes.finish === "A" || (t.swipes.finish !== "B" && includesEvening(timeSlot)));
   if (wantsDrink) qs.push({ label: "술집", keyword: `${region} ${t.swipes.mood === "A" ? "칵테일바" : "와인바"}` });
   return qs;
 }
@@ -140,9 +162,33 @@ export function tasteQueries(region: string, t: TasteDetail, timeSlot: string): 
 /* ------------------------------ AI 지시문 ------------------------------ */
 
 /** 프롬프트에 넣을 상세 조건 (반드시 지킬 것 / 우선할 것) */
-export function tastePromptLines(t: TasteDetail): { must: string[]; prefer: string[] } {
+/** 연령대별 분위기·체력(걷는 양)·이동 템포 지시 */
+const AGE_RULES: Record<NonNullable<TasteDetail["ageGroup"]>, { must?: string; prefer: string }> = {
+  "10s": {
+    must: "10대: 술집·바·주점은 절대 넣지 마",
+    prefer: "가성비 좋고 트렌디한 곳, 사진 찍기 좋은 곳 위주 · 걷는 양이 많아도 괜찮고 템포는 빠르게",
+  },
+  "20s": { prefer: "트렌디한 핫플·감성 공간 위주 · 걷는 양이 많아도 괜찮고 템포는 빠르게" },
+  "30s": { prefer: "분위기와 퀄리티를 챙긴 곳 위주 · 적당한 템포 (한 곳에서 너무 서두르지 않게)" },
+  "40s": { prefer: "편하게 앉을 수 있고 붐비지 않는 곳, 주차·좌석이 넉넉한 곳 위주 · 여유 있는 템포" },
+  "50plus": {
+    must: "50대 이상: 오래 걷는 동선(구간당 도보 15분 넘게)·계단 많은 곳·시끄러운 곳은 피하고, 앉아서 쉴 수 있는 편한 곳 위주로 느긋한 템포",
+    prefer: "조용하고 격식 있는 분위기, 한식·한정식처럼 편한 식사 선호 · 한 곳에 여유 있게 머물기",
+  },
+  mixed: {
+    must: "여러 연령대가 함께: 아이부터 어르신까지 모두 편한 무난한 곳 위주로, 오래 걷거나 계단 많은 곳은 피하고 쉬어 갈 수 있게",
+    prefer: "메뉴 폭이 넓은 식당, 넓고 쾌적한 공간 · 여유 있는 템포",
+  },
+};
+
+export function tastePromptLines(t: TasteDetail, opts: { transportGiven?: boolean } = {}): { must: string[]; prefer: string[] } {
   const must: string[] = [];
   const prefer: string[] = [];
+  if (t.ageGroup) {
+    const r = AGE_RULES[t.ageGroup];
+    prefer.push(`주 연령대: ${labelOf(AGE_GROUPS, t.ageGroup)} → ${r.prefer}`);
+    if (r.must) must.push(r.must);
+  }
   const comp = COMPANIONS.find((c) => c.id === t.companionType);
   if (comp) {
     const size = groupSize(t);
@@ -174,7 +220,7 @@ export function tastePromptLines(t: TasteDetail): { must: string[]; prefer: stri
   if (t.pet === "required") {
     must.push("반려동물 동반 필수: 반려동물과 함께 들어갈 수 있는 곳(애견·반려동물 동반 표시, 야외 테라스, 공원) 위주로 고르고, tip에 '반려동물 동반 가능 여부를 방문 전 확인하세요'를 넣어");
   }
-  const tr = TRANSPORTS.find((x) => x.id === t.transport);
+  const tr = opts.transportGiven ? undefined : TRANSPORTS.find((x) => x.id === t.transport);
   if (tr) must.push(`이동 수단: ${tr.label} → 연달아 가는 두 장소는 ${HOP[tr.id]}로, 주소가 가까운 순서로 이어`);
   if (t.waiting) prefer.push(`웨이팅: ${labelOf(WAITING_OPTIONS, t.waiting)}${t.waiting === "none" ? " → 웨이팅 긴 유명 맛집은 피하고, 예약 가능한 곳 우선" : ""}`);
   if (t.budget) prefer.push(`1인 예산: ${labelOf(BUDGETS, t.budget)} → 이 가격대에 맞는 곳`);

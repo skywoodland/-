@@ -7,10 +7,22 @@ import type { EditorStop, GenerateCourseRequest, MyCourse, Place } from "@/lib/t
 import { aiProvider, askCourse, buildPrompt, type AiSummary } from "./ai";
 import { CourseGenError } from "./errors";
 import { collectPlaces, type Bucket, type KakaoPlace } from "./kakao";
-import { avoidHit, stopDelta } from "./tasteRules";
+import { avoidHit, hasElders, hasKids, isSeniorAge, stopDelta } from "./tasteRules";
 import { lookupHours, mapLimit, placesEnabled, type PlaceHours } from "./places";
 import { openStatus } from "@/lib/hours";
-import { stopStartTimes, TRAVEL_MIN } from "@/lib/utils";
+import { stopStartTimes } from "@/lib/utils";
+import {
+  courseLegs,
+  haversineMeters,
+  legMinutes,
+  maxHopMeters,
+  searchRadiusMeters,
+  slotTypeOf,
+  stayText,
+  type MoveContext,
+  type MoveMode,
+  type SlotType,
+} from "@/lib/itinerary";
 
 /** 카테고리 → 목업 사진용 이모지 */
 function emojiOf(cat: string, bucket: Bucket): string {
@@ -71,6 +83,7 @@ export function toPlace(k: KakaoPlace, s?: AiSummary, bestTime?: string): Place 
     spotTags: [],
     real: true,
     kind: k.bucket,
+    slotType: k.slot,
     address: k.address,
     phone: k.phone || undefined,
     x: k.x,
@@ -116,10 +129,11 @@ const STAY_MAX = 180;
 /**
  * 첫 장소 시작부터 시간대 끝까지 일정이 이어지도록 머무는 시간을 늘리거나 줄여요 (10분 단위, 30~180분).
  * 남는 시간은 늘릴 여유가 큰 곳부터 나눠 주고, 넘치면 긴 곳부터 줄여요.
+ * 장소 사이 이동 시간은 구간별 실제 거리·이동 수단으로 계산한 값을 써요.
  */
 export function fitDurations(stops: EditorStop[], windowMin: number) {
   if (!stops.length) return;
-  const budget = windowMin - TRAVEL_MIN * (stops.length - 1);
+  const budget = windowMin - legMinutes(stops).reduce((a, b) => a + b, 0);
   const total = () => stops.reduce((s, x) => s + x.duration, 0);
   let diff = budget - total();
   // 10분씩 한 곳씩 조정 (늘릴 땐 가장 짧은 곳, 줄일 땐 가장 긴 곳부터) → 비율이 자연스럽게 맞춰짐
@@ -132,6 +146,131 @@ export function fitDurations(stops: EditorStop[], windowMin: number) {
     pick.duration += grow ? 10 : -10;
     diff += grow ? -10 : 10;
   }
+}
+
+/** 식사와 다음 식사 사이 최소 간격 (시작 시각 기준 3시간 30분) */
+const MEAL_GAP_MIN = 210;
+
+/** 이번 코스의 이동 조건: 화면에서 고른 이동 수단(최대 2개) → 없으면 프로필 이동 수단 → 도보+대중교통 */
+function moveContextOf(req: GenerateCourseRequest): MoveContext {
+  const t = req.taste;
+  const modes: MoveMode[] = req.transportModes?.length ? req.transportModes : t?.transport ? [t.transport] : ["walk", "transit"];
+  return {
+    modes,
+    seoul: /서울/.test(req.region),
+    fragile: (t ? hasElders(t) : false) || hasKids(t),
+    senior: isSeniorAge(t),
+  };
+}
+
+const placeOf = (s: EditorStop) => s.options[0];
+const slotAt = (stops: EditorStop[], i: number): SlotType | undefined => (stops[i] ? slotTypeOf(placeOf(stops[i])) : undefined);
+
+/** 남은 후보 중 원하는 종류이면서 앞뒤 장소와 가장 가까운 곳 (허용 거리를 넘는 곳은 뒤로) */
+function pickReplacement(
+  pool: KakaoPlace[],
+  used: Set<string>,
+  want: SlotType[],
+  prev: Place | undefined,
+  next: Place | undefined,
+  maxHop: number,
+): KakaoPlace | undefined {
+  let best: { k: KakaoPlace; score: number } | undefined;
+  for (const k of pool) {
+    if (used.has(k.id) || !want.includes(k.slot)) continue;
+    let score = 0;
+    for (const n of [prev, next]) {
+      if (!n?.x || !n?.y) continue;
+      const d = haversineMeters(n as { x: number; y: number }, k);
+      score += d + (d > maxHop ? 100000 : 0);
+    }
+    // 원하는 종류 중 앞쪽(우선순위 높은 종류)을 조금 더 선호
+    score += want.indexOf(k.slot) * 300;
+    if (!best || score < best.score) best = { k, score };
+  }
+  return best?.k;
+}
+
+/**
+ * '밥 → 밥' 차단: MEAL이 연속이거나, 두 식사 시작 간격이 3시간 30분보다 짧으면
+ * 필수 장소가 아닌 쪽을 CAFE·ACTIVITY 후보로 바꿔요 (후보가 없으면 빼요). 고친 횟수를 돌려줘요.
+ */
+function enforceMealSpacing(
+  stops: EditorStop[],
+  startMin: number,
+  pool: KakaoPlace[],
+  used: Set<string>,
+  ctx: MoveContext,
+  maxHop: number,
+  summaryOf: (k: KakaoPlace) => AiSummary | undefined,
+) {
+  let fixes = 0;
+  for (let guard = 0; guard < 8; guard++) {
+    const times = stopStartTimes(startMin, stops);
+    let bad = -1;
+    let other = -1;
+    let lastMeal = -1;
+    for (let i = 0; i < stops.length; i++) {
+      if (slotAt(stops, i) !== "MEAL") continue;
+      if (lastMeal >= 0 && (i === lastMeal + 1 || times[i] - times[lastMeal] < MEAL_GAP_MIN)) {
+        bad = i;
+        other = lastMeal;
+        break;
+      }
+      lastMeal = i;
+    }
+    if (bad < 0) break;
+    const victim = !stops[bad].fixed ? bad : !stops[other].fixed ? other : -1;
+    if (victim < 0) break; // 둘 다 사용자가 넣은 필수 장소면 그대로
+    const around = [slotAt(stops, victim - 1), slotAt(stops, victim + 1)];
+    let want = (["ACTIVITY", "CAFE"] as SlotType[]).filter((x) => !around.includes(x));
+    if (!want.length) want = ["ACTIVITY", "CAFE"];
+    const rep = pickReplacement(pool, used, want, stops[victim - 1] && placeOf(stops[victim - 1]), stops[victim + 1] && placeOf(stops[victim + 1]), maxHop);
+    if (rep) {
+      used.add(rep.id);
+      stops[victim] = {
+        key: rep.id,
+        options: [toPlace(rep, summaryOf(rep))],
+        selected: 0,
+        duration: rep.slot === "ACTIVITY" ? 90 : 70,
+        altsPending: true,
+        travel: ctx,
+      };
+    } else if (stops.filter((s) => !s.fixed).length > 2) {
+      stops.splice(victim, 1);
+    } else break;
+    fixes++;
+  }
+  return fixes;
+}
+
+/** 동선 꼬임 방지: 앞(또는 첫 장소면 뒤) 장소와 허용 거리보다 멀리 떨어진 추천 장소를 같은 종류의 가까운 후보로 바꿔요 */
+function enforceHopLimit(
+  stops: EditorStop[],
+  pool: KakaoPlace[],
+  used: Set<string>,
+  maxHop: number,
+  summaryOf: (k: KakaoPlace) => AiSummary | undefined,
+) {
+  let fixes = 0;
+  for (let i = 0; i < stops.length; i++) {
+    const s = stops[i];
+    if (s.fixed || stops.length < 2) continue;
+    const prev = i > 0 ? placeOf(stops[i - 1]) : undefined;
+    const next = i + 1 < stops.length ? placeOf(stops[i + 1]) : undefined;
+    const me = placeOf(s);
+    const ref = prev ?? next;
+    if (!ref?.x || !ref?.y || !me.x || !me.y) continue;
+    if (haversineMeters(ref as { x: number; y: number }, me as { x: number; y: number }) <= maxHop) continue;
+    const rep = pickReplacement(pool, used, [slotTypeOf(me)], prev, next, maxHop);
+    if (!rep || haversineMeters(ref as { x: number; y: number }, rep) > maxHop) continue;
+    used.add(rep.id);
+    const place = toPlace(rep, summaryOf(rep), me.bestTime);
+    place.waitMinutes = me.waitMinutes;
+    stops[i] = { ...s, key: rep.id, options: [place] };
+    fixes++;
+  }
+  return fixes;
 }
 
 const hhmm = (min: number) => `${String(Math.floor(min / 60)).padStart(2, "0")}:${String(min % 60).padStart(2, "0")}`;
@@ -151,8 +290,14 @@ export async function generateRealCourse(req: GenerateCourseRequest): Promise<{ 
     throw new CourseGenError("MISSING_KEYS", `서버에 ${missing.join(", ")}가 설정되지 않았어요`, 500);
   }
 
+  // 이동 수단·연령대·동반자 → 검색 반경, 구간 최대 거리
+  const ctx = moveContextOf(req);
+  const maxHop = maxHopMeters(ctx);
+
   // 1) 카카오 로컬 API로 실제 매장 수집
-  const { fixed, candidates, unresolvedMustVisit } = await collectPlaces(req);
+  const { fixed, candidates, unresolvedMustVisit, center } = await collectPlaces({ ...req, radius: searchRadiusMeters(ctx) });
+  // 서울이면 따릉이, 아니면 공유 자전거로 안내 (지역 이름 또는 실제 주소 기준)
+  ctx.seoul = ctx.seoul || /^서울/.test((fixed[0] ?? candidates[0])?.address ?? "");
   lap(`카카오 검색 (후보 ${candidates.length}곳)`, t0);
   if (unresolvedMustVisit.length) notices.push(`'${unresolvedMustVisit.join("', '")}'은(는) 카카오맵에서 찾지 못해 빠졌어요`);
   for (const f of fixed) {
@@ -164,7 +309,10 @@ export async function generateRealCourse(req: GenerateCourseRequest): Promise<{ 
   //    동선 취향(꽉 찬 투어 +1곳, 느긋한 산책 -1곳)을 반영. 필수 장소는 추천을 줄이지 않고 그 위에 더해요.
   const freeStops = aiStopCount(ts.end - ts.start, ts.slots.length, stopDelta(req.taste), fixed.length);
   const tAi = Date.now();
-  const ai = await askCourse(buildPrompt(req, fixed, candidates, freeStops, hhmm(ts.start), hhmm(ts.end)), t0 + AI_BUDGET_MS);
+  const ai = await askCourse(
+    buildPrompt(req, fixed, candidates, freeStops, hhmm(ts.start), hhmm(ts.end), { ctx, maxHopMeters: maxHop, origin: center }),
+    t0 + AI_BUDGET_MS,
+  );
   lap("AI 전체", tAi);
 
   // 3) 서버에서 id → 실제 데이터 매핑. 목록에 없는 id는 전부 버림 (가짜 매장 차단)
@@ -193,12 +341,21 @@ export async function generateRealCourse(req: GenerateCourseRequest): Promise<{ 
     }
     used.add(a.id);
     const isFixed = fixedIds.has(a.id);
-    const best = norm(s.recommendedTime) || undefined;
+    const range = norm(s.timeRange ?? s.recommendedTime) || undefined;
+    const aiStay = Number(s.stayMinutes) > 0 ? Math.round(Number(s.stayMinutes)) : minutesOf(range);
+    const place = toPlace(a, summaryOf(a), range);
+    // 체류 안내: AI가 준 문구는 AI 체류 시간 기준이라, 시간을 조정하면 끝에서 다시 계산해요
+    place.stayMinutes = aiStay;
+    const wait = Number(s.waitMinutes);
+    if (Number.isFinite(wait) && wait >= 0) place.waitMinutes = Math.min(90, Math.round(wait));
+    const breakdown = norm(s.timeBreakdown);
+    if (breakdown) place.timeBreakdown = breakdown.slice(0, 80);
     stops.push({
       key: a.id,
-      options: [toPlace(a, summaryOf(a), best)],
+      options: [place],
       selected: 0,
-      duration: clampStay(minutesOf(s.recommendedTime)),
+      duration: clampStay(aiStay),
+      travel: ctx,
       ...(isFixed ? { fixed: true } : { altsPending: true }),
     });
   }
@@ -209,7 +366,7 @@ export async function generateRealCourse(req: GenerateCourseRequest): Promise<{ 
     used.add(f.id);
     repaired++;
     stops.splice(Math.min(1, stops.length), 0, {
-      key: f.id, options: [toPlace(f, summaryOf(f))], selected: 0, duration: 60, fixed: true,
+      key: f.id, options: [toPlace(f, summaryOf(f))], selected: 0, duration: 60, fixed: true, travel: ctx,
     });
   }
 
@@ -223,7 +380,13 @@ export async function generateRealCourse(req: GenerateCourseRequest): Promise<{ 
     );
   }
 
-  // 시간대 끝까지 일정이 이어지도록 머무는 시간 조정 (화면 타임라인과 같은 이동 시간 기준)
+  // 코스 흐름·동선 규칙을 서버에서 한 번 더 강제 (AI가 어겨도 '밥 → 밥', 지그재그 동선이 나오지 않게)
+  const pool = candidates.filter((c) => !used.has(c.id));
+  const mealFixes = enforceMealSpacing(stops, ts.start, pool, used, ctx, maxHop, summaryOf);
+  const hopFixes = enforceHopLimit(stops, pool, used, maxHop, summaryOf);
+  if (mealFixes || hopFixes) console.warn(`[generate-course] 흐름 보정 ${mealFixes}건 · 동선 보정 ${hopFixes}건`);
+
+  // 시간대 끝까지 일정이 이어지도록 머무는 시간 조정 (구간별 실제 이동 시간 기준, 화면 타임라인과 같은 계산)
   fitDurations(stops, ts.end - ts.start);
 
   // 4) 영업시간 반영 (GOOGLE_PLACES_API_KEY 가 있을 때만) — 코스에 들어간 장소만 조회
@@ -233,6 +396,7 @@ export async function generateRealCourse(req: GenerateCourseRequest): Promise<{ 
     notices.push(...(await applyOpeningHours(stops, req.day, ts.start, refill, summaryOf)));
     lap("영업시간 조회", tHours);
   }
+  annotateStops(stops, ts.start);
   lap("코스 생성 전체", t0);
 
   const course: MyCourse = {
@@ -251,6 +415,23 @@ export async function generateRealCourse(req: GenerateCourseRequest): Promise<{ 
     source: "ai",
   };
   return { course, notices };
+}
+
+/**
+ * 최종 시간 기준으로 장소마다 체류 안내(timeBreakdown)를 맞추고,
+ * 다음 장소까지 구간(distanceMeters·estimatedMoveMinutes·moveTip)을 붙여요.
+ */
+function annotateStops(stops: EditorStop[], startMin: number) {
+  const times = stopStartTimes(startMin, stops);
+  const legs = courseLegs(stops);
+  stops.forEach((s, i) => {
+    const p = placeOf(s);
+    p.timeBreakdown = stayText(p, s.duration, times[i]);
+    p.stayMinutes = s.duration;
+    p.bestTime = `${hhmm(times[i])} ~ ${hhmm(times[i] + s.duration)}`;
+    if (legs[i]) s.moveToNext = legs[i];
+    else delete s.moveToNext;
+  });
 }
 
 /* ------------------------------------------------------------------ */

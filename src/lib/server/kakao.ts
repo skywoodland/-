@@ -6,9 +6,10 @@
  * 여기서 모은 '실제 매장 목록'만 AI에게 넘기고, AI는 이 목록의 id 중에서만 고릅니다.
  */
 import type { TasteDetail } from "@/lib/taste";
+import type { SlotType } from "@/lib/itinerary";
 import { includesEvening } from "@/lib/timeRange";
 import { CourseGenError } from "./errors";
-import { avoidHit, isDrinkPlace, radiusOf, tasteQueries } from "./tasteRules";
+import { avoidHit, isDrinkPlace, noDrinks, radiusOf, slotOf, tasteQueries } from "./tasteRules";
 
 const BASE = process.env.KAKAO_LOCAL_BASE_URL || "https://dapi.kakao.com";
 
@@ -26,6 +27,8 @@ export interface KakaoPlace {
   y: number; // 위도
   url: string; // place_url
   bucket: Bucket;
+  /** 코스 흐름용 종류: MEAL 식당 · CAFE 카페 · ACTIVITY 놀거리 · BAR 술집 */
+  slot: SlotType;
   /** 중심 좌표를 주고 검색했을 때 그 중심에서의 거리(m) */
   distance?: number;
 }
@@ -51,6 +54,7 @@ function bucketOf(groupCode: string, categoryName: string): Bucket {
 }
 
 function toPlace(d: KakaoDoc): KakaoPlace {
+  const bucket = bucketOf(d.category_group_code, d.category_name);
   return {
     id: String(d.id),
     name: d.place_name,
@@ -61,7 +65,8 @@ function toPlace(d: KakaoDoc): KakaoPlace {
     x: Number(d.x),
     y: Number(d.y),
     url: d.place_url,
-    bucket: bucketOf(d.category_group_code, d.category_name),
+    bucket,
+    slot: slotOf({ name: d.place_name, categoryName: d.category_name }, bucket),
     ...(d.distance ? { distance: Number(d.distance) } : {}),
   };
 }
@@ -161,6 +166,8 @@ export interface CollectResult {
   queries: string[];
   /** 제외 음식·술집 규칙으로 뺀 매장 수 */
   excluded: number;
+  /** 검색 중심 (필수 장소 또는 지역 중심) — 거리 계산 기준점 */
+  center?: { x: number; y: number };
 }
 
 const TARGET = 30;
@@ -177,6 +184,8 @@ export async function collectPlaces(input: {
   timeSlot: string;
   mustVisit: string[];
   taste?: TasteDetail;
+  /** 이동 수단·연령대로 정한 검색 반경(m). 없으면 프로필 이동 수단 기준 */
+  radius?: number;
 }): Promise<CollectResult> {
   const key = process.env.KAKAO_REST_API_KEY;
   if (!key) throw new CourseGenError("MISSING_KEYS", "KAKAO_REST_API_KEY가 설정되지 않았어요", 500);
@@ -203,8 +212,8 @@ export async function collectPlaces(input: {
 
   // 지역 중심 (필수 장소가 있으면 그 근처)
   const center = fixed[0] ?? regionCenter ?? (await keyword(key, region, { size: 1 }))[0];
-  // 이동 수단에 따라 반경 조절 (도보 1.5km · 자전거 3km · 대중교통 4km · 자가용 8km)
-  const near = center ? { x: center.x, y: center.y, radius: radiusOf(input.taste) } : {};
+  // 이동 수단에 따라 반경 조절 (도보 1.5km · 자전거·킥보드 3km · 대중교통 4km · 택시 5km · 자가용 8km)
+  const near = center ? { x: center.x, y: center.y, radius: input.radius ?? radiusOf(input.taste) } : {};
 
   // 2) 카테고리별 검색 (상세 취향이 있으면 1·2등 음식·취미 기준 4~6회, 예전 프로필은 3~4회)
   const queries = input.taste
@@ -214,7 +223,7 @@ export async function collectPlaces(input: {
 
   // 제외 음식(원천 배제)·'술 없이 마무리' → 후보 단계에서 아예 빼요
   const avoid = input.taste?.avoidFoods ?? [];
-  const noDrink = input.taste?.swipes.finish === "B";
+  const noDrink = noDrinks(input.taste);
   let excluded = 0;
   const blocked = (p: KakaoPlace) => {
     if ((avoid.length && avoidHit(p, avoid)) || (noDrink && isDrinkPlace(p))) {
@@ -261,5 +270,12 @@ export async function collectPlaces(input: {
     );
   }
   if (excluded) console.info(`[generate-course] 제외 음식·술집 규칙으로 ${excluded}곳을 뺐어요`);
-  return { fixed, candidates, unresolvedMustVisit, queries: queries.map((q) => q.keyword), excluded };
+  return {
+    fixed,
+    candidates,
+    unresolvedMustVisit,
+    queries: queries.map((q) => q.keyword),
+    excluded,
+    center: center ? { x: center.x, y: center.y } : undefined,
+  };
 }

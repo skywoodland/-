@@ -1,6 +1,8 @@
 import type { EditorStop, MyCourse } from "./types";
+import { DEFAULT_TRAVEL_MIN, legMinutes } from "./itinerary";
 
-export const TRAVEL_MIN = 20;
+/** 이동 조건이 없는 예전 코스·커뮤니티 코스의 장소 사이 이동 시간(분) */
+export const TRAVEL_MIN = DEFAULT_TRAVEL_MIN;
 
 export function cn(...c: (string | false | null | undefined)[]) {
   return c.filter(Boolean).join(" ");
@@ -30,13 +32,14 @@ export function formatDuration(min: number) {
   return `${m}분`;
 }
 
-/** 각 장소의 시작 시각(분) 목록 */
+/** 각 장소의 시작 시각(분) 목록. 장소 사이 이동 시간은 구간 거리·이동 수단으로 계산 (예전 코스는 20분) */
 export function stopStartTimes(startMin: number, stops: EditorStop[]) {
+  const legs = legMinutes(stops);
   const out: number[] = [];
   let t = startMin;
-  stops.forEach((s) => {
+  stops.forEach((s, i) => {
     out.push(t);
-    t += s.duration + TRAVEL_MIN;
+    t += s.duration + (legs[i] ?? TRAVEL_MIN);
   });
   return out;
 }

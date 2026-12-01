@@ -10,6 +10,7 @@ import { api } from "@/lib/api";
 import { tinyDataUrl, uploadAvatarPhoto } from "@/lib/avatarImage";
 import { PROFILE_EMOJIS } from "@/lib/mock";
 import {
+  AGE_GROUPS,
   AVOID_FOODS,
   BUDGETS,
   COMPANIONS,
@@ -30,6 +31,7 @@ import {
   emptyTaste,
   tasteChipIds,
   type AvatarKind,
+  type AgeGroup,
   type Companion,
   type Option,
   type SwipeAnswer,
@@ -205,6 +207,10 @@ function Wizard({ profile, onboarding }: { profile: TasteProfile | null; onboard
   };
 
   const swipesDone = SWIPE_CARDS.every((c) => d.taste.swipes[c.key]);
+  const companionOk = companionReady(d.taste.companionType, d.taste.companionDetails);
+  /** 1단계는 함께하는 사람 + 주 연령대까지 골라야 넘어가요 */
+  const step1Ready = companionOk && !!d.taste.ageGroup;
+  const ageRef = useRef<HTMLElement>(null);
   const jump = (s: Step) => {
     if (s === 2 && swipesDone) s = "mid";
     setHistory([]);
@@ -325,8 +331,17 @@ function Wizard({ profile, onboarding }: { profile: TasteProfile | null; onboard
                 if (c !== "etc") t.companionNote = undefined;
                 return { ...x, taste: t, petAuto };
               });
-              // 나 혼자·연인과는 더 고를 게 없어서 바로 다음 단계로
-              if (!editing && (c === "solo" || c === "couple")) window.setTimeout(() => go(swipesDone ? "mid" : 2), 220);
+              // 나 혼자·연인과는 더 고를 게 없어서, 연령대까지 골랐으면 바로 다음 단계로 (아니면 연령대로 안내)
+              if (!editing && (c === "solo" || c === "couple")) {
+                if (d.taste.ageGroup) window.setTimeout(() => go(swipesDone ? "mid" : 2), 220);
+                else window.setTimeout(() => ageRef.current?.scrollIntoView({ behavior: "smooth", block: "center" }), 250);
+              }
+            }}
+            ageRef={ageRef}
+            onAge={(a) => {
+              setTaste((t) => ({ ...t, ageGroup: a }));
+              const c = d.taste.companionType;
+              if (!editing && a && (c === "solo" || c === "couple")) window.setTimeout(() => go(swipesDone ? "mid" : 2), 220);
             }}
             onDetails={(det) => setTaste((t) => ({ ...t, companionDetails: det }))}
             onNote={(v) => setTaste((t) => ({ ...t, companionNote: v }))}
@@ -401,15 +416,17 @@ function Wizard({ profile, onboarding }: { profile: TasteProfile | null; onboard
         <div className="fixed bottom-0 left-1/2 z-30 w-full max-w-[430px] -translate-x-1/2 border-t border-gray-100 bg-white px-5 pt-3 pb-[max(14px,env(safe-area-inset-bottom))]">
           {d.step === 1 && (
             <button
-              disabled={!companionReady(d.taste.companionType, d.taste.companionDetails)}
+              disabled={!step1Ready}
               onClick={() => go(swipesDone ? "mid" : 2)}
               className="h-14 w-full rounded-2xl bg-primary text-[16px] font-bold text-white disabled:bg-gray-200 disabled:text-gray-400"
             >
-              {companionReady(d.taste.companionType, d.taste.companionDetails)
+              {step1Ready
                 ? "다음"
-                : d.taste.companionType
-                  ? "아래에서 함께하는 사람을 골라 주세요"
-                  : "함께할 사람을 골라 주세요"}
+                : companionOk
+                  ? "주 연령대를 골라 주세요"
+                  : d.taste.companionType
+                    ? "아래에서 함께하는 사람을 골라 주세요"
+                    : "함께할 사람을 골라 주세요"}
             </button>
           )}
           {d.step === 3 && (
@@ -476,11 +493,15 @@ function CompanionStep({
   onPick,
   onDetails,
   onNote,
+  onAge,
+  ageRef,
 }: {
   taste: TasteDetail;
   onPick: (c: Companion) => void;
   onDetails: (d: CompanionDetails) => void;
   onNote: (v: string) => void;
+  onAge: (a: AgeGroup | undefined) => void;
+  ageRef: React.RefObject<HTMLElement | null>;
 }) {
   const det = taste.companionDetails ?? {};
   const members = det.members ?? [];
@@ -587,6 +608,31 @@ function CompanionStep({
           );
         })}
       </div>
+
+      <section ref={ageRef} className="mt-8 scroll-mt-24">
+        <h3 className="text-[16px] font-bold">주 연령대</h3>
+        <p className="mt-1 text-xs text-gray-500">장소 분위기, 걷는 거리, 이동 템포를 연령대에 맞춰요</p>
+        <div className="mt-3 grid grid-cols-3 gap-2">
+          {AGE_GROUPS.map((o) => {
+            const on = taste.ageGroup === o.id;
+            return (
+              <button
+                key={o.id}
+                onClick={() => onAge(on ? undefined : o.id)}
+                aria-pressed={on}
+                className={cn(
+                  "flex flex-col items-center gap-1 rounded-xl border px-1 py-3 text-center text-xs font-semibold break-keep transition active:scale-[0.97]",
+                  o.id === "mixed" && "col-span-2",
+                  on ? "border-primary bg-primary-soft text-primary" : "border-gray-200 text-gray-700",
+                )}
+              >
+                <span className="text-2xl">{o.emoji}</span>
+                {o.label}
+              </button>
+            );
+          })}
+        </div>
+      </section>
     </>
   );
 }

@@ -93,6 +93,17 @@ export function companionSummary(t: Pick<TasteDetail, "companionType" | "compani
   return undefined;
 }
 
+/** 주 연령대 (단일 선택) → 장소 분위기·걷는 양·이동 템포 기준 */
+export type AgeGroup = "10s" | "20s" | "30s" | "40s" | "50plus" | "mixed";
+export const AGE_GROUPS: Option<AgeGroup>[] = [
+  { id: "10s", emoji: "🎒", label: "10대" },
+  { id: "20s", emoji: "🙋", label: "20대" },
+  { id: "30s", emoji: "🧑‍💼", label: "30대" },
+  { id: "40s", emoji: "👔", label: "40대" },
+  { id: "50plus", emoji: "🧓", label: "50대 이상" },
+  { id: "mixed", emoji: "👨‍👩‍👧", label: "다양한 연령대(가족 등)" },
+];
+
 /* ------------------------------ Step 2. 밸런스 게임 ------------------------------ */
 
 export type SwipeKey = "mood" | "pace" | "meal" | "cafe" | "play" | "finish";
@@ -217,6 +228,8 @@ export interface TasteDetail {
   companionDetails?: CompanionDetails;
   /** '기타 / 직접 설정'일 때 직접 적은 말 (예: 회사 동료) */
   companionNote?: string;
+  /** 주 연령대 */
+  ageGroup?: AgeGroup;
   swipes: Partial<Record<SwipeKey, SwipeAnswer>>;
   /** 좋아하는 음식 [1등, 2등] */
   likeFoods: string[];
@@ -243,6 +256,7 @@ export const emptyTaste = (): TasteDetail => ({ swipes: {}, likeFoods: [], avoid
 
 const ids = <T extends string>(list: Option<T>[]) => new Set<string>(list.map((o) => o.id));
 const COMPANION_IDS = ids(COMPANIONS);
+const AGE_IDS = ids(AGE_GROUPS);
 const LIKE_IDS = ids(LIKE_FOODS);
 const AVOID_IDS = ids(AVOID_FOODS);
 const HOBBY_IDS = ids(HOBBIES);
@@ -285,6 +299,7 @@ export function cleanTaste(raw: unknown): TasteDetail {
     companionType,
     companionDetails,
     companionNote: note || undefined,
+    ageGroup: one<AgeGroup>(r.ageGroup, AGE_IDS),
     swipes,
     likeFoods: many(r.likeFoods, LIKE_IDS, MAX_LIKE_FOODS),
     avoidFoods: many(r.avoidFoods, AVOID_IDS),
@@ -357,6 +372,7 @@ const find = (list: Option[], id: string) => list.find((o) => o.id === id);
 export function tasteChipIds(t: TasteDetail): string[] {
   const out: string[] = [];
   if (t.companionType) out.push(`with:${t.companionType}`);
+  if (t.ageGroup) out.push(`age:${t.ageGroup}`);
   for (const c of SWIPE_CARDS) {
     const a = t.swipes[c.key];
     if (a === "A" || a === "B") out.push(`sw:${c.key}:${a}`);
@@ -382,6 +398,8 @@ export function chipOf(id: string): { emoji: string; label: string } | undefined
       if (a === "parents") return { emoji: "🏡", label: "가족과" };
       return c && { emoji: c.emoji, label: c.id === "etc" ? "직접 설정" : c.label };
     }
+    case "age":
+      return find(AGE_GROUPS, a);
     case "sw": {
       const c = SWIPE_CARDS.find((x) => x.key === a);
       const side = b === "A" ? c?.a : b === "B" ? c?.b : undefined;
