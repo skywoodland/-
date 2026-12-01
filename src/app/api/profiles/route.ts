@@ -18,7 +18,7 @@ export const POST = withUser(async (user, _ctx, req) => {
   if (count >= MAX_PROFILES) return jsonError(400, `프로필은 ${MAX_PROFILES}개까지 만들 수 있어요`);
   const last = await prisma.profile.findFirst({ where: { userId: user.id }, orderBy: { sortOrder: "desc" } });
   const p = await prisma.profile.create({
-    data: { userId: user.id, name: input.name, emoji: input.emoji, tasteCards: { ...input.tasteCards }, sortOrder: (last?.sortOrder ?? -1) + 1 },
+    data: { userId: user.id, name: input.name, emoji: input.emoji, tasteCards: JSON.parse(JSON.stringify(input.tasteCards)), sortOrder: (last?.sortOrder ?? -1) + 1 },
   });
   return NextResponse.json({ profile: toProfile(p) });
 });

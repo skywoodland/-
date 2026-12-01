@@ -13,7 +13,7 @@ export function validAvatarUrl(url: unknown, userId: string): url is string {
 
 /**
  * 프로필 저장 값 검사 → Profile 칼럼 값
- * 이름은 중복·문자 종류 제한 없이 1~20글자 (이모지도 한 글자로 셈)
+ * 이름은 중복·문자 종류 제한 없이 1~30글자 (이모지도 한 글자로 셈)
  */
 export function parseProfileInput(
   b: Record<string, unknown>,
@@ -22,16 +22,21 @@ export function parseProfileInput(
   const name = String(b.name ?? "").trim();
   const emoji = String(b.emoji ?? "").trim();
   const len = [...new Intl.Segmenter("ko", { granularity: "grapheme" }).segment(name)].length;
-  if (!name || len > 20) return "프로필 이름은 1~20글자로 입력해 주세요";
+  if (!name || len > 30) return "프로필 이름은 1~30글자로 입력해 주세요";
   if (!emoji || (emoji.length > 16 && !PROFILE_EMOJIS.includes(emoji))) return "이모지를 골라 주세요";
   const taste = cleanTaste(b.taste);
-  if (!taste.companion) return "누구와 함께하는 프로필인지 골라 주세요";
+  if (!taste.companionType) return "누구와 함께하는 프로필인지 골라 주세요";
 
   const av = (b.avatar && typeof b.avatar === "object" ? b.avatar : {}) as Record<string, unknown>;
   let avatar: StoredTaste["avatar"];
   if (av.kind === "photo" || av.kind === "ai") {
     if (!validAvatarUrl(av.url, userId)) return "프로필 사진을 다시 올려 주세요";
+    const text = (v: unknown, max: number) => (typeof v === "string" && v.trim() ? v.trim().slice(0, max) : undefined);
     avatar = { kind: av.kind, url: av.url };
+    if (av.kind === "ai") {
+      avatar.title = text(av.title, 40);
+      avatar.animal = text(av.animal, 20);
+    }
   }
   const avatarKey = typeof b.avatarKey === "string" && /^[\w-]{6,40}$/.test(b.avatarKey) ? b.avatarKey : undefined;
   return { name, emoji, tasteCards: { v: 2, ...taste, avatar, avatarKey } };

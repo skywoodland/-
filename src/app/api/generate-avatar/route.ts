@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { db } from "@/lib/server/db";
-import { AVATAR_PER_DAY, AVATAR_PER_PROFILE, AvatarError, avatarEnabled, avatarPrompt, generateAvatarImage } from "@/lib/server/avatar";
+import { AVATAR_PER_DAY, AVATAR_PER_PROFILE, AvatarError, avatarEnabled, generateAvatarImage } from "@/lib/server/avatar";
+import { planCrew } from "@/lib/server/avatarCrew";
 import { missingS3Env, putObject } from "@/lib/server/s3";
 import { jsonError, withUser } from "@/lib/server/session";
 import { readJson } from "@/lib/server/validate";
@@ -43,8 +44,9 @@ export const GET = withUser(async (user, _ctx, req) => {
 });
 
 /**
- * POST /api/generate-avatar { avatarKey, taste }
- * → { url } (S3에 저장됨) 또는 { dataUrl } (S3 설정 전: 임시 미리보기용)
+ * POST /api/generate-avatar { avatarKey, taste, excludeAnimals }
+ * → { url } (S3에 저장됨) 또는 { dataUrl } (S3 설정 전: 임시 미리보기용) + { animal, title }
+ * excludeAnimals: 이 프로필에서 이미 만든 동물 → 빼고 골라서 다시 만들면 무조건 다른 동물
  */
 export const POST = withUser(async (user, _ctx, req) => {
   if (!avatarEnabled()) {
@@ -68,19 +70,22 @@ export const POST = withUser(async (user, _ctx, req) => {
   }
 
   try {
-    const img = await generateAvatarImage(avatarPrompt(cleanTaste(b.taste)));
+    const exclude = Array.isArray(b.excludeAnimals) ? b.excludeAnimals.filter((x): x is string => typeof x === "string").slice(0, 10) : [];
+    const plan = planCrew(cleanTaste(b.taste), exclude);
+    const img = await generateAvatarImage(plan.prompt);
+    const meta = { animal: plan.animal, title: plan.title };
     const used = (await usage(user.id, avatarKey)).used;
     const ext = img.contentType.includes("webp") ? "webp" : img.contentType.includes("jpeg") ? "jpg" : "png";
     if (!missingS3Env().length) {
       try {
         const url = await putObject(`uploads/${user.id}/avatars/ai-${Date.now()}.${ext}`, img.bytes, img.contentType);
-        return NextResponse.json({ url, used, limit: AVATAR_PER_PROFILE });
+        return NextResponse.json({ url, ...meta, used, limit: AVATAR_PER_PROFILE });
       } catch (e) {
         console.error("[generate-avatar] S3 저장 실패 → 임시 미리보기로 돌려줘요", e);
       }
     }
     const dataUrl = `data:${img.contentType};base64,${Buffer.from(img.bytes).toString("base64")}`;
-    return NextResponse.json({ dataUrl, used, limit: AVATAR_PER_PROFILE });
+    return NextResponse.json({ dataUrl, ...meta, used, limit: AVATAR_PER_PROFILE });
   } catch (e) {
     await prisma.avatarGeneration.delete({ where: { id: job.id } }).catch(() => {});
     if (e instanceof AvatarError) return jsonError(e.status, e.message, "AI_ERROR");

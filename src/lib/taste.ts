@@ -13,16 +13,85 @@ export interface Option<T extends string = string> {
 
 /* ------------------------------ Step 1. 동반자 ------------------------------ */
 
-export type Companion = "solo" | "couple" | "friends" | "parents" | "pet" | "etc";
+export type Companion = "solo" | "couple" | "friends" | "family" | "pet" | "etc";
 
 export const COMPANIONS: (Option<Companion> & { desc: string })[] = [
   { id: "solo", emoji: "🎧", label: "나 혼자", desc: "온전한 나만의 시간" },
   { id: "couple", emoji: "💘", label: "연인과", desc: "설레는 데이트" },
   { id: "friends", emoji: "🍻", label: "친구와", desc: "신나는 수다와 놀거리" },
-  { id: "parents", emoji: "👨‍👩‍👧", label: "부모님과", desc: "편안하고 만족스러운 효도" },
-  { id: "pet", emoji: "🐶", label: "반려견과", desc: "댕댕이와 함께하는 나들이" },
+  { id: "family", emoji: "🏡", label: "가족과", desc: "편안하고 만족스러운 가족 나들이" },
+  { id: "pet", emoji: "🐾", label: "반려동물과", desc: "반려동물과 함께하는 나들이" },
   { id: "etc", emoji: "✨", label: "기타 / 직접 설정", desc: "누구와 가는지 직접 적어요" },
 ];
+
+/** 친구와: 인원수 (4 = 4명 이상) */
+export const FRIEND_COUNTS: { count: 2 | 3 | 4; label: string }[] = [
+  { count: 2, label: "2명" },
+  { count: 3, label: "3명" },
+  { count: 4, label: "4명 이상" },
+];
+
+/** 가족과: 함께 가는 가족 (본인 제외, 여러 명) */
+export const FAMILY_MEMBERS = ["엄마", "아빠", "할머니", "할아버지", "형제·자매", "아이", "기타"] as const;
+export type FamilyMember = (typeof FAMILY_MEMBERS)[number];
+
+/** 반려동물과: 나 + 반려동물 / 여럿이 + 반려동물 */
+export type PetMode = "solo_pet" | "group_pet";
+export const PET_MODES: { id: PetMode; label: string }[] = [
+  { id: "solo_pet", label: "나 + 반려동물" },
+  { id: "group_pet", label: "여럿이 + 반려동물" },
+];
+
+export interface CompanionDetails {
+  count?: 2 | 3 | 4;
+  members?: FamilyMember[];
+  petMode?: PetMode;
+}
+
+/** 이 동반 형태로 넘어가려면 서브 선택이 필요한지 */
+export function companionReady(type?: Companion, d?: CompanionDetails) {
+  if (!type) return false;
+  if (type === "friends") return !!d?.count;
+  if (type === "family") return !!d?.members?.length;
+  if (type === "pet") return !!d?.petMode;
+  return true;
+}
+
+/** 함께 가는 인원 (나 포함, 반려동물 제외). 여럿이+반려동물은 3명으로 봐요 */
+export function groupSize(t: Pick<TasteDetail, "companionType" | "companionDetails">) {
+  switch (t.companionType) {
+    case "couple":
+      return 2;
+    case "friends":
+      return t.companionDetails?.count ?? 2;
+    case "family":
+      return 1 + (t.companionDetails?.members?.length ?? 1);
+    case "pet":
+      return t.companionDetails?.petMode === "group_pet" ? 3 : 1;
+    default:
+      return 1;
+  }
+}
+
+/** 동반 형태를 짧은 말로 (예: "친구 4명 이상", "가족(할머니·아이)") */
+export function companionSummary(t: Pick<TasteDetail, "companionType" | "companionDetails" | "companionNote">) {
+  const d = t.companionDetails;
+  switch (t.companionType) {
+    case "solo":
+      return "나 혼자";
+    case "couple":
+      return "연인과";
+    case "friends":
+      return d?.count ? `친구 ${d.count >= 4 ? "4명 이상" : `${d.count}명`}` : "친구와";
+    case "family":
+      return d?.members?.length ? `가족(${d.members.join("·")})` : "가족과";
+    case "pet":
+      return d?.petMode === "group_pet" ? "여럿이 + 반려동물" : "나 + 반려동물";
+    case "etc":
+      return t.companionNote ? `직접 설정: ${t.companionNote}` : "기타";
+  }
+  return undefined;
+}
 
 /* ------------------------------ Step 2. 밸런스 게임 ------------------------------ */
 
@@ -115,7 +184,7 @@ export const HOBBIES: Option[] = [
 
 export type PetOption = "required" | "none";
 export const PET_OPTIONS: Option<PetOption>[] = [
-  { id: "required", emoji: "🐶", label: "반려동물 동반 필수" },
+  { id: "required", emoji: "🐾", label: "반려동물 동반 필수" },
   { id: "none", emoji: "🚫", label: "동반 불가(상관없음)" },
 ];
 
@@ -143,7 +212,9 @@ export const BUDGETS: Option<Budget>[] = [
 /* ------------------------------ 저장 구조 ------------------------------ */
 
 export interface TasteDetail {
-  companion?: Companion;
+  companionType?: Companion;
+  /** 친구 인원수 / 함께 가는 가족 / 반려동물 동반 방식 */
+  companionDetails?: CompanionDetails;
   /** '기타 / 직접 설정'일 때 직접 적은 말 (예: 회사 동료) */
   companionNote?: string;
   swipes: Partial<Record<SwipeKey, SwipeAnswer>>;
@@ -163,7 +234,7 @@ export type AvatarKind = "emoji" | "photo" | "ai";
 /** Profile.tasteCards 에 실제로 들어가는 JSON */
 export interface StoredTaste extends TasteDetail {
   v: 2;
-  avatar?: { kind: AvatarKind; url?: string };
+  avatar?: { kind: AvatarKind; url?: string; title?: string; animal?: string };
   /** AI 아바타 생성 횟수를 세는 키 (프로필마다 하나) */
   avatarKey?: string;
 }
@@ -193,10 +264,26 @@ export function cleanTaste(raw: unknown): TasteDetail {
     const a = sw[c.key];
     if (a === "A" || a === "B" || a === "any") swipes[c.key] = a;
   }
-  const companion = one<Companion>(r.companion, COMPANION_IDS);
-  const note = companion === "etc" && typeof r.companionNote === "string" ? r.companionNote.trim().slice(0, 20) : "";
+  // 예전 저장값: companion = "parents" → 가족(엄마·아빠)
+  let companionType = one<Companion>(r.companionType ?? r.companion, COMPANION_IDS);
+  const rd = (r.companionDetails && typeof r.companionDetails === "object" ? r.companionDetails : {}) as Record<string, unknown>;
+  let companionDetails: CompanionDetails | undefined;
+  if (!companionType && (r.companionType ?? r.companion) === "parents") {
+    companionType = "family";
+    companionDetails = { members: ["엄마", "아빠"] };
+  } else if (companionType === "friends") {
+    const c = Number(rd.count);
+    companionDetails = c === 2 || c === 3 || c === 4 ? { count: c } : undefined;
+  } else if (companionType === "family") {
+    const m = many(rd.members, new Set<string>(FAMILY_MEMBERS)) as FamilyMember[];
+    companionDetails = m.length ? { members: m } : undefined;
+  } else if (companionType === "pet") {
+    companionDetails = { petMode: rd.petMode === "group_pet" ? "group_pet" : "solo_pet" };
+  }
+  const note = companionType === "etc" && typeof r.companionNote === "string" ? r.companionNote.trim().slice(0, 20) : "";
   return {
-    companion,
+    companionType,
+    companionDetails,
     companionNote: note || undefined,
     swipes,
     likeFoods: many(r.likeFoods, LIKE_IDS, MAX_LIKE_FOODS),
@@ -214,9 +301,13 @@ export function fromLegacyCards(cards: string[]): TasteDetail {
   const t = emptyTaste();
   const has = (id: string) => cards.includes(id);
   if (has("pet")) {
-    t.companion = "pet";
+    t.companionType = "pet";
+    t.companionDetails = { petMode: "solo_pet" };
     t.pet = "required";
-  } else if (has("parents")) t.companion = "parents";
+  } else if (has("parents")) {
+    t.companionType = "family";
+    t.companionDetails = { members: ["엄마", "아빠"] };
+  }
   if (has("quiet")) t.swipes.mood = "B";
   if (has("walk")) t.swipes.pace = "B";
   if (has("food")) t.swipes.meal = "A";
@@ -243,8 +334,11 @@ export function readStoredTaste(json: unknown): {
   }
   const r = (json && typeof json === "object" ? json : {}) as Record<string, unknown>;
   const av = r.avatar as StoredTaste["avatar"] | undefined;
+  const text = (v: unknown, max: number) => (typeof v === "string" && v.trim() ? v.trim().slice(0, max) : undefined);
   const avatar =
-    av && (av.kind === "photo" || av.kind === "ai") && typeof av.url === "string" ? { kind: av.kind, url: av.url } : undefined;
+    av && (av.kind === "photo" || av.kind === "ai") && typeof av.url === "string"
+      ? { kind: av.kind, url: av.url, title: av.kind === "ai" ? text(av.title, 40) : undefined, animal: av.kind === "ai" ? text(av.animal, 20) : undefined }
+      : undefined;
   return {
     taste: cleanTaste(r),
     avatar,
@@ -262,7 +356,7 @@ const find = (list: Option[], id: string) => list.find((o) => o.id === id);
  */
 export function tasteChipIds(t: TasteDetail): string[] {
   const out: string[] = [];
-  if (t.companion) out.push(`with:${t.companion}`);
+  if (t.companionType) out.push(`with:${t.companionType}`);
   for (const c of SWIPE_CARDS) {
     const a = t.swipes[c.key];
     if (a === "A" || a === "B") out.push(`sw:${c.key}:${a}`);
@@ -285,6 +379,7 @@ export function chipOf(id: string): { emoji: string; label: string } | undefined
   switch (kind) {
     case "with": {
       const c = COMPANIONS.find((x) => x.id === a);
+      if (a === "parents") return { emoji: "🏡", label: "가족과" };
       return c && { emoji: c.emoji, label: c.id === "etc" ? "직접 설정" : c.label };
     }
     case "sw": {

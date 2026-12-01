@@ -12,6 +12,8 @@ export function toProfile(p: Profile): TasteProfile {
     taste: st.taste,
     avatarUrl: st.avatar?.url,
     avatarKind: st.avatar?.kind ?? "emoji",
+    avatarTitle: st.avatar?.title,
+    avatarAnimal: st.avatar?.animal,
     avatarKey: st.avatarKey,
   };
 }

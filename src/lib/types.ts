@@ -69,6 +69,9 @@ export interface TasteProfile {
   /** 사진·AI 아바타 주소 (없으면 emoji) */
   avatarUrl?: string;
   avatarKind?: AvatarKind;
+  /** AI 아바타의 한 줄 칭호·동물 이름 */
+  avatarTitle?: string;
+  avatarAnimal?: string;
   /** AI 아바타 생성 횟수를 세는 키 */
   avatarKey?: string;
 }
@@ -78,7 +81,7 @@ export interface ProfileInput {
   name: string;
   emoji: string;
   taste: TasteDetail;
-  avatar: { kind: AvatarKind; url?: string };
+  avatar: { kind: AvatarKind; url?: string; title?: string; animal?: string };
   avatarKey: string;
 }
 

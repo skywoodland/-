@@ -2,8 +2,6 @@
  * AI 취향 아바타 (Gemini 이미지 → OpenAI 이미지 순, 키가 있는 것만). 서버 전용.
  * 프롬프트는 고른 취향 id로만 만들어요 (직접 입력한 글은 넣지 않아요).
  */
-import type { TasteDetail } from "@/lib/taste";
-
 export const AVATAR_PER_PROFILE = 2;
 export const AVATAR_PER_DAY = Number(process.env.AVATAR_DAILY_LIMIT) || 6;
 
@@ -16,59 +14,6 @@ export function avatarProviders(): ImageProvider[] {
 }
 
 export const avatarEnabled = () => avatarProviders().length > 0;
-
-const COMPANION: Record<string, string> = {
-  solo: "enjoying a peaceful day alone, wearing cozy headphones",
-  couple: "on a sweet date, with a small floating heart",
-  friends: "hanging out happily with friends, cheerful and playful",
-  parents: "on a warm, relaxed outing with family",
-  pet: "hugging a cute small puppy",
-  etc: "on a fun day out",
-};
-const MOOD = { A: "trendy, energetic city hotspot vibe", B: "calm, quiet and cozy vibe" };
-const FOOD: Record<string, string> = {
-  korean: "a bowl of bibimbap",
-  snack: "a cup of tteokbokki",
-  chinese: "dumplings",
-  japanese: "sushi",
-  western: "a plate of pasta",
-  asian: "a bowl of pho noodles",
-  fusion: "a colorful fusion dish",
-};
-const HOBBY: Record<string, string> = {
-  exhibit: "a tiny framed painting",
-  shop: "a cute little shopping bag",
-  bookstore: "a small stack of books",
-  craft: "a pottery cup they made",
-  game: "board game dice",
-  park: "leaves and a little tree",
-  show: "movie tickets and popcorn",
-  sports: "a bowling pin",
-  spa: "a towel on the head, spa style",
-  lp: "a vinyl record",
-};
-const CAFE = { A: "a pretty dessert and latte", B: "a warm cup of coffee" };
-const FINISH = { A: "a glass of wine", B: "a crescent moon" };
-
-export function avatarPrompt(t: TasteDetail): string {
-  const props = [
-    t.likeFoods[0] && FOOD[t.likeFoods[0]],
-    ...t.hobbies.slice(0, 2).map((h) => HOBBY[h]),
-    t.swipes.cafe === "A" || t.swipes.cafe === "B" ? CAFE[t.swipes.cafe] : undefined,
-    t.swipes.finish === "A" || t.swipes.finish === "B" ? FINISH[t.swipes.finish] : undefined,
-  ].filter(Boolean);
-  const mood = t.swipes.mood === "A" || t.swipes.mood === "B" ? MOOD[t.swipes.mood] : "bright and friendly vibe";
-  return [
-    "A cute 3D illustrated avatar character, soft clay-like Pixar-style render, big friendly eyes, gentle smile, rounded shapes.",
-    "Centered head-and-shoulders portrait that fits inside a circle, simple soft pastel background with subtle cobalt blue accents.",
-    `The character is ${COMPANION[t.companion ?? "etc"] ?? COMPANION.etc}, with a ${mood}.`,
-    props.length ? `Small props around the character: ${props.slice(0, 3).join(", ")}.` : "",
-    t.pet === "required" && t.companion !== "pet" ? "A small puppy peeks in from the side." : "",
-    "No text, no letters, no logos, no watermark. Wholesome and friendly.",
-  ]
-    .filter(Boolean)
-    .join(" ");
-}
 
 export class AvatarError extends Error {
   constructor(

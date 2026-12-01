@@ -21,7 +21,12 @@ import {
   TRANSPORTS,
   WAITING_OPTIONS,
   chipOf,
+  FAMILY_MEMBERS,
+  FRIEND_COUNTS,
+  PET_MODES,
   companionEmoji,
+  companionReady,
+  type CompanionDetails,
   emptyTaste,
   tasteChipIds,
   type AvatarKind,
@@ -41,8 +46,14 @@ const STEP_TABS: { step: Step; label: string }[] = [
   { step: 3, label: "상세 취향" },
   { step: 4, label: "이름·사진" },
 ];
-const NAME_MAX = 20;
+const NAME_MAX = 30;
 const DRAFT_KEY = "mamdaero:profile-draft";
+
+interface AiResult {
+  url: string;
+  animal?: string;
+  title?: string;
+}
 
 interface Draft {
   step: Step;
@@ -53,7 +64,7 @@ interface Draft {
   emoji: string;
   avatarKind: AvatarKind;
   photoUrl?: string;
-  aiUrls: string[];
+  aiResults: AiResult[];
   aiSelected?: string;
   avatarKey: string;
 }
@@ -73,7 +84,10 @@ function initialDraft(profile: TasteProfile | null): Draft {
       emoji: profile.emoji,
       avatarKind: profile.avatarKind ?? "emoji",
       photoUrl: profile.avatarKind === "photo" ? profile.avatarUrl : undefined,
-      aiUrls: profile.avatarKind === "ai" && profile.avatarUrl ? [profile.avatarUrl] : [],
+      aiResults:
+        profile.avatarKind === "ai" && profile.avatarUrl
+          ? [{ url: profile.avatarUrl, animal: profile.avatarAnimal, title: profile.avatarTitle }]
+          : [],
       aiSelected: profile.avatarKind === "ai" ? profile.avatarUrl : undefined,
       avatarKey: profile.avatarKey ?? profile.id,
     };
@@ -86,7 +100,7 @@ function initialDraft(profile: TasteProfile | null): Draft {
     name: "",
     emoji: "",
     avatarKind: "emoji",
-    aiUrls: [],
+    aiResults: [],
     avatarKey: newAvatarKey(),
   };
 }
@@ -199,11 +213,12 @@ function Wizard({ profile, onboarding }: { profile: TasteProfile | null; onboard
 
   /* -------- 저장 -------- */
   const avatarUrl = d.avatarKind === "photo" ? d.photoUrl : d.avatarKind === "ai" ? d.aiSelected : undefined;
-  const emoji = d.emoji || companionEmoji(d.taste.companion) || "🙂";
+  const emoji = d.emoji || companionEmoji(d.taste.companionType) || "🙂";
+  const aiPicked = d.avatarKind === "ai" ? d.aiResults.find((r) => r.url === d.aiSelected) : undefined;
   const nameOk = d.name.trim().length > 0 && graphemes(d.name.trim()) <= NAME_MAX;
 
   const save = async () => {
-    if (!d.taste.companion) {
+    if (!companionReady(d.taste.companionType, d.taste.companionDetails)) {
       app.toast("누구와 함께하는 프로필인지 먼저 골라 주세요");
       return jump(1);
     }
@@ -213,7 +228,7 @@ function Wizard({ profile, onboarding }: { profile: TasteProfile | null; onboard
       name: d.name.trim(),
       emoji,
       taste: d.taste,
-      avatar: { kind: avatarUrl ? d.avatarKind : ("emoji" as const), url: avatarUrl },
+      avatar: { kind: avatarUrl ? d.avatarKind : ("emoji" as const), url: avatarUrl, title: aiPicked?.title, animal: aiPicked?.animal },
       avatarKey: d.avatarKey,
     };
     try {
@@ -296,9 +311,10 @@ function Wizard({ profile, onboarding }: { profile: TasteProfile | null; onboard
             taste={d.taste}
             onPick={(c) => {
               setD((x) => {
-                const t = { ...x.taste, companion: c };
+                const same = x.taste.companionType === c;
+                const t: TasteDetail = { ...x.taste, companionType: c, companionDetails: same ? x.taste.companionDetails : undefined };
                 let petAuto = x.petAuto;
-                // 반려견과 → '반려동물 동반 필수' 자동 선택 (직접 바꾸면 그 선택을 존중)
+                // 반려동물과 → '반려동물 동반 필수' 자동 선택 (직접 바꾸면 그 선택을 존중)
                 if (c === "pet" && !t.pet) {
                   t.pet = "required";
                   petAuto = true;
@@ -309,8 +325,10 @@ function Wizard({ profile, onboarding }: { profile: TasteProfile | null; onboard
                 if (c !== "etc") t.companionNote = undefined;
                 return { ...x, taste: t, petAuto };
               });
-              if (!editing && c !== "etc") window.setTimeout(() => go(swipesDone ? "mid" : 2), 220);
+              // 나 혼자·연인과는 더 고를 게 없어서 바로 다음 단계로
+              if (!editing && (c === "solo" || c === "couple")) window.setTimeout(() => go(swipesDone ? "mid" : 2), 220);
             }}
+            onDetails={(det) => setTaste((t) => ({ ...t, companionDetails: det }))}
             onNote={(v) => setTaste((t) => ({ ...t, companionNote: v }))}
           />
         )}
@@ -383,11 +401,15 @@ function Wizard({ profile, onboarding }: { profile: TasteProfile | null; onboard
         <div className="fixed bottom-0 left-1/2 z-30 w-full max-w-[430px] -translate-x-1/2 border-t border-gray-100 bg-white px-5 pt-3 pb-[max(14px,env(safe-area-inset-bottom))]">
           {d.step === 1 && (
             <button
-              disabled={!d.taste.companion}
+              disabled={!companionReady(d.taste.companionType, d.taste.companionDetails)}
               onClick={() => go(swipesDone ? "mid" : 2)}
               className="h-14 w-full rounded-2xl bg-primary text-[16px] font-bold text-white disabled:bg-gray-200 disabled:text-gray-400"
             >
-              {d.taste.companion ? "다음" : "함께할 사람을 골라 주세요"}
+              {companionReady(d.taste.companionType, d.taste.companionDetails)
+                ? "다음"
+                : d.taste.companionType
+                  ? "아래에서 함께하는 사람을 골라 주세요"
+                  : "함께할 사람을 골라 주세요"}
             </button>
           )}
           {d.step === 3 && (
@@ -434,56 +456,137 @@ function StepTitle({ title, sub }: { title: string; sub?: string }) {
 
 /* ------------------------------ Step 1 ------------------------------ */
 
+function SubChip({ on, onClick, children }: { on: boolean; onClick: () => void; children: React.ReactNode }) {
+  return (
+    <button
+      onClick={onClick}
+      aria-pressed={on}
+      className={cn(
+        "rounded-full border px-4 py-2 text-sm font-semibold transition active:scale-[0.97]",
+        on ? "border-primary bg-primary text-white" : "border-gray-200 bg-white text-gray-700",
+      )}
+    >
+      {children}
+    </button>
+  );
+}
+
 function CompanionStep({
   taste,
   onPick,
+  onDetails,
   onNote,
 }: {
   taste: TasteDetail;
   onPick: (c: Companion) => void;
+  onDetails: (d: CompanionDetails) => void;
   onNote: (v: string) => void;
 }) {
+  const det = taste.companionDetails ?? {};
+  const members = det.members ?? [];
+
+  const sub = (c: Companion) => {
+    switch (c) {
+      case "friends":
+        return (
+          <>
+            <p className="mb-2 text-xs font-semibold text-gray-500">몇 명이서 가나요? (나 포함)</p>
+            <div className="flex flex-wrap gap-2">
+              {FRIEND_COUNTS.map((f) => (
+                <SubChip key={f.count} on={det.count === f.count} onClick={() => onDetails({ count: f.count })}>
+                  {f.label}
+                </SubChip>
+              ))}
+            </div>
+          </>
+        );
+      case "family":
+        return (
+          <>
+            <p className="mb-2 text-xs font-semibold text-gray-500">함께 가는 가족을 모두 선택해 주세요 (본인 제외)</p>
+            <div className="flex flex-wrap gap-2">
+              {FAMILY_MEMBERS.map((m) => (
+                <SubChip
+                  key={m}
+                  on={members.includes(m)}
+                  onClick={() => onDetails({ members: members.includes(m) ? members.filter((x) => x !== m) : [...members, m] })}
+                >
+                  {m}
+                </SubChip>
+              ))}
+            </div>
+          </>
+        );
+      case "pet":
+        return (
+          <>
+            <p className="mb-2 text-xs font-semibold text-gray-500">누구와 반려동물이 함께 가나요?</p>
+            <div className="flex flex-wrap gap-2">
+              {PET_MODES.map((m) => (
+                <SubChip key={m.id} on={det.petMode === m.id} onClick={() => onDetails({ petMode: m.id })}>
+                  {m.label}
+                </SubChip>
+              ))}
+            </div>
+            <p className="mt-2 text-xs text-primary">상세 취향의 &apos;반려동물 동반 필수&apos;가 함께 선택돼요</p>
+          </>
+        );
+      case "etc":
+        return (
+          <label className="block">
+            <span className="mb-2 block text-xs font-semibold text-gray-500">누구와 가나요? (선택)</span>
+            <input
+              value={taste.companionNote ?? ""}
+              maxLength={20}
+              onChange={(e) => onNote(e.target.value)}
+              placeholder="예: 회사 동료, 소개팅, 동호회"
+              className="h-11 w-full rounded-xl bg-white px-4 text-[15px] ring-1 ring-gray-200 outline-none focus:ring-2 focus:ring-primary"
+            />
+          </label>
+        );
+      default:
+        return null;
+    }
+  };
+
   return (
     <>
       <StepTitle title="누구와 함께하는 하루인가요?" sub="상황에 딱 맞는 코스를 짤 수 있게 알려주세요" />
-      <div className="mt-6 grid grid-cols-2 gap-3">
+      <div className="mt-6 flex flex-col gap-2.5">
         {COMPANIONS.map((c) => {
-          const on = taste.companion === c.id;
+          const on = taste.companionType === c.id;
+          const panel = sub(c.id);
           return (
-            <button
+            <div
               key={c.id}
-              onClick={() => onPick(c.id)}
-              aria-pressed={on}
-              className={cn(
-                "relative flex min-h-[124px] flex-col items-start rounded-2xl border-2 p-4 text-left transition active:scale-[0.98]",
-                on ? "border-primary bg-primary-soft" : "border-gray-100 bg-gray-50",
-              )}
+              className={cn("overflow-hidden rounded-2xl border-2 transition-colors", on ? "border-primary bg-primary-soft" : "border-gray-100 bg-gray-50")}
             >
-              {on && (
-                <span className="absolute top-3 right-3 flex h-6 w-6 items-center justify-center rounded-full bg-primary text-white">
-                  <Check size={14} strokeWidth={3} />
+              <button onClick={() => onPick(c.id)} aria-pressed={on} aria-expanded={panel ? on : undefined} className="flex w-full items-center gap-4 p-4 text-left">
+                <span className="text-4xl">{c.emoji}</span>
+                <span className="flex-1">
+                  <span className={cn("block text-[16px] font-bold", on && "text-primary")}>{c.label}</span>
+                  <span className="mt-0.5 block text-xs text-gray-500">{c.desc}</span>
                 </span>
+                <span
+                  className={cn(
+                    "flex h-6 w-6 shrink-0 items-center justify-center rounded-full border-2",
+                    on ? "border-primary bg-primary text-white" : "border-gray-300 bg-white",
+                  )}
+                >
+                  {on && <Check size={14} strokeWidth={3} />}
+                </span>
+              </button>
+              {panel && (
+                <div className={cn("grid transition-[grid-template-rows] duration-300 ease-out", on ? "grid-rows-[1fr]" : "grid-rows-[0fr]")}>
+                  <div className="min-h-0 overflow-hidden">
+                    <div className="px-4 pb-4">{panel}</div>
+                  </div>
+                </div>
               )}
-              <span className="text-4xl">{c.emoji}</span>
-              <span className={cn("mt-auto pt-3 text-[16px] font-bold", on && "text-primary")}>{c.label}</span>
-              <span className="mt-0.5 text-xs text-gray-500">{c.desc}</span>
-            </button>
+            </div>
           );
         })}
       </div>
-      {taste.companion === "etc" && (
-        <label className="mt-5 block">
-          <span className="mb-2 block text-sm font-semibold">누구와 가나요? (선택)</span>
-          <input
-            value={taste.companionNote ?? ""}
-            maxLength={20}
-            onChange={(e) => onNote(e.target.value)}
-            placeholder="예: 회사 동료, 아이와, 소개팅"
-            className="h-12 w-full rounded-xl bg-gray-100 px-4 text-[15px] outline-none focus:ring-2 focus:ring-primary"
-            autoFocus
-          />
-        </label>
-      )}
     </>
   );
 }
@@ -721,9 +824,12 @@ function IdentityStep({
 }) {
   const [tab, setTab] = useState<Tab>(d.avatarKind);
   const count = graphemes(d.name.trim());
-  const placeholder = { solo: "예: 혼자만의 시간", couple: "예: 연인이랑 💘", friends: "예: 친구들이랑", parents: "예: 부모님과", pet: "예: 댕댕이랑 산책", etc: "예: 회사 동료와" }[
-    d.taste.companion ?? "etc"
-  ];
+  const aiPicked = d.avatarKind === "ai" ? d.aiResults.find((r) => r.url === d.aiSelected) : undefined;
+  const placeholder =
+    aiPicked?.title ??
+    { solo: "예: 혼자만의 시간", couple: "예: 연인이랑 💘", friends: "예: 친구들이랑", family: "예: 우리 가족 나들이", pet: "예: 반려동물과 산책", etc: "예: 회사 동료와" }[
+      d.taste.companionType ?? "etc"
+    ];
 
   return (
     <>
@@ -732,6 +838,16 @@ function IdentityStep({
       <div className="mt-6 flex justify-center">
         <ProfileAvatar emoji={emoji} url={avatarUrl} className="h-28 w-28 bg-primary-soft text-6xl ring-4 ring-white shadow-lg" alt="프로필 사진 미리보기" />
       </div>
+      {aiPicked?.title && (
+        <div className="mt-3 flex flex-col items-center gap-1.5">
+          <span className="animate-pop-in rounded-full bg-primary px-3 py-1 text-xs font-bold text-white shadow-sm">✨ {aiPicked.title}</span>
+          {d.name.trim() !== aiPicked.title && (
+            <button onClick={() => patch({ name: aiPicked.title! })} className="text-xs text-gray-500 underline">
+              이 칭호를 프로필 이름으로 쓰기
+            </button>
+          )}
+        </div>
+      )}
 
       <label className="mt-6 block">
         <span className="mb-2 flex items-end justify-between text-sm font-semibold">
@@ -855,7 +971,7 @@ function PhotoTab({ draft: d, patch, toast }: { draft: Draft; patch: (p: Partial
   );
 }
 
-const AI_MESSAGES = ["취향 키워드를 섞는 중…", "귀여운 3D 캐릭터를 그리는 중…", "색감을 맞추는 중…", "마무리 손질 중…"];
+const AI_MESSAGES = ["취향에 딱 맞는 동물을 고르는 중…", "크루 멤버를 모으는 중…", "점토로 빚는 중…", "칭호를 짓는 중…"];
 
 function AiTab({ draft: d, patch, toast }: { draft: Draft; patch: (p: Partial<Draft>) => void; toast: (m: string) => void }) {
   const [status, setStatus] = useState<{ enabled: boolean; used: number; limit: number; reason?: string } | null>(null);
@@ -881,7 +997,7 @@ function AiTab({ draft: d, patch, toast }: { draft: Draft; patch: (p: Partial<Dr
   const keywords = useMemo(
     () =>
       tasteChipIds(d.taste)
-        .filter((id) => /^(with|sw:mood|sw:cafe|sw:finish|like|hobby)/.test(id))
+        .filter((id) => /^(with|sw:mood|sw:pace|sw:cafe|like|hobby|move)/.test(id))
         .slice(0, 6)
         .map((id) => chipOf(id))
         .filter((c): c is { emoji: string; label: string } => !!c),
@@ -894,14 +1010,20 @@ function AiTab({ draft: d, patch, toast }: { draft: Draft; patch: (p: Partial<Dr
     setLoading(true);
     setMsg(0);
     try {
-      const r = await api<{ url?: string; dataUrl?: string; used: number; limit: number }>("/api/generate-avatar", "POST", {
-        avatarKey: d.avatarKey,
-        taste: d.taste,
-      });
+      const r = await api<{ url?: string; dataUrl?: string; animal?: string; title?: string; used: number; limit: number }>(
+        "/api/generate-avatar",
+        "POST",
+        {
+          avatarKey: d.avatarKey,
+          taste: d.taste,
+          // 이미 만든 동물은 빼고 → 다시 만들면 무조건 다른 동물
+          excludeAnimals: d.aiResults.map((x) => x.animal).filter(Boolean),
+        },
+      );
       const url = r.url ?? (r.dataUrl ? await tinyDataUrl(r.dataUrl) : undefined);
       if (!url) throw new Error("그림을 받지 못했어요");
       setStatus((s) => (s ? { ...s, used: r.used, limit: r.limit } : s));
-      patch({ aiUrls: [...d.aiUrls, url], aiSelected: url, avatarKind: "ai" });
+      patch({ aiResults: [...d.aiResults, { url, animal: r.animal, title: r.title }], aiSelected: url, avatarKind: "ai" });
     } catch (e) {
       toast(e instanceof Error ? e.message : "AI 아바타를 만들지 못했어요");
       // 횟수 다시 확인
@@ -936,8 +1058,8 @@ function AiTab({ draft: d, patch, toast }: { draft: Draft; patch: (p: Partial<Dr
         </div>
       ) : (
         <>
-          <p className="text-sm font-bold">내 취향으로 만드는 3D 아바타</p>
-          <p className="mt-1 text-xs text-gray-500">앞에서 고른 취향 키워드를 섞어서 귀여운 캐릭터를 그려 드려요</p>
+          <p className="text-sm font-bold">내 취향으로 만드는 &apos;동물 크루&apos; 아바타</p>
+          <p className="mt-1 text-xs text-gray-500">함께 가는 사람과 취향을 섞어서 귀여운 3D 동물 크루와 한 줄 칭호를 만들어 드려요</p>
           {keywords.length > 0 && (
             <div className="mt-3 flex flex-wrap gap-1.5">
               {keywords.map((k) => (
@@ -948,21 +1070,24 @@ function AiTab({ draft: d, patch, toast }: { draft: Draft; patch: (p: Partial<Dr
             </div>
           )}
 
-          {d.aiUrls.length > 0 && (
-            <div className="mt-4 flex gap-3">
-              {d.aiUrls.map((u, i) => (
-                <button
-                  key={i}
-                  onClick={() => patch({ aiSelected: u, avatarKind: "ai" })}
-                  aria-pressed={d.avatarKind === "ai" && d.aiSelected === u}
-                  className={cn(
-                    "rounded-full p-0.5",
-                    d.avatarKind === "ai" && d.aiSelected === u ? "ring-2 ring-primary" : "ring-1 ring-gray-200",
-                  )}
-                >
-                  <ProfileAvatar emoji="" url={u} className="h-16 w-16" />
-                </button>
-              ))}
+          {d.aiResults.length > 0 && (
+            <div className="mt-4 flex gap-4">
+              {d.aiResults.map((r, i) => {
+                const on = d.avatarKind === "ai" && d.aiSelected === r.url;
+                return (
+                  <button
+                    key={i}
+                    onClick={() => patch({ aiSelected: r.url, avatarKind: "ai" })}
+                    aria-pressed={on}
+                    className="flex w-20 flex-col items-center gap-1"
+                  >
+                    <span className={cn("rounded-full p-0.5", on ? "ring-2 ring-primary" : "ring-1 ring-gray-200")}>
+                      <ProfileAvatar emoji="" url={r.url} className="h-16 w-16" />
+                    </span>
+                    {r.animal && <span className={cn("text-[11px] font-semibold", on ? "text-primary" : "text-gray-500")}>{r.animal}</span>}
+                  </button>
+                );
+              })}
             </div>
           )}
 
@@ -974,7 +1099,7 @@ function AiTab({ draft: d, patch, toast }: { draft: Draft; patch: (p: Partial<Dr
                 className="mt-4 flex h-12 w-full items-center justify-center gap-1.5 rounded-xl bg-primary font-bold text-white disabled:bg-gray-200 disabled:text-gray-400"
               >
                 <Sparkles size={18} />
-                {left <= 0 ? "이 프로필은 다 만들었어요" : d.aiUrls.length ? "한 번 더 만들기" : "AI 취향 아바타 만들기"}
+                {left <= 0 ? "이 프로필은 다 만들었어요" : d.aiResults.length ? "다른 동물로 다시 만들기" : "AI 동물 크루 아바타 만들기"}
               </button>
               <p className="mt-2 text-center text-xs text-gray-400">
                 프로필마다 {status.limit}번까지 · 남은 횟수 {left}번

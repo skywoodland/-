@@ -17,7 +17,7 @@ export const PATCH = withUser<Ctx>(async (user, { params }, req) => {
   const prisma = db();
   const own = await prisma.profile.findFirst({ where: { id, userId: user.id } });
   if (!own) return jsonError(404, "프로필을 찾을 수 없어요");
-  const p = await prisma.profile.update({ where: { id }, data: { ...input, tasteCards: { ...input.tasteCards } } });
+  const p = await prisma.profile.update({ where: { id }, data: { ...input, tasteCards: JSON.parse(JSON.stringify(input.tasteCards)) } });
   return NextResponse.json({ profile: toProfile(p) });
 });
 

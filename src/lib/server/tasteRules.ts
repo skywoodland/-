@@ -10,6 +10,8 @@ import {
   SWIPE_CARDS,
   TRANSPORTS,
   WAITING_OPTIONS,
+  companionSummary,
+  groupSize,
   labelOf,
   type TasteDetail,
   type Transport,
@@ -28,6 +30,12 @@ const HOP: Record<Transport, string> = {
   transit: "대중교통 25분 이내",
   car: "차로 20분 이내 (주차 가능한 곳 우선)",
 };
+
+/** 어르신(할머니·할아버지, 예전 '부모님과')과 함께인지 */
+export function hasElders(t: TasteDetail) {
+  const m = t.companionDetails?.members ?? [];
+  return m.includes("할머니") || m.includes("할아버지");
+}
 
 export const radiusOf = (t?: TasteDetail) => RADIUS[t?.transport ?? "transit"];
 export const travelMinOf = (t?: TasteDetail) => TRAVEL_MIN[t?.transport ?? "transit"];
@@ -105,7 +113,7 @@ export function tasteQueries(region: string, t: TasteDetail, timeSlot: string): 
   const foods = t.likeFoods.slice(0, 2).map((f) => FOOD_WORD[f]).filter(Boolean);
   if (foods.length) foods.forEach((w) => qs.push({ label: "음식", keyword: `${region} ${pet}${w} ${w === "분식" ? "맛집" : suffix}` }));
   else if (t.avoidFoods.includes("meat")) qs.push({ label: "음식", keyword: `${region} ${pet}비건 채식` });
-  else if (t.companion === "parents") qs.push({ label: "음식", keyword: `${region} ${pet}한정식` });
+  else if (hasElders(t)) qs.push({ label: "음식", keyword: `${region} ${pet}한정식` });
   else qs.push({ label: "음식", keyword: `${region} ${pet}${t.swipes.meal === "A" ? "노포 맛집" : t.swipes.meal === "B" ? "분위기 좋은 레스토랑" : "맛집"}` });
 
   // 카페
@@ -115,14 +123,15 @@ export function tasteQueries(region: string, t: TasteDetail, timeSlot: string): 
   // 놀거리: 고른 취미 중 최대 2개 (여러 개면 매번 조금씩 다르게)
   const hobbies = [...t.hobbies].sort(() => Math.random() - 0.5).slice(0, 2);
   if (hobbies.length) hobbies.forEach((h) => qs.push({ label: "놀거리", keyword: `${region} ${HOBBY_WORD[h]}` }));
-  else if (pet) qs.push({ label: "놀거리", keyword: `${region} 반려견 동반 가볼만한곳` });
+  else if (pet) qs.push({ label: "놀거리", keyword: `${region} 반려동물 동반 가볼만한곳` });
   else {
     const play = t.swipes.play === "A" ? "소품샵" : t.swipes.play === "B" ? "체험 공방" : t.swipes.mood === "A" ? "핫플" : "가볼만한곳";
     qs.push({ label: "놀거리", keyword: `${region} ${play}` });
   }
 
   // 마무리 술: '술 없이'면 검색 안 함
-  const wantsDrink = t.swipes.finish === "A" || (t.swipes.finish !== "B" && (timeSlot === "저녁" || timeSlot === "하루 종일"));
+  const withKid = t.companionDetails?.members?.includes("아이");
+  const wantsDrink = !withKid && (t.swipes.finish === "A" || (t.swipes.finish !== "B" && (timeSlot === "저녁" || timeSlot === "하루 종일")));
   if (wantsDrink) qs.push({ label: "술집", keyword: `${region} ${t.swipes.mood === "A" ? "칵테일바" : "와인바"}` });
   return qs;
 }
@@ -133,11 +142,19 @@ export function tasteQueries(region: string, t: TasteDetail, timeSlot: string): 
 export function tastePromptLines(t: TasteDetail): { must: string[]; prefer: string[] } {
   const must: string[] = [];
   const prefer: string[] = [];
-  const comp = COMPANIONS.find((c) => c.id === t.companion);
+  const comp = COMPANIONS.find((c) => c.id === t.companionType);
   if (comp) {
-    const who = comp.id === "etc" ? (t.companionNote ? `직접 설정: ${t.companionNote}` : "기타") : `${comp.label} (${comp.desc})`;
-    prefer.push(`함께 가는 사람: ${who}`);
-    if (comp.id === "parents") prefer.push("부모님과: 오래 걷거나 계단 많은 곳은 피하고, 앉아서 쉴 수 있는 편한 곳 위주");
+    const size = groupSize(t);
+    prefer.push(`함께 가는 사람: ${companionSummary(t)} (${comp.desc}) · 총 ${size}명${t.companionType === "pet" ? " + 반려동물" : ""}`);
+    const members = t.companionDetails?.members ?? [];
+    if (hasElders(t)) {
+      must.push(
+        `어르신(${members.filter((m) => m === "할머니" || m === "할아버지").join("·") || "부모님"}) 동반: 계단이 적고 엘리베이터·평지로 다닐 수 있으며 앉아서 쉴 수 있는 편한 곳 위주로, 오래 걷는 동선은 피해`,
+      );
+    }
+    if (members.includes("아이")) must.push("아이 동반: 넓고 안전한 공간, 유아 의자·키즈 메뉴가 있을 법한 곳 위주로, 시끄러운 술집이나 좁은 바 좌석은 피해");
+    if (size >= 4) must.push(`${size >= 5 ? "5" : "4"}명 이상 단체: 단체석·넓은 테이블이 있거나 예약 가능한 매장 위주로, 좌석이 몇 개 없는 작은 가게는 피해`);
+    if (t.companionType === "pet" && t.companionDetails?.petMode === "group_pet") prefer.push("여럿이 반려동물과 함께: 야외 테라스·넓은 공간 위주");
   }
   for (const c of SWIPE_CARDS) {
     const a = t.swipes[c.key];
@@ -154,7 +171,7 @@ export function tastePromptLines(t: TasteDetail): { must: string[]; prefer: stri
   }
   if (t.swipes.finish === "B") must.push("술 없이 마무리: 술집·바·주점은 넣지 마");
   if (t.pet === "required") {
-    must.push("반려동물 동반 필수: 반려견과 함께 들어갈 수 있는 곳(애견동반 표시, 야외 테라스, 공원) 위주로 고르고, tip에 '반려동물 동반 가능 여부를 방문 전 확인하세요'를 넣어");
+    must.push("반려동물 동반 필수: 반려동물과 함께 들어갈 수 있는 곳(애견·반려동물 동반 표시, 야외 테라스, 공원) 위주로 고르고, tip에 '반려동물 동반 가능 여부를 방문 전 확인하세요'를 넣어");
   }
   const tr = TRANSPORTS.find((x) => x.id === t.transport);
   if (tr) must.push(`이동 수단: ${tr.label} → 연달아 가는 두 장소는 ${HOP[tr.id]}로, 주소가 가까운 순서로 이어`);
