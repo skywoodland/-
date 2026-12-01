@@ -1,5 +1,5 @@
 /**
- * AI 취향 아바타 (OpenAI 이미지 생성 API). 서버 전용.
+ * AI 취향 아바타 (Gemini 이미지 → OpenAI 이미지 순, 키가 있는 것만). 서버 전용.
  * 프롬프트는 고른 취향 id로만 만들어요 (직접 입력한 글은 넣지 않아요).
  */
 import type { TasteDetail } from "@/lib/taste";
@@ -7,7 +7,15 @@ import type { TasteDetail } from "@/lib/taste";
 export const AVATAR_PER_PROFILE = 2;
 export const AVATAR_PER_DAY = Number(process.env.AVATAR_DAILY_LIMIT) || 6;
 
-export const avatarEnabled = () => !!process.env.OPENAI_API_KEY;
+type ImageProvider = "gemini" | "openai";
+
+/** 그림을 만들 AI 순서: 기본 Gemini → OpenAI (키가 있는 것만). AVATAR_PROVIDER=openai 로 앞 순서를 바꿀 수 있어요 */
+export function avatarProviders(): ImageProvider[] {
+  const order: ImageProvider[] = process.env.AVATAR_PROVIDER?.toLowerCase() === "openai" ? ["openai", "gemini"] : ["gemini", "openai"];
+  return order.filter((p) => !!process.env[p === "gemini" ? "GEMINI_API_KEY" : "OPENAI_API_KEY"]);
+}
+
+export const avatarEnabled = () => avatarProviders().length > 0;
 
 const COMPANION: Record<string, string> = {
   solo: "enjoying a peaceful day alone, wearing cozy headphones",
@@ -71,8 +79,109 @@ export class AvatarError extends Error {
   }
 }
 
-/** OpenAI 이미지 생성 → 이미지 바이트 */
-export async function generateAvatarImage(prompt: string): Promise<{ bytes: Uint8Array; contentType: string }> {
+type Img = { bytes: Uint8Array; contentType: string };
+
+/** 키가 있는 AI로 차례대로 시도 (앞의 AI가 실패하면 다음 AI) */
+export async function generateAvatarImage(prompt: string): Promise<Img> {
+  const providers = avatarProviders();
+  let last: unknown = null;
+  for (const p of providers) {
+    try {
+      return p === "gemini" ? await geminiImage(prompt) : await openaiImage(prompt);
+    } catch (e) {
+      console.error(`[generate-avatar] ${p} 실패`, e instanceof Error ? e.message : e);
+      last = e;
+    }
+  }
+  throw last instanceof AvatarError ? last : new AvatarError("AI 아바타를 만들지 못했어요");
+}
+
+/* ------------------------------ Gemini ------------------------------ */
+
+const GEMINI_IMAGE_DEFAULT = "gemini-2.5-flash-image";
+let geminiImageModel: string | null = null;
+
+/** 기본 모델이 없어졌으면 모델 목록에서 그림을 만드는 flash 모델을 찾아요 */
+async function findGeminiImageModel(base: string, exclude: string[]): Promise<string | null> {
+  try {
+    const res = await fetch(`${base}/v1beta/models?pageSize=200`, {
+      headers: { "x-goog-api-key": process.env.GEMINI_API_KEY! },
+      signal: AbortSignal.timeout(8000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as { models?: { name: string; supportedGenerationMethods?: string[] }[] };
+    const names = (json.models ?? [])
+      .filter((m) => m.supportedGenerationMethods?.includes("generateContent"))
+      .map((m) => m.name.replace(/^models\//, ""))
+      .filter((n) => /^gemini-[\d.]+-flash.*image/.test(n) && !exclude.includes(n));
+    const ver = (n: string) => Number(n.match(/gemini-([\d.]+)/)?.[1].split(".").slice(0, 2).join(".") ?? 0);
+    names.sort((a, b) => ver(b) - ver(a) || Number(a.includes("preview")) - Number(b.includes("preview")));
+    return names[0] ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function geminiImage(prompt: string): Promise<Img> {
+  const base = process.env.GEMINI_BASE_URL || "https://generativelanguage.googleapis.com";
+  let model = geminiImageModel || process.env.GEMINI_IMAGE_MODEL || GEMINI_IMAGE_DEFAULT;
+  const tried: string[] = [];
+  for (let attempt = 0; attempt < 2; attempt++) {
+    tried.push(model);
+    let res: Response;
+    try {
+      res = await fetch(`${base}/v1beta/models/${model}:generateContent`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "x-goog-api-key": process.env.GEMINI_API_KEY! },
+        body: JSON.stringify({
+          contents: [{ role: "user", parts: [{ text: prompt }] }],
+          generationConfig: { responseModalities: ["IMAGE"], imageConfig: { aspectRatio: "1:1" } },
+        }),
+        signal: AbortSignal.timeout(55000),
+      });
+    } catch (e) {
+      const timeout = e instanceof Error && e.name === "TimeoutError";
+      throw new AvatarError(timeout ? "AI 그림이 너무 오래 걸려서 멈췄어요. 잠시 뒤 다시 시도해 주세요" : "Gemini에 연결하지 못했어요", 504);
+    }
+    if (res.ok) {
+      type Part = { inlineData?: { mimeType?: string; data?: string }; inline_data?: { mime_type?: string; data?: string } };
+      const json = (await res.json()) as { candidates?: { content?: { parts?: Part[] } }[] };
+      const part = json.candidates?.[0]?.content?.parts?.find((p) => p.inlineData?.data || p.inline_data?.data);
+      const data = part?.inlineData?.data ?? part?.inline_data?.data;
+      if (!data) throw new AvatarError("이 취향 조합으로는 그림을 만들지 못했어요. 다시 시도해 주세요", 502);
+      geminiImageModel = model;
+      return { bytes: Buffer.from(data, "base64"), contentType: part?.inlineData?.mimeType ?? part?.inline_data?.mime_type ?? "image/png" };
+    }
+    const text = await res.text().catch(() => "");
+    let msg = text.slice(0, 200);
+    try {
+      msg = JSON.parse(text)?.error?.message ?? msg;
+    } catch {}
+    console.error(`[generate-avatar] Gemini ${res.status} (${model}): ${msg}`);
+    if (res.status === 404) {
+      const next = await findGeminiImageModel(base, tried);
+      if (next) {
+        model = next;
+        continue;
+      }
+    }
+    if (res.status === 400 && /api key/i.test(msg)) throw new AvatarError("GEMINI_API_KEY가 올바르지 않아요", 500);
+    if (res.status === 429) {
+      throw new AvatarError(
+        /limit: 0|free/i.test(msg)
+          ? "Gemini 그림 모델은 무료 사용량이 없어요. GEMINI_API_KEY를 만든 Google 프로젝트에 결제 계정을 연결해 주세요"
+          : "Gemini 그림 사용량이 잠시 꽉 찼어요. 잠시 뒤 다시 시도해 주세요",
+        429,
+      );
+    }
+    throw new AvatarError(`AI 아바타를 만들지 못했어요 (Gemini ${res.status}: ${msg})`);
+  }
+  throw new AvatarError("Gemini에서 그림을 만드는 모델을 찾지 못했어요. GEMINI_IMAGE_MODEL을 지정해 주세요", 500);
+}
+
+/* ------------------------------ OpenAI ------------------------------ */
+
+async function openaiImage(prompt: string): Promise<Img> {
   const base = process.env.OPENAI_BASE_URL || "https://api.openai.com";
   const preferred = process.env.OPENAI_IMAGE_MODEL || "gpt-image-1-mini";
   const models = [...new Set([preferred, "gpt-image-1"])];

@@ -48,7 +48,7 @@ export const GET = withUser(async (user, _ctx, req) => {
  */
 export const POST = withUser(async (user, _ctx, req) => {
   if (!avatarEnabled()) {
-    return jsonError(500, "AI 아바타는 아직 준비 중이에요 (서버에 OPENAI_API_KEY가 설정되지 않았어요)", "MISSING_KEYS");
+    return jsonError(500, "AI 아바타는 아직 준비 중이에요 (서버에 GEMINI_API_KEY나 OPENAI_API_KEY가 설정되지 않았어요)", "MISSING_KEYS");
   }
   const b = await readJson(req, 16 * 1024);
   if (!b || !validKey(b.avatarKey)) return jsonError(400, "요청 형식이 올바르지 않아요");
