@@ -23,6 +23,8 @@ export interface Place {
   spotTags: PhotoTag[];
   /** 2단계: 카카오 로컬 API에서 가져온 실제 장소 정보 */
   real?: boolean;
+  /** 장소 역할 (식사·카페·놀거리) — 예비안을 같은 역할로 찾을 때 씀 */
+  kind?: "food" | "cafe" | "play";
   address?: string;
   phone?: string;
   /** 경도(x), 위도(y) */
@@ -124,6 +126,29 @@ export interface EditorStop {
   selected: number;
   duration: number; // 분
   fixed?: boolean; // 필수 방문 장소
+  /** 예비안 B~E를 아직 찾지 않음 (코스를 먼저 보여 주고 백그라운드에서 찾아요) */
+  altsPending?: boolean;
+}
+
+/** POST /api/alternatives 요청: 예비안을 찾을 장소들 */
+export interface AlternativesRequest {
+  profileId?: string;
+  day: string;
+  /** 코스에 이미 들어간 장소 id (예비안에서 제외) */
+  excludeIds: string[];
+  stops: {
+    key: string;
+    /** 지금 A안 */
+    place: Pick<Place, "id" | "name" | "category" | "kind" | "x" | "y">;
+    /** 그 장소 머무는 시간 (자정부터 분) — 영업시간 확인용 */
+    start: number;
+    end: number;
+  }[];
+}
+
+/** POST /api/alternatives 응답: stop key → 예비안(최대 4곳) */
+export interface AlternativesResponse {
+  alternatives: Record<string, Place[]>;
 }
 
 export interface MyCourse {

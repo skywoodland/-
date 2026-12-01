@@ -61,16 +61,17 @@ function toPlace(d: KakaoDoc): KakaoPlace {
   };
 }
 
-async function keyword(
+export async function keyword(
   key: string,
   query: string,
-  opts: { size?: number; page?: number; x?: number; y?: number; radius?: number } = {},
+  opts: { size?: number; page?: number; x?: number; y?: number; radius?: number; sort?: "accuracy" | "distance" } = {},
 ): Promise<KakaoPlace[]> {
   const params = new URLSearchParams({ query, size: String(opts.size ?? 15), page: String(opts.page ?? 1) });
   if (opts.x && opts.y) {
     params.set("x", String(opts.x));
     params.set("y", String(opts.y));
     params.set("radius", String(opts.radius ?? 3000));
+    if (opts.sort) params.set("sort", opts.sort);
   }
   let res: Response;
   try {
@@ -179,14 +180,24 @@ export async function collectPlaces(input: {
   // 1) 필수 방문 장소
   const fixed: KakaoPlace[] = [];
   const unresolvedMustVisit: string[] = [];
-  for (const name of input.mustVisit) {
-    const hit = (await keyword(key, `${region} ${name}`, { size: 1 }))[0] ?? (await keyword(key, name, { size: 1 }))[0];
+  // 필수 장소들과 지역 중심을 동시에 검색 (결과 순서는 입력 순서 그대로)
+  const [hits, regionCenter] = await Promise.all([
+    Promise.all(
+      input.mustVisit.map(
+        async (name) =>
+          (await keyword(key, `${region} ${name}`, { size: 1 }))[0] ?? (await keyword(key, name, { size: 1 }))[0],
+      ),
+    ),
+    input.mustVisit.length ? Promise.resolve(undefined) : keyword(key, region, { size: 1 }).then((r) => r[0]),
+  ]);
+  input.mustVisit.forEach((name, i) => {
+    const hit = hits[i];
     if (hit && !fixed.some((f) => f.id === hit.id)) fixed.push(hit);
     else if (!hit) unresolvedMustVisit.push(name);
-  }
+  });
 
   // 지역 중심 (필수 장소가 있으면 그 근처)
-  const center = fixed[0] ?? (await keyword(key, region, { size: 1 }))[0];
+  const center = fixed[0] ?? regionCenter ?? (await keyword(key, region, { size: 1 }))[0];
   // 이동 수단에 따라 반경 조절 (도보 1.5km · 자전거 3km · 대중교통 4km · 자가용 8km)
   const near = center ? { x: center.x, y: center.y, radius: radiusOf(input.taste) } : {};
 

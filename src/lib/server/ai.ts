@@ -1,5 +1,5 @@
 /**
- * LLM 호출 (기본 Gemini → Groq → OpenAI 순, 키가 있는 것만). 서버 전용.
+ * LLM 호출 (기본 OpenAI → Gemini → Groq 순, 키가 있는 것만). 서버 전용.
  * 실제 매장 목록(카카오 로컬 결과)만 넘기고, 반드시 JSON으로 받습니다.
  */
 import type { GenerateCourseRequest } from "@/lib/types";
@@ -13,8 +13,6 @@ export interface AiStop {
   fixed: boolean;
   /** 추천 방문 시간대 "HH:MM-HH:MM" (24시간제) */
   recommendedTime: string;
-  /** 예비안 B~E 의 카카오 id 4개 */
-  alternatives: string[];
 }
 export interface AiSummary {
   id: string;
@@ -39,14 +37,31 @@ async function apiErrorText(res: Response) {
   }
 }
 
-async function post(url: string, init: RequestInit, label: string): Promise<Response> {
+/** AI 한 번 호출의 최대 대기 시간 (남은 시간이 더 짧으면 그만큼만 기다려요) */
+const CALL_TIMEOUT_MS = 40000;
+
+/**
+ * deadline(ms 시각)까지 남은 시간 안에서만 기다립니다.
+ * 서버 함수 제한(60초)에 걸려 통째로 끊기기 전에 우리 쪽에서 먼저 끝내고 "다시 시도"를 알리기 위해서예요.
+ */
+async function post(url: string, init: RequestInit, label: string, deadline: number): Promise<Response> {
+  const left = Math.min(CALL_TIMEOUT_MS, deadline - Date.now());
+  if (left < 3000) {
+    throw new CourseGenError("AI_BUSY", `${label}를 기다릴 시간이 남지 않았어요`, 503);
+  }
   try {
-    return await fetch(url, { ...init, signal: AbortSignal.timeout(50000) });
+    return await fetch(url, { ...init, signal: AbortSignal.timeout(left) });
   } catch (e) {
     const timeout = e instanceof Error && e.name === "TimeoutError";
-    throw new CourseGenError("AI_API", timeout ? `${label} 응답이 50초 안에 오지 않았어요` : `${label}에 연결하지 못했어요`, 504, String(e));
+    if (timeout) {
+      // 시간 초과는 붐빈 것과 같게 다뤄요 → 다음 AI로 넘어가거나, 화면이 잠시 뒤 다시 요청
+      throw new CourseGenError("AI_BUSY", `${label} 응답이 ${Math.round(left / 1000)}초 안에 오지 않았어요`, 503, String(e));
+    }
+    throw new CourseGenError("AI_API", `${label}에 연결하지 못했어요`, 504, String(e));
   }
 }
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 export type AiProviderName = "gemini" | "groq" | "openai";
 
@@ -57,12 +72,12 @@ const PROVIDER_KEYS: Record<AiProviderName, string> = {
 };
 
 /**
- * 키가 있는 AI를 시도 순서대로. 기본 Gemini → Groq → OpenAI,
+ * 키가 있는 AI를 시도 순서대로. 기본 OpenAI → Gemini → Groq,
  * AI_PROVIDER=groq 처럼 지정하면 그 AI를 맨 앞으로 올립니다.
- * 앞의 AI가 붐비면(AI_BUSY) 다음 AI로 넘어갑니다.
+ * 앞의 AI가 붐비거나 시간 안에 답하지 않으면(AI_BUSY) 다음 AI로 넘어갑니다.
  */
 export function aiProviders(): AiProviderName[] {
-  const order: AiProviderName[] = ["gemini", "groq", "openai"];
+  const order: AiProviderName[] = ["openai", "gemini", "groq"];
   const forced = process.env.AI_PROVIDER?.toLowerCase() as AiProviderName | undefined;
   if (forced && order.includes(forced)) order.sort((a, b) => (a === forced ? -1 : b === forced ? 1 : 0));
   return order.filter((p) => !!process.env[PROVIDER_KEYS[p]]);
@@ -121,12 +136,11 @@ ${candLines}
    필수 방문 장소는 fixed=true인 stop으로 넣고, 동선이 자연스러운 자리에 배치해.
    stops는 방문 순서대로 정렬하고, 주소가 가까운 곳끼리 이어서 이동을 짧게 해.
    점심(12~13시)·저녁(18~19시) 시간에는 음식점을 배치하고, 취향 카드·상세 취향에 맞는 곳을 우선해.
-   [상세 취향 — 반드시 지킬 것]이 있으면 A안과 예비안 모두 그 조건을 지켜.
+   [상세 취향 — 반드시 지킬 것]이 있으면 모든 장소가 그 조건을 지켜야 해. 같은 id는 한 번만.
 2. recommendedTime: 그 장소의 추천 방문 시간대를 "HH:MM-HH:MM"(24시간제)로. 장소 사이 이동 ${travel}분을 비워 두고, 한 곳에 30~180분.
 3. 요일: 영업시간 데이터는 없으니 ${req.day}요일에 흔히 쉬는 곳(예: 국공립 박물관·미술관 월요일 휴관)은 피하고, 애매하면 tip에 "방문 전 영업일을 확인하세요"를 넣어.
-4. alternatives: fixed=false인 stop마다 같은 역할(식사/카페/놀거리/술집)로 바꿔 갈 수 있는 예비안 B~E 4곳의 id. 반드시 리스트의 id 중에서만.
-   fixed=true인 stop은 빈 배열. A안과 모든 예비안을 통틀어 같은 id는 한 번만.
-5. summaries: stops와 alternatives에 쓴 모든 id마다 하나씩, 자연스러운 한국어 존댓말 한 문장씩.
+4. 예비안(다른 장소 후보)은 따로 찾으니 고르지 마.
+5. summaries: stops의 id마다 하나씩만. 자연스러운 한국어 존댓말 한 문장씩, 짧게.
    - menu: 대표 메뉴나 즐길 거리 (이름·카테고리로 추정하는 것이니 "~가 주력인 곳이에요"처럼 단정하지 말 것)
    - strength: 이 사용자 취향에 맞는 핵심 장점
    - tip: 방문 팁 (추천 시간, 웨이팅, 예약, 휴무 확인 등)
@@ -148,12 +162,11 @@ const JSON_SCHEMA = {
       items: {
         type: "object",
         additionalProperties: false,
-        required: ["id", "fixed", "recommendedTime", "alternatives"],
+        required: ["id", "fixed", "recommendedTime"],
         properties: {
           id: S("string"),
           fixed: S("boolean"),
           recommendedTime: S("string"),
-          alternatives: S("array", { items: S("string") }),
         },
       },
     }),
@@ -224,31 +237,62 @@ async function findGeminiModel(base: string, errorText: string, exclude: string[
   }
 }
 
-async function callGemini(prompt: string): Promise<string> {
+/**
+ * 코스 짜기는 깊게 생각할 일이 아니라서 '생각 단계'를 최소로 줄여 답을 빨리 받아요.
+ * 모델 세대마다 설정 이름이 달라요 (2.5: thinkingBudget, 3 이상: thinkingLevel).
+ */
+function geminiThinking(model: string): Record<string, unknown> | undefined {
+  if (/^gemini-2\.5-flash/.test(model)) return { thinkingBudget: 0 };
+  const major = Number(model.match(/^gemini-(\d+)/)?.[1] ?? 0);
+  if (major >= 3) return { thinkingLevel: "low" };
+  return undefined;
+}
+
+/** 이 모델이 생각 설정을 거부한 적 있으면 다시 넣지 않아요 */
+const geminiNoThinking = new Set<string>();
+
+async function callGemini(prompt: string, deadline: number): Promise<string> {
   const base = process.env.GEMINI_BASE_URL || "https://generativelanguage.googleapis.com";
   let model = geminiResolvedModel || process.env.GEMINI_MODEL || GEMINI_DEFAULT_MODEL;
-  const body = JSON.stringify({
-    systemInstruction: { parts: [{ text: SYSTEM }] },
-    contents: [{ role: "user", parts: [{ text: prompt }] }],
-    generationConfig: {
-      temperature: 0.6,
-      responseMimeType: "application/json",
-      responseSchema: toGeminiSchema(JSON_SCHEMA),
-    },
-  });
-  const send = (m: string) =>
-    post(`${base}/v1beta/models/${m}:generateContent`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json", "x-goog-api-key": process.env.GEMINI_API_KEY! },
-      body,
-    }, "Gemini API");
+  const bodyFor = (m: string) => {
+    const thinkingConfig = geminiNoThinking.has(m) ? undefined : geminiThinking(m);
+    return JSON.stringify({
+      systemInstruction: { parts: [{ text: SYSTEM }] },
+      contents: [{ role: "user", parts: [{ text: prompt }] }],
+      generationConfig: {
+        temperature: 0.6,
+        responseMimeType: "application/json",
+        responseSchema: toGeminiSchema(JSON_SCHEMA),
+        ...(thinkingConfig ? { thinkingConfig } : {}),
+      },
+    });
+  };
+  const send = async (m: string) => {
+    const req = () =>
+      post(`${base}/v1beta/models/${m}:generateContent`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "x-goog-api-key": process.env.GEMINI_API_KEY! },
+        body: bodyFor(m),
+      }, "Gemini API", deadline);
+    const r = await req();
+    // 생각 설정을 모르는 모델이면 설정을 빼고 한 번 더
+    if (r.status === 400 && !geminiNoThinking.has(m) && geminiThinking(m)) {
+      const err = await apiErrorText(r.clone());
+      if (/thinking/i.test(err)) {
+        console.warn(`[generate-course] Gemini '${m}'이(가) 생각 설정을 받지 않아 빼고 다시 보내요`);
+        geminiNoThinking.add(m);
+        return req();
+      }
+    }
+    return r;
+  };
 
   /** 일시적 과부하(503)·한도(429)·서버 오류(500)는 잠깐 쉬었다가 한 번 더 */
   const sendWithRetry = async (m: string) => {
     let r = await send(m);
     if (TRANSIENT.has(r.status)) {
       console.warn(`[generate-course] Gemini ${r.status} (${m}) → 2초 뒤 재시도`);
-      await new Promise((x) => setTimeout(x, 2000));
+      await sleep(2000);
       r = await send(m);
     }
     return r;
@@ -295,23 +339,36 @@ async function callGemini(prompt: string): Promise<string> {
   return text;
 }
 
-async function callOpenAI(prompt: string): Promise<string> {
+async function callOpenAI(prompt: string, deadline: number): Promise<string> {
   const base = process.env.OPENAI_BASE_URL || "https://api.openai.com";
   const model = process.env.OPENAI_MODEL || "gpt-4.1-mini";
-  const res = await post(`${base}/v1/chat/completions`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json", Authorization: `Bearer ${process.env.OPENAI_API_KEY}` },
-    body: JSON.stringify({
-      model,
-      temperature: 0.6,
-      messages: [
-        { role: "system", content: SYSTEM },
-        { role: "user", content: prompt },
-      ],
-      response_format: { type: "json_schema", json_schema: { name: "course", strict: true, schema: JSON_SCHEMA } },
-    }),
-  }, "OpenAI API");
+  // 추론 모델(o 시리즈·gpt-5 계열)은 temperature를 받지 않고, 생각을 최소로 줄여 빨리 답하게 해요
+  const reasoning = /^(o\d|gpt-5)/.test(model);
+  const send = () =>
+    post(`${base}/v1/chat/completions`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${process.env.OPENAI_API_KEY}` },
+      body: JSON.stringify({
+        model,
+        ...(reasoning ? { reasoning_effort: "low" } : { temperature: 0.6 }),
+        messages: [
+          { role: "system", content: SYSTEM },
+          { role: "user", content: prompt },
+        ],
+        response_format: { type: "json_schema", json_schema: { name: "course", strict: true, schema: JSON_SCHEMA } },
+      }),
+    }, "OpenAI API", deadline);
+  let res = await send();
+  if (TRANSIENT.has(res.status)) {
+    console.warn(`[generate-course] OpenAI ${res.status} (${model}) → 2초 뒤 재시도`);
+    await sleep(2000);
+    res = await send();
+  }
   if (!res.ok) {
+    if (TRANSIENT.has(res.status)) {
+      // 붐비면 다음 AI(Gemini → Groq)로 넘어가요
+      throw new CourseGenError("AI_BUSY", `OpenAI 서버가 붐비거나 사용량 한도에 걸렸어요 (${res.status}, 모델 ${model})`, 503);
+    }
     const hint = res.status === 401 ? " OPENAI_API_KEY가 올바른지 확인해 주세요." : "";
     throw new CourseGenError("AI_API", `OpenAI API 오류 (${res.status}): ${(await apiErrorText(res)).replace(/[.\s]+$/, "")}.${hint}`, 502);
   }
@@ -330,7 +387,7 @@ let groqResolvedModel: string | null = null;
 const JSON_SHAPE = `
 
 [출력 JSON 형식] 아래 모양의 JSON 객체 하나만 출력해.
-{"courseSummary":"...","stops":[{"id":"목록의 id","fixed":false,"recommendedTime":"HH:MM-HH:MM","alternatives":["id","id","id","id"]}],"summaries":[{"id":"목록의 id","menu":"...","strength":"...","tip":"..."}]}`;
+{"courseSummary":"...","stops":[{"id":"목록의 id","fixed":false,"recommendedTime":"HH:MM-HH:MM"}],"summaries":[{"id":"목록의 id","menu":"...","strength":"...","tip":"..."}]}`;
 
 /** 모델이 없어졌을 때 Groq 모델 목록에서 대신 쓸 큰 대화 모델 찾기 */
 async function findGroqModel(base: string, exclude: string[]): Promise<string | null> {
@@ -354,7 +411,7 @@ async function findGroqModel(base: string, exclude: string[]): Promise<string | 
   }
 }
 
-async function callGroq(prompt: string): Promise<string> {
+async function callGroq(prompt: string, deadline: number): Promise<string> {
   const base = process.env.GROQ_BASE_URL || "https://api.groq.com";
   let model = groqResolvedModel || process.env.GROQ_MODEL || GROQ_DEFAULT_MODEL;
   const send = (m: string) => {
@@ -374,14 +431,14 @@ async function callGroq(prompt: string): Promise<string> {
           ? { type: "json_schema", json_schema: { name: "course", strict: true, schema: JSON_SCHEMA } }
           : { type: "json_object" },
       }),
-    }, "Groq API");
+    }, "Groq API", deadline);
   };
 
   const tried = [model];
   let res = await send(model);
   if (TRANSIENT.has(res.status)) {
     console.warn(`[generate-course] Groq ${res.status} (${model}) → 2초 뒤 재시도`);
-    await new Promise((x) => setTimeout(x, 2000));
+    await sleep(2000);
     res = await send(model);
   }
   // 모델이 종료됐거나(404/model_decommissioned) 이 모델이 스키마를 못 받으면 다른 모델로
@@ -428,33 +485,39 @@ function parse(text: string): AiCourse {
   return { courseSummary: String(d.courseSummary ?? ""), stops: d.stops, summaries: d.summaries };
 }
 
-const CALLERS: Record<AiProviderName, (prompt: string) => Promise<string>> = {
+const CALLERS: Record<AiProviderName, (prompt: string, deadline: number) => Promise<string>> = {
   gemini: callGemini,
   groq: callGroq,
   openai: callOpenAI,
 };
 const LABEL: Record<AiProviderName, string> = { gemini: "Gemini", groq: "Groq", openai: "OpenAI" };
 
-export async function askCourse(prompt: string): Promise<AiCourse> {
+/**
+ * @param deadline 이 시각(ms)까지 답을 못 받으면 AI_BUSY로 끝내요 (화면이 잠시 뒤 다시 요청)
+ */
+export async function askCourse(prompt: string, deadline: number): Promise<AiCourse> {
   const providers = aiProviders();
   if (!providers.length) {
-    throw new CourseGenError("MISSING_KEYS", "GEMINI_API_KEY, GROQ_API_KEY, OPENAI_API_KEY 중 하나가 필요해요", 500);
+    throw new CourseGenError("MISSING_KEYS", "OPENAI_API_KEY, GEMINI_API_KEY, GROQ_API_KEY 중 하나가 필요해요", 500);
   }
   const busy: string[] = [];
   for (let i = 0; i < providers.length; i++) {
     const call = CALLERS[providers[i]];
+    const t0 = Date.now();
     try {
       try {
-        return parse(await call(prompt));
+        const out = parse(await call(prompt, deadline));
+        console.info(`[generate-course] AI ${LABEL[providers[i]]} ${Date.now() - t0}ms`);
+        return out;
       } catch (e) {
         // JSON이 깨진 경우 같은 AI로 1회 재시도
-        if (e instanceof CourseGenError && e.code === "AI_FORMAT") return parse(await call(prompt));
+        if (e instanceof CourseGenError && e.code === "AI_FORMAT") return parse(await call(prompt, deadline));
         throw e;
       }
     } catch (e) {
       // 붐비면 다음 AI로 (Gemini → Groq → OpenAI)
       if (e instanceof CourseGenError && e.code === "AI_BUSY" && i < providers.length - 1) {
-        console.warn(`[generate-course] ${LABEL[providers[i]]} 과부하 → ${LABEL[providers[i + 1]]}로 전환`);
+        console.warn(`[generate-course] ${LABEL[providers[i]]} 과부하·지연 (${Date.now() - t0}ms) → ${LABEL[providers[i + 1]]}로 전환`);
         busy.push(e.message);
         continue;
       }

@@ -1,5 +1,6 @@
 /**
  * 2단계 AI 코스 생성 엔진: 카카오 로컬(실제 장소) → LLM(선정·요약) → 검증·보정 → MyCourse
+ * 예비안 B~E는 여기서 만들지 않고, 코스를 보여 준 뒤 ./alternatives.ts 가 백그라운드로 찾아요.
  */
 import { TIME_SLOTS } from "@/lib/mock";
 import type { EditorStop, GenerateCourseRequest, MyCourse, Place } from "@/lib/types";
@@ -52,7 +53,7 @@ function hueOf(id: string) {
 }
 
 /** 카카오 실제 데이터 → 화면용 Place. 이름·좌표·주소·링크는 전부 카카오 값만 씁니다. */
-function toPlace(k: KakaoPlace, s?: AiSummary, bestTime?: string): Place {
+export function toPlace(k: KakaoPlace, s?: AiSummary, bestTime?: string): Place {
   const shortCat = k.categoryName.split(">").pop()?.trim() || k.categoryName;
   const area = k.address.split(" ").slice(0, 2).join(" ");
   return {
@@ -69,6 +70,7 @@ function toPlace(k: KakaoPlace, s?: AiSummary, bestTime?: string): Place {
     menuTags: [],
     spotTags: [],
     real: true,
+    kind: k.bucket,
     address: k.address,
     phone: k.phone || undefined,
     x: k.x,
@@ -93,16 +95,21 @@ const clampStay = (n: number | undefined) => {
   return Math.min(180, Math.max(30, v));
 };
 
+/** 서버 함수 제한(60초) 안에서 AI에 줄 시간. 나머지는 영업시간 조회·응답에 남겨 둬요 */
+const AI_BUDGET_MS = 45000;
+
 const hhmm = (min: number) => `${String(Math.floor(min / 60)).padStart(2, "0")}:${String(min % 60).padStart(2, "0")}`;
 
 export async function generateRealCourse(req: GenerateCourseRequest): Promise<{ course: MyCourse; notices: string[] }> {
   const notices: string[] = [];
+  const t0 = Date.now();
+  const lap = (label: string, since: number) => console.info(`[generate-course] ${label} ${Date.now() - since}ms`);
   const ts = TIME_SLOTS.find((t) => t.label === req.timeSlot) ?? TIME_SLOTS[3];
 
   // 키 확인 (빠진 키를 한 번에 알려 줌)
   const missing = [
     !process.env.KAKAO_REST_API_KEY && "KAKAO_REST_API_KEY",
-    !aiProvider() && "GEMINI_API_KEY(또는 GROQ_API_KEY, OPENAI_API_KEY)",
+    !aiProvider() && "OPENAI_API_KEY(또는 GEMINI_API_KEY, GROQ_API_KEY)",
   ].filter(Boolean) as string[];
   if (missing.length) {
     throw new CourseGenError("MISSING_KEYS", `서버에 ${missing.join(", ")}가 설정되지 않았어요`, 500);
@@ -110,6 +117,7 @@ export async function generateRealCourse(req: GenerateCourseRequest): Promise<{ 
 
   // 1) 카카오 로컬 API로 실제 매장 수집
   const { fixed, candidates, unresolvedMustVisit } = await collectPlaces(req);
+  lap(`카카오 검색 (후보 ${candidates.length}곳)`, t0);
   if (unresolvedMustVisit.length) notices.push(`'${unresolvedMustVisit.join("', '")}'은(는) 카카오맵에서 찾지 못해 빠졌어요`);
   for (const f of fixed) {
     const hit = req.taste?.avoidFoods.length ? avoidHit(f, req.taste.avoidFoods) : undefined;
@@ -118,7 +126,9 @@ export async function generateRealCourse(req: GenerateCourseRequest): Promise<{ 
 
   // 2) AI는 이 목록의 id 중에서만 선택 (동선 취향: 꽉 찬 투어 +1곳, 느긋한 산책 -1곳)
   const freeStops = Math.min(6, Math.max(2, ts.slots.length + stopDelta(req.taste) - Math.min(fixed.length, 1)));
-  const ai = await askCourse(buildPrompt(req, fixed, candidates, freeStops, hhmm(ts.start)));
+  const tAi = Date.now();
+  const ai = await askCourse(buildPrompt(req, fixed, candidates, freeStops, hhmm(ts.start)), t0 + AI_BUDGET_MS);
+  lap("AI 전체", tAi);
 
   // 3) 서버에서 id → 실제 데이터 매핑. 목록에 없는 id는 전부 버림 (가짜 매장 차단)
   const byId = new Map<string, KakaoPlace>([...fixed, ...candidates].map((p) => [p.id, p]));
@@ -128,48 +138,31 @@ export async function generateRealCourse(req: GenerateCourseRequest): Promise<{ 
   const summaryOf = (k: KakaoPlace) => summaryMap.get(k.id);
 
   let unknownIds = 0;
-  const known = (id: string) => {
-    if (byId.has(id)) return true;
-    unknownIds++;
-    return false;
-  };
-
   const used = new Set<string>();
   const stops: EditorStop[] = [];
   let repaired = 0;
 
+  // 예비안 B~E는 여기서 만들지 않아요. 코스를 먼저 보여 주고 화면이 /api/alternatives 로 따로 찾아요.
   for (const s of ai.stops) {
     const id = norm(s.id);
-    const main = known(id) ? byId.get(id)! : undefined;
-    const isFixed = !!main && fixedIds.has(main.id);
-    const altIds = (Array.isArray(s.alternatives) ? s.alternatives : []).map(norm);
-    const alts = altIds
-      .filter(known)
-      .map((x) => byId.get(x)!)
-      .filter((p, i, arr) => !fixedIds.has(p.id) && !used.has(p.id) && arr.findIndex((q) => q.id === p.id) === i);
-    let a = main && !used.has(main.id) ? main : undefined;
+    const a = byId.get(id);
     if (!a) {
-      if (isFixed || !alts.length) {
-        repaired++;
-        continue;
-      }
-      a = alts.shift()!;
-      repaired++;
-    }
-    used.add(a.id);
-    const duration = clampStay(minutesOf(s.recommendedTime));
-    const best = norm(s.recommendedTime) || undefined;
-    if (isFixed) {
-      stops.push({ key: a.id, options: [toPlace(a, summaryOf(a), best)], selected: 0, duration, fixed: true });
+      unknownIds++;
       continue;
     }
-    const picked = alts.filter((p) => p.id !== a!.id).slice(0, 4);
-    picked.forEach((p) => used.add(p.id));
+    if (used.has(a.id)) {
+      repaired++;
+      continue;
+    }
+    used.add(a.id);
+    const isFixed = fixedIds.has(a.id);
+    const best = norm(s.recommendedTime) || undefined;
     stops.push({
       key: a.id,
-      options: [toPlace(a, summaryOf(a), best), ...picked.map((p) => toPlace(p, summaryOf(p)))],
+      options: [toPlace(a, summaryOf(a), best)],
       selected: 0,
-      duration,
+      duration: clampStay(minutesOf(s.recommendedTime)),
+      ...(isFixed ? { fixed: true } : { altsPending: true }),
     });
   }
 
@@ -183,20 +176,6 @@ export async function generateRealCourse(req: GenerateCourseRequest): Promise<{ 
     });
   }
 
-  // 예비안이 4곳 미만이면 같은 카테고리의 남은 '실제 매장'으로 채우기
-  for (const st of stops) {
-    if (st.fixed) continue;
-    const want = byId.get(st.options[0].id.replace(/^kakao-/, ""))?.bucket;
-    const pool = [...candidates.filter((c) => c.bucket === want), ...candidates.filter((c) => c.bucket !== want)];
-    while (st.options.length < 5) {
-      const next = pool.find((c) => !used.has(c.id));
-      if (!next) break;
-      used.add(next.id);
-      st.options.push(toPlace(next, summaryOf(next)));
-      repaired++;
-    }
-  }
-
   if (unknownIds) console.warn(`[generate-course] 목록에 없는 id ${unknownIds}개를 버렸어요`);
   if (repaired) console.warn(`[generate-course] AI 응답 보정 ${repaired}건`);
   if (stops.filter((s) => !s.fixed).length < 2) {
@@ -207,11 +186,14 @@ export async function generateRealCourse(req: GenerateCourseRequest): Promise<{ 
     );
   }
 
-  // 4) 영업시간 반영 (GOOGLE_PLACES_API_KEY 가 있을 때만)
+  // 4) 영업시간 반영 (GOOGLE_PLACES_API_KEY 가 있을 때만) — 코스에 들어간 장소만 조회
   if (placesEnabled()) {
+    const tHours = Date.now();
     const refill = candidates.filter((c) => !used.has(c.id));
-    notices.push(...(await applyOpeningHours(stops, req.day, ts.start, refill, candidates, summaryOf)));
+    notices.push(...(await applyOpeningHours(stops, req.day, ts.start, refill, summaryOf)));
+    lap("영업시간 조회", tHours);
   }
+  lap("코스 생성 전체", t0);
 
   const course: MyCourse = {
     id: `my-${Date.now()}`,
@@ -232,117 +214,94 @@ export async function generateRealCourse(req: GenerateCourseRequest): Promise<{ 
 }
 
 /* ------------------------------------------------------------------ */
-/*  영업시간: A~E 장소만 조회 → 그 요일 휴무·폐업은 빼고, A안이 쉬면 교체   */
+/*  영업시간: 코스 장소만 조회 → 그 요일에 쉬면 남은 후보로 교체            */
 /* ------------------------------------------------------------------ */
 
 const CLOSED = new Set<PlaceHours["status"]>(["closedPermanently", "closedTemporarily"]);
+
+/** 장소들의 영업시간을 조회해 place.openingHours 에 채우고, 상태를 돌려줘요 */
+export async function fillHours(places: Place[]): Promise<{ status: Map<string, PlaceHours>; failures: number; lastError: string }> {
+  const status = new Map<string, PlaceHours>();
+  let failures = 0;
+  let lastError = "";
+  const todo = places.filter((p) => p.real && p.x && p.y);
+  const results = await mapLimit(todo, 10, async (p) => {
+    try {
+      return await lookupHours({ name: p.name, address: p.address ?? "", x: p.x!, y: p.y! });
+    } catch (e) {
+      failures++;
+      lastError = e instanceof Error ? e.message : String(e);
+      return { status: "notFound" } as PlaceHours;
+    }
+  });
+  todo.forEach((p, i) => {
+    status.set(p.id, results[i]);
+    if (results[i].hours) p.openingHours = results[i].hours;
+  });
+  return { status, failures, lastError };
+}
+
+/** 이 요일에 못 가는 곳인지 (폐업·임시휴업·정기 휴무) */
+export function isOffDay(p: Place, h: PlaceHours | undefined, day: string, s: number, e: number) {
+  if (h && CLOSED.has(h.status)) return true;
+  return openStatus(p, day, s, e) === "closedDay";
+}
 
 async function applyOpeningHours(
   stops: EditorStop[],
   day: string,
   startMin: number,
   refillPool: KakaoPlace[],
-  allCandidates: KakaoPlace[],
   summaryOf: (k: KakaoPlace) => AiSummary | undefined,
 ): Promise<string[]> {
   const notices: string[] = [];
-  const cache = new Map<string, PlaceHours>();
-  let failures = 0;
-  let lastError = "";
-
-  const lookupAll = async (places: Place[]) => {
-    const todo = places.filter((p) => p.real && p.x && p.y && !cache.has(p.id));
-    const results = await mapLimit(todo, 5, async (p) => {
-      try {
-        return await lookupHours({ name: p.name, address: p.address ?? "", x: p.x!, y: p.y! });
-      } catch (e) {
-        failures++;
-        lastError = e instanceof Error ? e.message : String(e);
-        return { status: "notFound" } as PlaceHours;
-      }
-    });
-    todo.forEach((p, i) => {
-      cache.set(p.id, results[i]);
-      if (results[i].hours) p.openingHours = results[i].hours;
-    });
-    return todo.length;
-  };
-
-  /** 이 요일에 못 가는 곳인지 (폐업·임시휴업·정기 휴무) */
-  const isOff = (p: Place, s: number, e: number) => {
-    const h = cache.get(p.id);
-    if (h && CLOSED.has(h.status)) return true;
-    return openStatus(p, day, s, e) === "closedDay";
-  };
-
-  const total = await lookupAll(stops.flatMap((s) => s.options));
-  if (total && failures === total) {
+  const mains = stops.map((s) => s.options[0]);
+  const { status, failures, lastError } = await fillHours(mains);
+  if (mains.length && failures === mains.length) {
     console.error("[generate-course] 영업시간 조회 전부 실패:", lastError);
     return ["영업시간을 불러오지 못해 휴무 여부는 확인하지 못했어요"];
   }
 
-  let times = stopStartTimes(startMin, stops);
-  const takenRefill = new Set<string>();
+  const times = stopStartTimes(startMin, stops);
+  const taken = new Set<string>();
 
   for (let i = 0; i < stops.length; i++) {
     const st = stops[i];
     const s0 = times[i];
     const e0 = s0 + st.duration;
     const a = st.options[0];
+    const off = isOffDay(a, status.get(a.id), day, s0, e0);
 
     if (st.fixed) {
-      if (isOff(a, s0, e0)) notices.push(`필수 장소 '${a.name}'은(는) ${day}요일에 쉬는 것 같아요. 꼭 확인해 주세요`);
+      if (off) notices.push(`필수 장소 '${a.name}'은(는) ${day}요일에 쉬는 것 같아요. 꼭 확인해 주세요`);
       continue;
     }
+    const outside = !off && openStatus(a, day, s0, e0) === "outsideHours";
+    if (!off && !outside) continue;
 
-    // 휴무 예비안 제거 (A는 잠시 남겨 둠)
-    let alts = st.options.slice(1).filter((p) => !isOff(p, s0, e0));
-
-    // A가 쉬면 → 영업 중인 예비안으로 교체
-    if (isOff(a, s0, e0)) {
-      const rank = (p: Place) => ({ open: 0, unknown: 1, outsideHours: 2, closedDay: 3 })[openStatus(p, day, s0, e0)];
-      alts.sort((x, y) => rank(x) - rank(y));
-      const next = alts.shift();
-      if (next) {
-        st.options = [next, ...alts];
-        notices.push(`'${a.name}'은(는) ${day}요일 휴무라 '${next.name}'(으)로 바꿨어요`);
-      } else {
-        st.options = [a];
-        notices.push(`'${a.name}'은(는) ${day}요일 휴무로 보이는데 대신할 곳을 찾지 못했어요`);
-      }
-    } else {
-      // A가 영업시간 밖이고 그 시간에 여는 예비안이 있으면 그쪽을 A로
-      if (openStatus(a, day, s0, e0) === "outsideHours") {
-        const idx = alts.findIndex((p) => openStatus(p, day, s0, e0) === "open");
-        if (idx >= 0) {
-          const [better] = alts.splice(idx, 1);
-          alts = [a, ...alts];
-          st.options = [better, ...alts];
-          notices.push(`'${a.name}'은(는) 그 시간에 문을 닫아서 '${better.name}'을(를) 먼저 추천했어요`);
-          continue;
-        }
-      }
-      st.options = [a, ...alts];
+    // 쉬거나 그 시간에 닫혀 있으면 → 남은 후보(같은 종류 우선) 몇 곳만 조회해서 교체
+    const kind = a.kind;
+    const pool = refillPool
+      .filter((k) => !taken.has(k.id))
+      .sort((x, y) => Number(y.bucket === kind) - Number(x.bucket === kind))
+      .slice(0, 3);
+    pool.forEach((k) => taken.add(k.id));
+    const extra = pool.map((k) => toPlace(k, summaryOf(k)));
+    const got = await fillHours(extra);
+    const better = extra.find((p) =>
+      off ? !isOffDay(p, got.status.get(p.id), day, s0, e0) : openStatus(p, day, s0, e0) === "open",
+    );
+    if (better) {
+      st.options = [{ ...better, bestTime: a.bestTime }];
+      st.key = better.id.replace(/^kakao-/, "");
+      notices.push(
+        off
+          ? `'${a.name}'은(는) ${day}요일 휴무라 '${better.name}'(으)로 바꿨어요`
+          : `'${a.name}'은(는) 그 시간에 문을 닫아서 '${better.name}'을(를) 먼저 추천했어요`,
+      );
+    } else if (off) {
+      notices.push(`'${a.name}'은(는) ${day}요일 휴무로 보이는데 대신할 곳을 찾지 못했어요`);
     }
-
-    // 빠진 예비안 다시 채우기 (같은 종류 우선, 한 번만 조회)
-    const missing = 5 - st.options.length;
-    if (missing > 0) {
-      const bucketOfA = allCandidates.find((k) => `kakao-${k.id}` === st.options[0].id)?.bucket;
-      const pool = refillPool
-        .filter((k) => !takenRefill.has(k.id))
-        .sort((x, y) => Number(y.bucket === bucketOfA) - Number(x.bucket === bucketOfA))
-        .slice(0, missing + 2);
-      const extra = pool.map((k) => toPlace(k, summaryOf(k)));
-      await lookupAll(extra);
-      for (const p of extra) {
-        if (st.options.length >= 5) break;
-        if (isOff(p, s0, e0)) continue;
-        st.options.push(p);
-      }
-      pool.forEach((k) => takenRefill.add(k.id));
-    }
-    times = stopStartTimes(startMin, stops);
   }
   return notices;
 }

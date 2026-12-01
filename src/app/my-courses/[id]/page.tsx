@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
-import { Clock, ExternalLink, Footprints, GripVertical, MapPin, Minus, Phone, Plus, RefreshCw, Sparkles, TriangleAlert } from "lucide-react";
+import { Clock, ExternalLink, Footprints, GripVertical, Loader2, MapPin, Minus, Phone, Plus, RefreshCw, Sparkles, TriangleAlert } from "lucide-react";
 import { hoursTextFor, openStatus } from "@/lib/hours";
 import { useApp } from "@/components/AppProvider";
 import { useLongPressReorder } from "@/components/useLongPressReorder";
@@ -56,6 +56,14 @@ function Editor({ course }: { course: MyCourse }) {
   const profile = app.profiles.find((p) => p.id === course.profileId);
 
   const setStops = (next: EditorStop[]) => app.updateMyCourse(course.id, { stops: next });
+
+  // 예비안이 아직 없는 장소가 있으면 백그라운드로 찾기 (생성 직후 놓쳤거나, 앱을 다시 연 경우)
+  const altStatus = app.altStatus[course.id];
+  const hasPending = stops.some((s) => s.altsPending && !s.fixed);
+  useEffect(() => {
+    if (hasPending && !altStatus) app.loadAlternatives(course.id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [course.id, hasPending, altStatus]);
 
   const adjust = (i: number, delta: number) => {
     const d = stops[i].duration + delta;
@@ -336,7 +344,9 @@ function Editor({ course }: { course: MyCourse }) {
       <BottomSheet open={!!swapStop} onClose={() => setSwapIdx(null)} title="🔄 다른 장소로 바꾸기">
         {swapStop && swapIdx !== null && (
           <div className="px-5 pb-5">
-            <p className="-mt-1 mb-3 text-xs text-gray-500">미리 준비해 둔 예비안이에요. 누르면 바로 바뀌어요.</p>
+            <p className="-mt-1 mb-3 text-xs text-gray-500">
+              {swapStop.altsPending ? "근처의 다른 장소를 찾고 있어요." : "근처에서 찾은 예비안이에요. 누르면 바로 바뀌어요."}
+            </p>
             <ul className="flex flex-col gap-2.5">
               {swapStop.options.map((o, k) => {
                 const current = k === swapStop.selected;
@@ -373,6 +383,38 @@ function Editor({ course }: { course: MyCourse }) {
                 );
               })}
             </ul>
+            {swapStop.altsPending ? (
+              altStatus === "error" ? (
+                <div className="mt-3 flex items-center justify-between rounded-2xl bg-gray-50 px-4 py-3 text-xs text-gray-600">
+                  예비안을 불러오지 못했어요
+                  <button
+                    onClick={() => app.loadAlternatives(course.id)}
+                    className="flex items-center gap-1 rounded-lg bg-primary-soft px-2.5 py-1.5 font-bold text-primary"
+                  >
+                    <RefreshCw size={12} /> 다시 찾기
+                  </button>
+                </div>
+              ) : (
+                <ul className="mt-2.5 flex flex-col gap-2.5" aria-label="예비안을 찾는 중">
+                  {[0, 1].map((k) => (
+                    <li key={k} className="flex animate-pulse gap-3 rounded-2xl border border-gray-100 p-3">
+                      <div className="h-16 w-16 shrink-0 rounded-xl bg-gray-100" />
+                      <div className="flex flex-1 flex-col justify-center gap-2">
+                        <div className="h-3 w-2/3 rounded bg-gray-100" />
+                        <div className="h-3 w-1/3 rounded bg-gray-100" />
+                      </div>
+                    </li>
+                  ))}
+                  <li className="flex items-center justify-center gap-1.5 text-xs text-gray-400">
+                    <Loader2 size={13} className="animate-spin" /> 다른 장소를 찾는 중이에요
+                  </li>
+                </ul>
+              )
+            ) : (
+              swapStop.options.length === 1 && (
+                <p className="mt-3 text-center text-xs text-gray-400">근처에서 대신 갈 만한 곳을 찾지 못했어요</p>
+              )
+            )}
           </div>
         )}
       </BottomSheet>
