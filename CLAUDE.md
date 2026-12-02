@@ -130,7 +130,7 @@
   - **카드는 최소 정보만** (2026-12-02): 사진 · 시각–시각 · 종류 / 이름 / AI 이유 한 줄 / ⏱ 머무는 시간 · 비용 · 📝 메모. 영업시간은 안 맞을 때만 경고로. 오른쪽 › 와 사진 위 ⓘ로 누를 수 있음을 알리고, 처음 한 번 "카드를 누르면…" 안내(`mamdaero:card-tip:v1`)
   - 장소 상세 창: 사진(카카오맵 출처) → 시각·이름·머무는 시간 → [길찾기(앞 장소에서)]·[카카오맵]·[바꾸기] → AI 3줄 요약 → 영업시간·주소·전화 → 내 계획(접힘, 적어 둔 게 있으면 펼침)
   - 아래에서 올라오는 창(`BottomSheet`)은 손잡이·제목을 끌거나, 내용이 맨 위일 때 아래로 끌면 닫혀요(4분의 1 이상 또는 빠르게 튕기기). 시간 막대·입력칸(`data-no-sheet-drag`)에서는 끌기 안 함
-  - **장소 대표 사진** (2026-12-02): 카카오 협업 장소 사진 API(`KAKAO_PLACE_PHOTO_API`, 주소의 `{id}`에 카카오 장소 번호, 선택 `KAKAO_PLACE_PHOTO_AUTH`)에서 대표 사진을 받아 `MockPhoto`가 이모지 대신 보여 줘요. `GET /api/places/photos?ids=kakao-…`(20곳씩, CDN 하루 보관, `src/lib/server/placePhoto.ts`), 화면은 `src/lib/placePhoto.ts`가 모아서 한 번에 요청. 설정이 없거나 사진이 없으면 이모지
+  - **장소 대표 사진** (2026-12-02): 카카오 측 구두 합의로 카카오맵 장소 페이지 데이터(`place-api.map.kakao.com/places/panel3/{id}`의 `summary.main_photo_url`)에서 대표 사진을 가져와 `MockPhoto`가 이모지 대신 보여 줘요. `GET /api/places/photos?ids=kakao-…`(20곳씩, 서버 메모리 + CDN 하루 보관, `src/lib/server/placePhoto.ts`), 화면은 `src/lib/placePhoto.ts`가 모아서 한 번에 요청하고 카카오 축소판(webp, 카드 240px·상세 640x360)으로 받아요. 사진이 없거나 안 열리면 이모지. 끄기 `KAKAO_PLACE_PHOTO=off`, 정식 API를 받으면 `KAKAO_PLACE_PHOTO_API`(`{id}` 자리)로 바꿔요
   - 머리: 제목을 누르면 제목 바꾸기, [⋯]에 제목 바꾸기·카톡 공유·링크 복사·다른 앱으로 공유(`navigator.share`)·코스 삭제. 저장 상태(저장 중/저장됨/저장 실패) 표시. 카톡 공유는 하단 바 [공유]에도
   - 장소 이름 아래에 AI가 그 장소를 고른 이유 1~2줄 (`Place.reason`, 취향 기준)
   - 카드 아래 두 손잡이 슬라이더로 도착·떠나는 시각 조절 (한 칸 5분, 드래그 중 손잡이 위에 시각 말풍선)

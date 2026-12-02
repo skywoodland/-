@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { markBroken, usePlacePhoto } from "@/lib/placePhoto";
+import { markBroken, photoSrc, usePlacePhoto } from "@/lib/placePhoto";
 import { useRouter } from "next/navigation";
 import { ChevronLeft, Pencil } from "lucide-react";
 import type { Place } from "@/lib/types";
@@ -245,21 +245,27 @@ export function MockPhoto({
   const h = place.hue;
   // 카카오 장소면 카카오맵 대표 사진을, 없으면 이모지를 보여 줘요
   const photo = usePlacePhoto(place.id);
+  // 축소판이 안 열리면 원본으로 한 번 더, 그래도 안 되면 이모지
+  const [useOriginal, setUseOriginal] = useState(false);
+  const src = photo ? (useOriginal ? photo : photoSrc(photo, credit ? "lg" : "sm")) : null;
   return (
     <div
       className={cn("relative flex items-center justify-center overflow-hidden", className)}
       style={{ background: `hsl(${h} 32% 91%)`, boxShadow: "inset 0 0 0 1px rgba(30,29,27,0.04)" }}
     >
-      {photo ? (
+      {src ? (
         // eslint-disable-next-line @next/next/no-img-element
         <img
-          src={photo}
+          src={src}
           alt={place.name ? `${place.name} 대표 사진` : ""}
           loading="lazy"
           decoding="async"
           referrerPolicy="no-referrer"
           draggable={false}
-          onError={() => place.id && markBroken(place.id)}
+          onError={() => {
+            if (!useOriginal && src !== photo) setUseOriginal(true);
+            else if (place.id) markBroken(place.id);
+          }}
           className="absolute inset-0 h-full w-full object-cover"
         />
       ) : (

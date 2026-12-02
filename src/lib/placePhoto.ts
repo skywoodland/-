@@ -45,6 +45,16 @@ function request(id: string) {
   timer ??= setTimeout(flush, 30);
 }
 
+/**
+ * 카카오 사진은 원본이 1MB가 넘어서 카카오 축소판(webp)으로 받아요.
+ * sm: 카드·목록용 정사각형 240px / lg: 상세용 640x360
+ */
+export function photoSrc(url: string, size: "sm" | "lg") {
+  if (!/^https:\/\/[^/]*kakaocdn\.net\//.test(url) || url.includes("/cthumb/")) return url;
+  const opt = size === "lg" ? "C640x360.fwebp.q75" : "C240x240.fwebp.q75";
+  return `https://img1.kakaocdn.net/cthumb/local/${opt}/?fname=${encodeURIComponent(url)}`;
+}
+
 /** 사진을 불러오지 못한 주소(깨진 이미지)는 이모지로 돌아가요 */
 export function markBroken(id: string) {
   cache.set(id, null);
