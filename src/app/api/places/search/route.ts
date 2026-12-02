@@ -6,6 +6,7 @@
  */
 import { isNotDestination, keyword, type KakaoPlace } from "@/lib/server/kakao";
 import { CourseGenError } from "@/lib/server/errors";
+import { shortCategory } from "@/lib/server/toPlace";
 import { jsonError, withUser } from "@/lib/server/session";
 import type { PlaceSuggestion } from "@/lib/types";
 
@@ -27,7 +28,7 @@ async function regionCenter(key: string, region: string) {
 const toSuggestion = (p: KakaoPlace): PlaceSuggestion => ({
   id: p.id,
   name: p.name,
-  category: p.categoryName.split(" > ").pop() || p.categoryName,
+  category: shortCategory(p.categoryName, p.name),
   address: p.address,
   distance: p.distance,
   x: p.x,

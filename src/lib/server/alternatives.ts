@@ -18,6 +18,7 @@ import { haversineMeters } from "@/lib/itinerary";
 import { categoryLabel } from "@/lib/utils";
 import { askQuickJson } from "./ai";
 import { fillHours, isOffDay, toPlace } from "./engine";
+import { shortCategory } from "./toPlace";
 import { category, isNotDestination, keyword, type KakaoPlace } from "./kakao";
 import { placesEnabled } from "./places";
 import { activityKind, foodFamily, gateReason } from "./tasteRules";
@@ -40,15 +41,14 @@ const NEW_FAMILIES = ["양식", "일식", "한식", "중식", "아시안", "고�
 type Stop = AlternativesRequest["stops"][number];
 type AltPick = { k: KakaoPlace; tag: string };
 
-const lastSeg = (cat: string) => cat.split(">").pop()?.trim() || cat;
 /** 식사는 계열, 나머지는 분류 마지막 단계로 '종류'를 나눠요 (기타 계열은 분류로) */
 function kindKey(k: KakaoPlace | { name: string; categoryName: string }, slot?: string) {
   if (slot === "MEAL") {
     const f = foodFamily(k);
-    return f === "기타" ? lastSeg(k.categoryName) : f;
+    return f === "기타" ? shortCategory(k.categoryName, k.name) : f;
   }
-  if (slot === "ACTIVITY") return `${activityKind(k)}:${lastSeg(k.categoryName)}`;
-  return lastSeg(k.categoryName);
+  if (slot === "ACTIVITY") return `${activityKind(k)}:${shortCategory(k.categoryName, k.name)}`;
+  return shortCategory(k.categoryName, k.name);
 }
 const kindLabel = (key: string) => categoryLabel(key.includes(":") ? key.split(":")[1] : key);
 

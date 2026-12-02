@@ -1,7 +1,7 @@
 import { PROFILE_EMOJIS } from "@/lib/mock";
 import { cleanTaste, type StoredTaste } from "@/lib/taste";
 import { isOwnUploadUrl } from "./s3";
-import type { EditorStop } from "@/lib/types";
+import { ALT_COUNT, type EditorStop } from "@/lib/types";
 import { MOVE_MODES } from "@/lib/itinerary";
 
 /** 사진·AI 아바타를 S3 없이 임시 저장할 때 DataURL 최대 길이 (작게 줄인 JPEG 기준 넉넉히) */
@@ -55,7 +55,7 @@ export function validStops(v: unknown): v is EditorStop[] {
       typeof s.key === "string" &&
       Array.isArray(s.options) &&
       s.options.length > 0 &&
-      s.options.length <= 5 &&
+      s.options.length <= 1 + ALT_COUNT + 1 &&
       Number.isInteger(s.selected) &&
       s.selected >= 0 &&
       s.selected < s.options.length &&

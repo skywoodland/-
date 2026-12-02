@@ -39,6 +39,16 @@ export function emojiOf(cat: string, bucket: Bucket): string {
   return bucket === "food" ? "🍽️" : bucket === "cafe" ? "☕" : "📍";
 }
 
+/**
+ * 분류 마지막 단계. 체인 가게는 마지막 단계가 상표('보난자커피', '옥된장')라서, 이름에 그 상표가 들어 있으면 한 단계 위('커피전문점', '한식')를 써요
+ */
+export function shortCategory(categoryName: string, name: string) {
+  const segs = categoryName.split(">").map((s) => s.trim()).filter(Boolean);
+  const last = segs[segs.length - 1] ?? categoryName;
+  if (segs.length > 1 && name.replace(/\s/g, "").includes(last.replace(/\s/g, ""))) return segs[segs.length - 2];
+  return last || categoryName;
+}
+
 function hueOf(id: string) {
   let h = 0;
   for (const ch of id) h = (h * 31 + ch.charCodeAt(0)) % 360;
@@ -47,7 +57,7 @@ function hueOf(id: string) {
 
 /** 카카오 실제 데이터 → 화면용 Place. 이름·좌표·주소·링크는 전부 카카오 값만 씁니다. */
 export function toPlace(k: KakaoPlace, s?: AiSummary, bestTime?: string): Place {
-  const shortCat = k.categoryName.split(">").pop()?.trim() || k.categoryName;
+  const shortCat = shortCategory(k.categoryName, k.name);
   const area = k.address.split(" ").slice(0, 2).join(" ");
   return {
     id: `kakao-${k.id}`,
