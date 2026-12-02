@@ -11,7 +11,7 @@ import { DAYS } from "@/lib/mock";
 import { addCategoryOf, type NearbyRequest } from "@/lib/addPlace";
 import { openStatus } from "@/lib/hours";
 import { haversineMeters } from "@/lib/itinerary";
-import { readStoredTaste } from "@/lib/taste";
+import { readStoredTaste, type TasteDetail } from "@/lib/taste";
 import type { Place } from "@/lib/types";
 import { db } from "@/lib/server/db";
 import { fillHours, isOffDay, toPlace } from "@/lib/server/engine";
@@ -19,7 +19,7 @@ import { CourseGenError } from "@/lib/server/errors";
 import { isNotDestination, keyword, type KakaoPlace } from "@/lib/server/kakao";
 import { placesEnabled } from "@/lib/server/places";
 import { jsonError, withUser } from "@/lib/server/session";
-import { avoidHit } from "@/lib/server/tasteRules";
+import { gateReason } from "@/lib/server/tasteRules";
 import { readJson } from "@/lib/server/validate";
 
 export const runtime = "nodejs";
@@ -74,10 +74,10 @@ export const POST = withUser<unknown>(async (user, _ctx, request) => {
   const req = validate(b);
   if (typeof req === "string") return jsonError(400, req);
 
-  let avoid: string[] = [];
+  let taste: TasteDetail | undefined;
   if (req.profileId) {
     const profile = await db().profile.findFirst({ where: { id: req.profileId, userId: user.id } });
-    if (profile) avoid = readStoredTaste(profile.tasteCards).taste.avoidFoods ?? [];
+    if (profile) taste = readStoredTaste(profile.tasteCards).taste;
   }
 
   try {
@@ -110,7 +110,8 @@ export const POST = withUser<unknown>(async (user, _ctx, request) => {
       Number.isFinite(k.y) &&
       !isNotDestination(k) &&
       rule(k) &&
-      !(avoid.length && avoidHit(k, avoid));
+      // 코스와 같은 제외 규칙 (술집 카테고리를 직접 고른 경우엔 술 제외 규칙만 건너뛰어요)
+      !gateReason(k, taste, { allowDrinks: cat.id === "bar" });
 
     // 검색어마다 가까운 곳(1.5km)부터, 맞는 곳이 부족하면 4km까지 넓혀요
     const found = new Map<string, KakaoPlace>();

@@ -220,6 +220,39 @@ export const BUDGETS: Option<Budget>[] = [
   { id: "high", emoji: "💎", label: "플렉스(7만 이상)" },
 ];
 
+/** 가게 고르는 기준 (구글 평점·리뷰 수로 검증, 식사·카페·술집에만 적용) */
+export type RatingMode = "any" | "high" | "proven" | "hidden";
+export const RATING_MODES: (Option<RatingMode> & { desc: string })[] = [
+  { id: "any", emoji: "🙆", label: "상관없어요", desc: "평점은 보지 않고 영업시간만 확인해요" },
+  { id: "high", emoji: "⭐", label: "평점 높은 곳 우선", desc: "구글 평점 4.2 이상" },
+  { id: "proven", emoji: "🏆", label: "검증된 인기 맛집·명소", desc: "평점 4.2 이상 + 리뷰 100개 이상" },
+  { id: "hidden", emoji: "💎", label: "숨은 고평점 로컬", desc: "평점 4.4 이상 + 리뷰가 너무 많지 않은 곳" },
+];
+
+/** 빼고 싶은 가게 형태 ('못 먹는 음식'은 재료, 이건 가게 형태) */
+export const EXCLUDE_KINDS: Option[] = [
+  { id: "buffet", emoji: "🍱", label: "뷔페·무한리필" },
+  { id: "sashimi", emoji: "🐟", label: "횟집·해산물 전문" },
+  { id: "bbq", emoji: "🥓", label: "고깃집·구이" },
+  { id: "fastfood", emoji: "🍔", label: "패스트푸드·버거" },
+  { id: "bunsik", emoji: "🍢", label: "분식·김밥" },
+  { id: "chicken", emoji: "🍗", label: "치킨·호프" },
+  { id: "pub", emoji: "🏮", label: "포차·실내포차" },
+];
+
+/**
+ * 다른 선택 때문에 이미 빠지거나 고를 수 없는 가게 형태 → 화면에 보여 줄 이유 (없으면 고를 수 있음)
+ * 예: '날것' 제외면 횟집은 이미 빠져요, 좋아하는 음식에 분식이 있으면 분식 제외는 못 골라요
+ */
+export function excludeKindLock(t: TasteDetail, id: string): string | undefined {
+  const avoid = t.avoidFoods;
+  if (id === "sashimi" && (avoid.includes("raw") || avoid.includes("seafood"))) return "못 먹는 음식으로 이미 빠져요";
+  if ((id === "bbq" || id === "chicken") && avoid.includes("meat")) return "못 먹는 음식으로 이미 빠져요";
+  if (id === "pub" && t.swipes.finish === "B") return "'술 없이 마무리'로 이미 빠져요";
+  if (id === "bunsik" && t.likeFoods.includes("snack")) return "좋아하는 음식에 분식이 있어요";
+  return undefined;
+}
+
 /* ------------------------------ 저장 구조 ------------------------------ */
 
 export interface TasteDetail {
@@ -240,6 +273,12 @@ export interface TasteDetail {
   transport?: Transport;
   waiting?: Waiting;
   budget?: Budget;
+  /** 가게 고르는 기준 (없으면 상관없음) */
+  ratingMode?: RatingMode;
+  /** 음식점 프랜차이즈·체인점 제외 (카페 체인은 늘 빼요) */
+  excludeFoodChains?: boolean;
+  /** 빼고 싶은 가게 형태 (EXCLUDE_KINDS id) */
+  excludeKinds?: string[];
 }
 
 export type AvatarKind = "emoji" | "photo" | "ai";
@@ -264,6 +303,8 @@ const PET_IDS = ids(PET_OPTIONS);
 const TRANSPORT_IDS = ids(TRANSPORTS);
 const WAITING_IDS = ids(WAITING_OPTIONS);
 const BUDGET_IDS = ids(BUDGETS);
+const RATING_IDS = ids(RATING_MODES);
+const EXCLUDE_KIND_IDS = ids(EXCLUDE_KINDS);
 
 const one = <T extends string>(v: unknown, allowed: Set<string>) => (typeof v === "string" && allowed.has(v) ? (v as T) : undefined);
 const many = (v: unknown, allowed: Set<string>, max = 20) =>
@@ -308,6 +349,9 @@ export function cleanTaste(raw: unknown): TasteDetail {
     transport: one<Transport>(r.transport, TRANSPORT_IDS),
     waiting: one<Waiting>(r.waiting, WAITING_IDS),
     budget: one<Budget>(r.budget, BUDGET_IDS),
+    ratingMode: one<RatingMode>(r.ratingMode, RATING_IDS),
+    excludeFoodChains: r.excludeFoodChains === true ? true : undefined,
+    excludeKinds: many(r.excludeKinds, EXCLUDE_KIND_IDS),
   };
 }
 
@@ -384,6 +428,9 @@ export function tasteChipIds(t: TasteDetail): string[] {
   if (t.transport) out.push(`move:${t.transport}`);
   if (t.waiting) out.push(`wait:${t.waiting}`);
   if (t.budget) out.push(`budget:${t.budget}`);
+  if (t.ratingMode && t.ratingMode !== "any") out.push(`rating:${t.ratingMode}`);
+  if (t.excludeFoodChains) out.push("nochain:food");
+  (t.excludeKinds ?? []).forEach((k) => out.push(`exkind:${k}`));
   return out;
 }
 
@@ -423,6 +470,14 @@ export function chipOf(id: string): { emoji: string; label: string } | undefined
       return find(WAITING_OPTIONS, a);
     case "budget":
       return find(BUDGETS, a);
+    case "rating":
+      return find(RATING_MODES, a);
+    case "nochain":
+      return a === "food" ? { emoji: "🏷️", label: "음식점 체인 제외" } : undefined;
+    case "exkind": {
+      const k = find(EXCLUDE_KINDS, a);
+      return k && { emoji: "🚫", label: `${k.label} 제외` };
+    }
   }
   return undefined;
 }

@@ -1,13 +1,15 @@
 /**
  * 상세 취향(TasteDetail) → 카카오 검색어·동선 반경·제외 규칙·AI 지시문. 서버 전용.
  */
-import { includesEvening } from "@/lib/timeRange";
 import type { SlotType } from "@/lib/itinerary";
+import { isCafeChain, isFoodChain } from "./chains";
 import {
   AGE_GROUPS,
   AVOID_FOODS,
   BUDGETS,
   COMPANIONS,
+  EXCLUDE_KINDS,
+  RATING_MODES,
   HOBBIES,
   LIKE_FOODS,
   SWIPE_CARDS,
@@ -98,16 +100,107 @@ export function isDrinkPlace(p: { name: string; categoryName: string }) {
   return DRINK_RE.test(p.categoryName) && !/LP|엘피|만화/i.test(p.name);
 }
 
+/* ------------------------------ 가게 형태·체인 제외 (한 곳에서 판정) ------------------------------ */
+
+/** 빼고 싶은 가게 형태 → 매장 이름 + 카카오 카테고리 규칙 (식당·술집에만 적용) */
+export const KIND_RULES: Record<string, RegExp> = {
+  buffet: /뷔페|부페|무한리필|샐러드바|애슐리|빕스|쿠우쿠우/,
+  sashimi: /횟집|회센터|활어|물회|수산|해산물|해물|조개구이|대게|킹크랩|씨푸드|seafood/i,
+  bbq: /고기|구이|삼겹|목살|갈비|한우|정육|숯불|화로|양꼬치|곱창|막창|대창|돼지|소고기|바베큐/,
+  fastfood: /패스트푸드|햄버거|버거|핫도그|맥도날드|롯데리아|버거킹|KFC|맘스터치/i,
+  bunsik: /분식|떡볶이|김밥|라볶이|순대(?!국)|어묵/,
+  chicken: /치킨|통닭|닭강정|호프|생맥주/,
+  pub: /포차|포장마차|선술집|요리주점/,
+};
+
+type GatePlace = { name: string; categoryName: string; bucket?: "food" | "cafe" | "play"; slot?: SlotType };
+
+export interface GateOptions {
+  /** 체인 아닌 카페가 하나도 없는 지역이면 카페 체인도 허용 */
+  allowCafeChains?: boolean;
+  /** 술집 카테고리를 직접 고른 경우처럼 술 제외 규칙을 건너뛸 때 */
+  allowDrinks?: boolean;
+}
+
+/**
+ * 이 매장을 후보에서 빼야 하면 그 이유(예: "카페 체인"), 괜찮으면 undefined.
+ * 카카오 후보 수집·서버 교체·예비안·장소 넣기가 모두 이 함수 하나로 걸러요 (규칙이 새지 않게).
+ * 사용자가 이름으로 직접 검색했거나 필수 장소로 넣은 곳에는 쓰지 않아요.
+ */
+export function gateReason(p: GatePlace, t?: TasteDetail, opts: GateOptions = {}): string | undefined {
+  if (t?.avoidFoods.length) {
+    const hit = avoidHit(p, t.avoidFoods);
+    if (hit) return `제외 음식(${hit})`;
+  }
+  if (!opts.allowDrinks && noDrinks(t) && isDrinkPlace(p)) return "술집 제외";
+  const cafe = p.bucket === "cafe" || p.slot === "CAFE";
+  if (cafe && !opts.allowCafeChains && isCafeChain(p)) return "카페 체인";
+  const eatery = p.slot === "BAR" || (p.bucket === "food" && p.slot !== "CAFE");
+  if (eatery && t?.excludeFoodChains && isFoodChain(p)) return "음식점 체인";
+  if (eatery && t?.excludeKinds?.length) {
+    const text = `${p.name} ${p.categoryName}`;
+    for (const k of t.excludeKinds) if (KIND_RULES[k]?.test(text)) return `${labelOf(EXCLUDE_KINDS, k) ?? k} 제외`;
+  }
+  return undefined;
+}
+
+/* ------------------------------ 장소 성격 ------------------------------ */
+
+/** 놀거리 성격: anchor 오래 머무는 메인 활동 · walk 산책·공원·야경 · light 가볍게 둘러보는 곳 */
+export type ActivityKind = "anchor" | "walk" | "light";
+
+const ANCHOR_RE =
+  /미술관|박물관|전시|갤러리|기념관|과학관|공방|체험|클래스|공예|도자기|영화|극장|시네마|CGV|메가박스|롯데시네마|공연|뮤지컬|연극|스파|찜질|사우나|마사지|온천|방탈출|보드게임|클라이밍|볼링|당구|수목원|식물원|테마파크|놀이공원|아쿠아리움|동물원|만화카페|VR|레저|키즈카페|오락실|노래방/i;
+const WALK_RE = /공원|산책|둘레길|숲|정원|호수|저수지|하천|강변|한강|해변|해수욕장|전망대|야경|광장|등산|계곡|명소/;
+
+export function activityKind(p: { name: string; categoryName: string }): ActivityKind {
+  const text = `${p.categoryName} ${p.name}`;
+  if (ANCHOR_RE.test(text)) return "anchor";
+  if (WALK_RE.test(text)) return "walk";
+  return "light";
+}
+
+/** 미술관·박물관처럼 저녁 일찍 닫는 실내 관람 시설 */
+export const isMuseum = (p: { name: string; categoryName: string }) => /미술관|박물관|기념관|과학관|전시관/.test(`${p.categoryName} ${p.name}`);
+/** 밤늦게 여는 카페 */
+export const isLateCafe = (p: { name: string; categoryName: string }) => /24시|심야|새벽/.test(`${p.categoryName} ${p.name}`);
+
+/** 식사 계열 (점심·저녁이 같은 계열이면 바꿔요). 모르면 "기타" (중복으로 치지 않아요) */
+const FAMILY_RULES: [string, RegExp][] = [
+  ["분식", /분식|떡볶이|김밥|라볶이/],
+  ["패스트푸드", /패스트푸드|햄버거|버거|핫도그/],
+  ["치킨", /치킨|통닭|닭강정/],
+  ["해산물", /횟집|회센터|해산물|해물|수산|조개|대게|장어|생선|물회/],
+  ["고기", /육류|고기|구이|삼겹|갈비|한우|정육|숯불|곱창|막창|양꼬치|돼지|소고기|바베큐|족발|보쌈/],
+  ["일식", /일식|일본|초밥|스시|라멘|돈까스|돈가스|돈카츠|우동|소바|덮밥|오마카세/],
+  ["중식", /중식|중국|짜장|짬뽕|딤섬|마라|훠궈/],
+  ["아시안", /베트남|쌀국수|태국|인도|아시아|동남아|커리|카레/],
+  ["양식", /양식|파스타|이탈리|피자|스테이크|비스트로|프랑스|프렌치|레스토랑|브런치|샐러드|멕시|스페인/],
+  ["한식", /한식|한정식|백반|국밥|찌개|탕|국수|냉면|칼국수|솥밥|비빔밥|죽|쌈밥|두부|보리밥|해장국/],
+];
+
+export function foodFamily(p: { name: string; categoryName: string }): string {
+  for (const text of [p.categoryName, p.name]) {
+    for (const [fam, re] of FAMILY_RULES) if (re.test(text)) return fam;
+  }
+  return "기타";
+}
+
 /* ------------------------------ 카카오 검색어 ------------------------------ */
 
-const FOOD_WORD: Record<string, string> = {
-  korean: "한식",
-  snack: "분식",
-  chinese: "중식",
-  japanese: "일식",
-  western: "양식",
-  asian: "베트남 음식",
-  fusion: "퓨전 요리",
+/** 좋아하는 음식 → 예산대별 구체적인 메뉴 이름 (넓은 'OO 맛집' 대신) */
+const DISHES: Record<string, Record<"low" | "mid" | "high", string[]>> = {
+  korean: { low: ["국밥", "칼국수", "백반"], mid: ["솥밥", "한식 맛집"], high: ["한정식", "한우"] },
+  snack: { low: ["떡볶이", "분식"], mid: ["떡볶이", "분식"], high: ["분식"] },
+  chinese: { low: ["짜장면", "중국집"], mid: ["딤섬", "중식"], high: ["중식당", "중식 코스"] },
+  japanese: { low: ["라멘", "돈카츠"], mid: ["덮밥", "우동"], high: ["오마카세", "스시"] },
+  western: { low: ["파스타", "수제버거"], mid: ["파스타", "브런치"], high: ["비스트로", "파인다이닝"] },
+  asian: { low: ["쌀국수"], mid: ["태국음식", "쌀국수"], high: ["아시안 다이닝"] },
+  fusion: { low: ["퓨전 요리"], mid: ["퓨전 요리"], high: ["퓨전 다이닝"] },
+};
+/** 좋아하는 음식이 하나뿐일 때 함께 찾을 다른 계열 (점심·저녁 메뉴가 겹치지 않게) */
+const COMPLEMENT: Record<string, string> = {
+  korean: "western", western: "korean", japanese: "korean", chinese: "japanese", snack: "korean", asian: "korean", fusion: "korean",
 };
 const HOBBY_WORD: Record<string, string> = {
   exhibit: "전시",
@@ -121,42 +214,128 @@ const HOBBY_WORD: Record<string, string> = {
   spa: "스파",
   lp: "LP바",
 };
+const ANCHOR_HOBBIES = new Set(["exhibit", "craft", "game", "show", "sports", "spa"]);
 
 export interface TasteQuery {
   label: string;
+  bucket: "food" | "cafe" | "play" | "bar";
   keyword: string;
+  /** 이 검색어로 받을 결과 수 (카카오 최대 15) */
+  size: number;
 }
 
-/** 상세 취향으로 카테고리별 검색어 4~6개 */
-export function tasteQueries(region: string, t: TasteDetail, timeSlot: string): TasteQuery[] {
+/** 검색어를 정할 때 필요한 코스 뼈대 정보 */
+export interface QueryPlan {
+  start: number;
+  end: number;
+  meals: number;
+  breakfast: boolean;
+  bar: boolean;
+  /** 분류별 후보 목표 수 */
+  targets: { food: number; cafe: number; play: number; bar: number };
+  /** 오래 머무는 메인 활동이 필요한 긴 일정인지 */
+  anchorNeeded: boolean;
+}
+
+const pickOne = <T,>(list: T[]) => list[Math.floor(Math.random() * list.length)];
+const sizeFor = (target: number, n: number) => Math.min(15, Math.max(4, Math.ceil(target / Math.max(1, n)) + 2));
+
+/** 메뉴 이름 자체가 제외 음식·제외 가게 형태에 걸리면 검색하지 않아요 */
+function dishAllowed(dish: string, t: TasteDetail) {
+  return !gateReason({ name: dish, categoryName: dish, bucket: "food", slot: "MEAL" }, t);
+}
+
+function tierOf(t: TasteDetail): "low" | "mid" | "high" {
+  if (t.budget === "low") return "low";
+  if (t.budget === "high") return "high";
+  return t.swipes.meal === "B" ? "high" : "mid";
+}
+
+/** 식사 검색어: 서로 다른 계열 2가지 이상 + (있으면) 예산·웨이팅·분위기 수식어 한 개 */
+function foodQueries(region: string, t: TasteDetail, plan: QueryPlan): TasteQuery[] {
   const pet = t.pet === "required" ? "애견동반 " : "";
-  const qs: TasteQuery[] = [];
-
-  // 식사: 1·2등 음식 우선 (식사 스와이프 B면 레스토랑, 아니면 맛집)
-  const suffix = t.swipes.meal === "B" ? "레스토랑" : "맛집";
-  const foods = t.likeFoods.slice(0, 2).map((f) => FOOD_WORD[f]).filter(Boolean);
-  if (foods.length) foods.forEach((w) => qs.push({ label: "음식", keyword: `${region} ${pet}${w} ${w === "분식" ? "맛집" : suffix}` }));
-  else if (t.avoidFoods.includes("meat")) qs.push({ label: "음식", keyword: `${region} ${pet}비건 채식` });
-  else if (hasElders(t)) qs.push({ label: "음식", keyword: `${region} ${pet}한정식` });
-  else qs.push({ label: "음식", keyword: `${region} ${pet}${t.swipes.meal === "A" ? "노포 맛집" : t.swipes.meal === "B" ? "분위기 좋은 레스토랑" : "맛집"}` });
-
-  // 카페
-  const cafe = t.swipes.cafe === "A" ? "감성카페" : t.swipes.cafe === "B" || t.swipes.mood === "B" ? "조용한 카페" : "카페";
-  qs.push({ label: "카페", keyword: `${region} ${pet}${cafe}` });
-
-  // 놀거리: 고른 취미 중 최대 2개 (여러 개면 매번 조금씩 다르게)
-  const hobbies = [...t.hobbies].sort(() => Math.random() - 0.5).slice(0, 2);
-  if (hobbies.length) hobbies.forEach((h) => qs.push({ label: "놀거리", keyword: `${region} ${HOBBY_WORD[h]}` }));
-  else if (pet) qs.push({ label: "놀거리", keyword: `${region} 반려동물 동반 가볼만한곳` });
-  else {
-    const play = t.swipes.play === "A" ? "소품샵" : t.swipes.play === "B" ? "체험 공방" : t.swipes.mood === "A" ? "핫플" : "가볼만한곳";
-    qs.push({ label: "놀거리", keyword: `${region} ${play}` });
+  if (plan.meals === 0) {
+    return [{ label: "음식", bucket: "food", keyword: `${region} ${pet}맛집`, size: Math.max(4, plan.targets.food) }];
   }
+  const tier = tierOf(t);
+  const keywords: string[] = [];
+  // 계열 고르기: 1·2등 음식 → 하나뿐이면 어울리는 다른 계열 → 없으면 함께하는 사람·분위기 기준
+  let families = t.likeFoods.slice(0, 2);
+  if (families.length === 1) families.push(COMPLEMENT[families[0]] ?? "korean");
+  if (!families.length) {
+    if (t.avoidFoods.includes("meat")) families = ["korean", "western"];
+    else if (hasElders(t) || t.ageGroup === "50plus") families = ["korean", "chinese"];
+    else if (t.companionType === "couple" || t.swipes.meal === "B") families = ["western", "japanese"];
+    else families = ["korean", "japanese"];
+  }
+  for (const f of families) {
+    const options = (DISHES[f]?.[tier] ?? []).filter((d) => dishAllowed(d, t));
+    const fallback = (DISHES[f]?.mid ?? []).filter((d) => dishAllowed(d, t));
+    const dish = pickOne(options.length ? options : fallback.length ? fallback : ["맛집"]);
+    keywords.push(`${region} ${keywords.length === 0 ? pet : ""}${dish}`);
+  }
+  if (t.avoidFoods.includes("meat")) keywords.push(`${region} 비건 채식`);
+  if (plan.breakfast) keywords.push(`${region} 브런치`);
+  // 수식어 검색어 하나 (예산 > 웨이팅 > 분위기 순). 카카오는 수식어가 많으면 결과가 줄어서 두 단어까지만
+  const mod =
+    t.budget === "low" ? "가성비 맛집"
+    : t.budget === "high" ? "분위기 좋은 레스토랑"
+    : t.waiting === "none" ? "예약 맛집"
+    : t.waiting === "ok" ? "웨이팅 맛집"
+    : t.swipes.mood === "A" ? "핫플 맛집"
+    : t.swipes.mood === "B" ? "한적한 맛집"
+    : hasElders(t) ? "한정식" : "맛집";
+  if (dishAllowed(mod, t)) keywords.push(`${region} ${mod}`);
+  const uniq = [...new Set(keywords)];
+  const size = sizeFor(plan.targets.food, uniq.length);
+  return uniq.map((keyword) => ({ label: "음식", bucket: "food", keyword, size }));
+}
 
-  // 마무리 술: '술 없이'면 검색 안 함
-  const wantsDrink = !noDrinks(t) && (t.swipes.finish === "A" || (t.swipes.finish !== "B" && includesEvening(timeSlot)));
-  if (wantsDrink) qs.push({ label: "술집", keyword: `${region} ${t.swipes.mood === "A" ? "칵테일바" : "와인바"}` });
+function cafeQueries(region: string, t: TasteDetail, plan: QueryPlan): TasteQuery[] {
+  const pet = t.pet === "required" ? "애견동반 " : "";
+  const words: string[] = [];
+  words.push(
+    t.swipes.cafe === "A" ? "감성카페"
+    : t.swipes.cafe === "B" || t.swipes.mood === "B" || t.waiting === "none" ? "조용한 카페"
+    : t.swipes.mood === "A" ? "핫플 카페" : "카페",
+  );
+  if (t.swipes.cafe === "A") words.push("디저트카페");
+  if (plan.start < 600) words.push("베이커리");
+  if (plan.end >= 1260) words.push("24시 카페");
+  const size = sizeFor(plan.targets.cafe, words.length);
+  return words.map((w, i) => ({ label: "카페", bucket: "cafe", keyword: `${region} ${i === 0 ? pet : ""}${w}`, size }));
+}
+
+function playQueries(region: string, t: TasteDetail, plan: QueryPlan): TasteQuery[] {
+  const words: string[] = [];
+  // 고른 취미는 모두 (최대 6개, 넘으면 무작위 6개)
+  const hobbies = t.hobbies.length > 6 ? [...t.hobbies].sort(() => Math.random() - 0.5).slice(0, 6) : t.hobbies;
+  hobbies.forEach((h) => HOBBY_WORD[h] && words.push(HOBBY_WORD[h]));
+  if (!hobbies.length) {
+    words.push(t.swipes.play === "A" ? "소품샵" : t.swipes.play === "B" ? "체험 공방" : t.swipes.mood === "A" ? "핫플" : "가볼만한곳");
+  }
+  // 긴 일정인데 오래 머물 활동이 없으면 하나 더 (구경 위주면 전시, 아니면 체험)
+  if (plan.anchorNeeded && !hobbies.some((h) => ANCHOR_HOBBIES.has(h))) words.push(t.swipes.play === "B" ? "원데이클래스" : "전시");
+  if (t.pet === "required") words.push("반려동물 동반 가볼만한곳");
+  // 시간대: 이른 아침은 공원 산책, 밤늦게까지면 야경
+  if (plan.start < 600 && !words.includes("공원")) words.push("공원 산책");
+  if (plan.end >= 1230) words.push("야경 명소");
+  const uniq = [...new Set(words)];
+  const size = sizeFor(plan.targets.play, uniq.length);
+  return uniq.map((w) => ({ label: "놀거리", bucket: "play", keyword: `${region} ${w}`, size }));
+}
+
+function barQueries(region: string, t: TasteDetail, plan: QueryPlan): TasteQuery[] {
+  if (!plan.bar || noDrinks(t)) return [];
+  const w = t.swipes.mood === "A" ? "칵테일바" : t.budget === "low" ? "이자카야" : "와인바";
+  const qs: TasteQuery[] = [{ label: "술집", bucket: "bar", keyword: `${region} ${w}`, size: Math.max(5, plan.targets.bar + 2) }];
+  if (t.hobbies.includes("lp")) qs.push({ label: "술집", bucket: "bar", keyword: `${region} LP바`, size: 4 });
   return qs;
+}
+
+/** 상세 취향 + 코스 뼈대로 분류별 검색어 (식사 2계열 이상, 취미 전부, 시간대 검색어 포함) */
+export function tasteQueries(region: string, t: TasteDetail, plan: QueryPlan): TasteQuery[] {
+  return [...foodQueries(region, t, plan), ...cafeQueries(region, t, plan), ...playQueries(region, t, plan), ...barQueries(region, t, plan)];
 }
 
 /* ------------------------------ AI 지시문 ------------------------------ */
@@ -224,5 +403,18 @@ export function tastePromptLines(t: TasteDetail, opts: { transportGiven?: boolea
   if (tr) must.push(`이동 수단: ${tr.label} → 연달아 가는 두 장소는 ${HOP[tr.id]}로, 주소가 가까운 순서로 이어`);
   if (t.waiting) prefer.push(`웨이팅: ${labelOf(WAITING_OPTIONS, t.waiting)}${t.waiting === "none" ? " → 웨이팅 긴 유명 맛집은 피하고, 예약 가능한 곳 우선" : ""}`);
   if (t.budget) prefer.push(`1인 예산: ${labelOf(BUDGETS, t.budget)} → 이 가격대에 맞는 곳`);
+  // 카드 B: 체인·가게 형태 제외 (목록에서 이미 뺐지만 AI에게도 분명히)
+  must.push("카페는 스타벅스·투썸·이디야·메가커피·컴포즈·빽다방 같은 대형·저가 체인 카페를 넣지 마");
+  if (t.excludeFoodChains) must.push("음식점 프랜차이즈·체인점(버거·치킨·피자·분식·고깃집 체인 등)은 넣지 마. 개인이 운영하는 가게만");
+  if (t.excludeKinds?.length) {
+    must.push(`가고 싶지 않은 가게 형태: ${t.excludeKinds.map((k) => labelOf(EXCLUDE_KINDS, k) ?? k).join(", ")} → 이런 가게는 절대 넣지 마`);
+  }
+  // 카드 A: 평점 기준 (실제 검증은 서버가 구글 평점으로 해요)
+  if (t.ratingMode && t.ratingMode !== "any") {
+    const r = RATING_MODES.find((x) => x.id === t.ratingMode)!;
+    prefer.push(
+      `가게 고르는 기준: ${r.label}(${r.desc}) → ${t.ratingMode === "hidden" ? "유명 체인·관광객용 대형 매장보다 동네에서 평이 좋은 작은 가게" : "평이 좋고 이름난 가게"} 위주로`,
+    );
+  }
   return { must, prefer };
 }

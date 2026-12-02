@@ -11,12 +11,17 @@ const MATCH_RADIUS_M = 250;
 export interface PlaceHours {
   status: "ok" | "closedPermanently" | "closedTemporarily" | "noHours" | "notFound";
   hours?: OpeningHours;
+  /** Google 평점·리뷰 수 (같은 요청에서 함께 받아요. 영업시간과 같은 요금 등급이라 추가 비용 없음) */
+  rating?: number;
+  reviews?: number;
 }
 
 interface GPlace {
   displayName?: { text: string };
   location?: { latitude: number; longitude: number };
   businessStatus?: string;
+  rating?: number;
+  userRatingCount?: number;
   regularOpeningHours?: {
     periods?: { open: { day: number; hour: number; minute: number }; close?: { day: number; hour: number; minute: number } }[];
     weekdayDescriptions?: string[];
@@ -43,7 +48,8 @@ export async function lookupHours(p: { name: string; address: string; x: number;
       "Content-Type": "application/json",
       "X-Goog-Api-Key": process.env.GOOGLE_PLACES_API_KEY!,
       // 필요한 필드만 요청 (요금은 요청한 필드에 따라 달라져요)
-      "X-Goog-FieldMask": "places.displayName,places.location,places.businessStatus,places.regularOpeningHours",
+      "X-Goog-FieldMask":
+        "places.displayName,places.location,places.businessStatus,places.regularOpeningHours,places.rating,places.userRatingCount",
     },
     body: JSON.stringify({
       textQuery: `${p.name} ${p.address}`,
@@ -60,11 +66,12 @@ export async function lookupHours(p: { name: string; address: string; x: number;
     (g) => g.location && distanceM(p.y, p.x, g.location.latitude, g.location.longitude) <= MATCH_RADIUS_M,
   );
   if (!hit) return { status: "notFound" };
-  if (hit.businessStatus === "CLOSED_PERMANENTLY") return { status: "closedPermanently" };
-  if (hit.businessStatus === "CLOSED_TEMPORARILY") return { status: "closedTemporarily" };
+  const score = typeof hit.rating === "number" ? { rating: hit.rating, reviews: hit.userRatingCount ?? 0 } : {};
+  if (hit.businessStatus === "CLOSED_PERMANENTLY") return { status: "closedPermanently", ...score };
+  if (hit.businessStatus === "CLOSED_TEMPORARILY") return { status: "closedTemporarily", ...score };
   const r = hit.regularOpeningHours;
-  if (!r?.periods?.length) return { status: "noHours" };
-  return { status: "ok", hours: { periods: r.periods, weekdayText: r.weekdayDescriptions ?? [] } };
+  if (!r?.periods?.length) return { status: "noHours", ...score };
+  return { status: "ok", hours: { periods: r.periods, weekdayText: r.weekdayDescriptions ?? [] }, ...score };
 }
 
 /** 동시에 최대 limit개씩 실행 */

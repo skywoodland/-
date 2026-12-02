@@ -5,7 +5,8 @@
 import type { GenerateCourseRequest } from "@/lib/types";
 import type { KakaoPlace } from "./kakao";
 import { CourseGenError } from "./errors";
-import { tastePromptLines } from "./tasteRules";
+import { activityKind, tastePromptLines } from "./tasteRules";
+import { STAY_RANGES, blueprintText, type Blueprint } from "./blueprint";
 import { haversineMeters, moveModeLabel, type MoveContext } from "@/lib/itinerary";
 
 export interface AiStop {
@@ -117,15 +118,17 @@ export function buildPrompt(
   req: GenerateCourseRequest,
   fixed: KakaoPlace[],
   candidates: KakaoPlace[],
-  freeStops: number,
+  blueprint: Blueprint,
   startHHMM: string,
   endHHMM: string,
   travel: PromptTravel,
 ) {
   const o = travel.origin;
+  const freeStops = Math.max(1, blueprint.caps.total - fixed.length);
+  const kindTag = (p: KakaoPlace) => (p.slot === "ACTIVITY" ? `:${{ anchor: "오래", walk: "산책", light: "가볍게" }[activityKind(p)]}` : "");
   // id | 종류 | 이름 | 카테고리 | 주소 | 위도,경도 | 기준점에서 거리
   const line = (p: KakaoPlace) =>
-    `${p.id} | ${p.slot} | ${p.name} | ${p.categoryName} | ${p.address} | ${p.y.toFixed(4)},${p.x.toFixed(4)}${o ? ` | ${(haversineMeters(o, p) / 1000).toFixed(1)}km` : ""}`;
+    `${p.id} | ${p.slot}${kindTag(p)} | ${p.name} | ${p.categoryName} | ${p.address} | ${p.y.toFixed(4)},${p.x.toFixed(4)}${o ? ` | ${(haversineMeters(o, p) / 1000).toFixed(1)}km` : ""}`;
   const detail = req.taste ? tastePromptLines(req.taste, { transportGiven: true }) : { must: [], prefer: [] };
   const { ctx, maxHopMeters } = travel;
   const modeText = ctx.modes.map(moveModeLabel).join(" + ") || "도보 + 대중교통";
@@ -164,17 +167,24 @@ ${detailBlock}
 ${fixedLines}
 
 [실제 매장 목록] (id | 종류 | 이름 | 카테고리 | 주소 | 위도,경도 | 기준점 거리) — 카카오맵에서 검색한 실제 매장
-종류: MEAL=식당, CAFE=카페·디저트, ACTIVITY=놀거리·산책·전시·소품샵, BAR=술집
+종류: MEAL=식당, CAFE=카페·디저트, ACTIVITY=놀거리·산책·전시·소품샵(:오래=오래 머무는 메인 활동, :산책=산책·공원·야경, :가볍게=가볍게 둘러보기), BAR=술집
 ${candLines}
 
-[코스 흐름 — 절대 규칙]
-- MEAL 장소를 절대 연속으로 배치하지 마. (MEAL 바로 다음에 MEAL 금지)
-- 식사(MEAL)와 다음 식사(MEAL)는 시작 시각 기준 최소 4시간(최소 3시간 30분) 간격을 두고, 그 사이에는 반드시 CAFE나 ACTIVITY를 넣어.
-- CAFE도 두 곳을 연달아 넣지 마.
-- 시작~종료 시간대에 맞춰 현실적인 흐름으로 짜. 예) 12:00~18:00 → 점심 MEAL → CAFE → ACTIVITY(산책·구경),
-  14:00~20:00 → CAFE → ACTIVITY → 저녁 MEAL, 10:00~21:00 → ACTIVITY → 점심 MEAL → CAFE → ACTIVITY → 저녁 MEAL (→ 원하면 BAR).
-- 점심은 11:30~13:30, 저녁은 17:30~19:30 사이에 시작하는 게 자연스러워. 식사 시간이 아닌 때 MEAL을 억지로 넣지 마.
-- BAR는 저녁 식사 뒤 마지막에만.
+[코스 뼈대 — 서버가 시간대에 맞춰 미리 정한 칸. 이 순서·종류대로 채워]
+${blueprintText(blueprint)}
+- 식사(MEAL)는 최대 ${blueprint.caps.meal}끼, 카페(CAFE)는 최대 ${blueprint.caps.cafe}곳, 술집(BAR)은 최대 ${blueprint.caps.bar}곳, 전체는 최대 ${blueprint.caps.total}곳 (필수 장소 포함).
+  이 수를 넘기면 서버가 강제로 바꾸니, 남는 시간은 장소를 늘리지 말고 오래 머무는 ACTIVITY와 넉넉한 체류 시간으로 채워.
+- 필수 방문 장소는 같은 종류의 칸에 넣어 (예: 필수 장소가 식당이면 MEAL 칸 하나를 그 장소로).
+
+[상식 — 절대 규칙]
+- MEAL 연속 금지, 두 식사 시작 간격은 최소 3시간 30분. CAFE도 연달아 넣지 마.
+- 점심과 저녁은 서로 다른 음식 계열로 (예: 점심 국밥이면 저녁은 한식 말고 파스타·일식 등).
+- 시간대와 장소 성격을 맞춰: 술집·바는 18시 이후 마지막에만, 미술관·박물관은 17시 전에 시작, 카페는 21시 전에(24시 카페 제외),
+  아침 이른 시간(09시 전)은 공원·산책·베이커리, 늦은 밤은 야경·산책. 오전 10시 칵테일바, 밤 9시 미술관 같은 배치는 절대 안 돼.
+- 식사는 아침 07:00~10:00, 점심 11:00~14:00, 저녁 17:00~20:30 사이에 시작해. 점심 15:30, 저녁 16:00 같은 어중간한 식사 금지.
+- 종류별 현실적인 체류 시간(분): 식사 ${STAY_RANGES.meal.join("~")}(아침 ${STAY_RANGES.breakfast.join("~")}), 카페 ${STAY_RANGES.cafe.join("~")},
+  소품샵·서점 등 가볍게 ${STAY_RANGES.light.join("~")}, 산책·공원 ${STAY_RANGES.walk.join("~")}, 전시·공방·영화·스파 등 ${STAY_RANGES.anchor.join("~")}, 술집 ${STAY_RANGES.bar.join("~")}.
+  카페 3시간, 식사 20분 같은 억지 시간은 금지.
 
 [동선 — 절대 규칙]
 - 위도·경도를 보고 지그재그로 왔다 갔다 하지 말고, 한 방향으로 자연스럽게 이어지는 순서로 골라.
@@ -183,12 +193,12 @@ ${candLines}
 [할 일]
 1. 반드시 제공된 리스트의 id 중에서만 A안 ${freeStops}곳(fixed=false)을 골라. 리스트에 없는 매장은 절대 지어내지 마.
    필수 방문 장소는 이 ${freeStops}곳과 별도로 fixed=true인 stop으로 모두 넣고, 동선이 자연스러운 자리에 배치해.
-   (총 stop 수 = ${freeStops} + 필수 방문 장소 수). ${startHHMM}부터 ${endHHMM}까지 빈 시간이 없도록 이어서 짜.
+   (총 stop 수 = ${freeStops} + 필수 방문 장소 수). [코스 뼈대]의 칸 순서를 따르고, ${startHHMM}~${endHHMM} 안에서 자연스럽게 이어서 짜.
    stops는 방문 순서대로 정렬하고, 취향 카드·상세 취향에 맞는 곳을 우선해.
    [상세 취향 — 반드시 지킬 것]이 있으면 모든 장소가 그 조건을 지켜야 해. 같은 id는 한 번만.
 2. 시간은 현실적으로 계산해:
    - timeRange: 방문 시간대 "HH:MM ~ HH:MM"(24시간제). 다음 장소와의 사이에는 거리에 맞는 이동 시간을 비워 둬.
-   - stayMinutes: 총 체류 시간(분, 30~180). waitMinutes: 웨이팅·음식(음료) 대기 시간(분).
+   - stayMinutes: 총 체류 시간(분, 위 종류별 범위 안). waitMinutes: 웨이팅·음식(음료) 대기 시간(분).
    - timeBreakdown: 웨이팅, 음식 나오는 시간, 식사/체류 시간을 고려한 한 줄 안내. stayMinutes와 합이 맞아야 해.
      예) MEAL "웨이팅·음식 대기 약 20분 + 식사 50분 + 여유 20분", CAFE "커피 주문 및 대화·휴식 약 1시간 20분", ACTIVITY "전시 관람 약 1시간 + 굿즈숍 20분"
    - 인기 맛집이거나 점심(12~13시)·저녁(18~19시) 붐비는 시간의 MEAL은 웨이팅 버퍼를 넉넉히(25~40분) 잡아. 한산한 시간은 10~15분.

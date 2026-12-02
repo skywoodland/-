@@ -9,7 +9,7 @@ import type { TasteDetail } from "@/lib/taste";
 import type { SlotType } from "@/lib/itinerary";
 import { includesEvening } from "@/lib/timeRange";
 import { CourseGenError } from "./errors";
-import { avoidHit, isDrinkPlace, noDrinks, radiusOf, slotOf, tasteQueries } from "./tasteRules";
+import { gateReason, radiusOf, slotOf, tasteQueries, type QueryPlan, type TasteQuery } from "./tasteRules";
 
 const BASE = process.env.KAKAO_LOCAL_BASE_URL || "https://dapi.kakao.com";
 
@@ -170,7 +170,7 @@ export interface CollectResult {
   candidates: KakaoPlace[];
   unresolvedMustVisit: string[];
   queries: string[];
-  /** 제외 음식·술집 규칙으로 뺀 매장 수 */
+  /** 제외 규칙(음식·술집·체인·가게 형태)으로 뺀 매장 수 */
   excluded: number;
   /** 검색 중심 (필수 장소 또는 지역 중심) — 거리 계산 기준점 */
   center?: { x: number; y: number };
@@ -194,6 +194,8 @@ export async function collectPlaces(input: {
   taste?: TasteDetail;
   /** 이동 수단·연령대로 정한 검색 반경(m). 없으면 프로필 이동 수단 기준 */
   radius?: number;
+  /** 코스 뼈대에서 나온 검색 계획 (분류별 후보 목표 수·시간대) */
+  plan?: QueryPlan;
 }): Promise<CollectResult> {
   const key = process.env.KAKAO_REST_API_KEY;
   if (!key) throw new CourseGenError("MISSING_KEYS", "KAKAO_REST_API_KEY가 설정되지 않았어요", 500);
@@ -231,42 +233,30 @@ export async function collectPlaces(input: {
     fixed[0] ??
     (centers.length ? { x: centers.reduce((a, c) => a + c.x, 0) / centers.length, y: centers.reduce((a, c) => a + c.y, 0) / centers.length } : undefined);
 
-  // 2) 카테고리별 검색 (상세 취향이 있으면 1·2등 음식·취미 기준 4~6회, 예전 프로필은 3~4회) × 지역 수
+  // 2) 분류별 검색 (식사 2계열 이상·취미 전부·시간대 검색어, 검색어마다 결과 수를 나눠서) × 지역 수
   const perRegion = (regions.length > 1 && centers.length > 1 ? regions : [region]).map((r, i) => ({
     near: centers[i] ? { x: centers[i].x, y: centers[i].y, radius } : {},
-    queries: input.taste ? tasteQueries(r, input.taste, input.timeSlot) : buildCategoryQueries(r, input.tasteCards, input.timeSlot),
+    queries: input.taste && input.plan ? tasteQueries(r, input.taste, input.plan) : legacyQueries(r, input.tasteCards, input.timeSlot),
   }));
   const queries = perRegion.flatMap((p) => p.queries);
   const near = perRegion[0].near;
-  const lists = await Promise.all(perRegion.flatMap((p) => p.queries.map((q) => keyword(key, q.keyword, { size: 15, ...p.near }))));
+  const results = await Promise.all(
+    perRegion.flatMap((p) =>
+      p.queries.map(async (q) => ({ q, places: await keyword(key, q.keyword, { size: Math.min(15, q.size), ...p.near }) })),
+    ),
+  );
 
-  // 제외 음식(원천 배제)·'술 없이 마무리' → 후보 단계에서 아예 빼요
-  const avoid = input.taste?.avoidFoods ?? [];
-  const noDrink = noDrinks(input.taste);
-  let excluded = 0;
-  const blocked = (p: KakaoPlace) => {
-    // 지하철역·주차장·은행처럼 들르는 곳이 아닌 장소는 후보에서 빼요
-    if (isNotDestination(p)) return true;
-    if ((avoid.length && avoidHit(p, avoid)) || (noDrink && isDrinkPlace(p))) {
-      excluded++;
-      return true;
-    }
-    return false;
-  };
-
-  // 3) 중복 제거 + 카테고리 고르게 섞기 (라운드 로빈)
+  // 3) 제외 규칙(한 곳에서 판정) + 분류별 목표 수만큼 고르게 섞기
+  const target = input.plan ? Math.max(30, Object.values(input.plan.targets).reduce((a, b) => a + b, 0)) : TARGET;
   const seen = new Set(fixed.map((f) => f.id));
-  const candidates: KakaoPlace[] = [];
-  const maxLen = Math.max(0, ...lists.map((l) => l.length));
-  for (let i = 0; i < maxLen && candidates.length < TARGET; i++) {
-    for (const list of lists) {
-      const p = list[i];
-      if (!p || seen.has(p.id) || !Number.isFinite(p.x) || !Number.isFinite(p.y)) continue;
-      seen.add(p.id);
-      if (blocked(p)) continue;
-      candidates.push(p);
-      if (candidates.length >= TARGET) break;
-    }
+  let { candidates, excluded } = mergeCandidates(results, { taste: input.taste, plan: input.plan, seen, target });
+
+  // 체인 아닌 카페가 하나도 없으면(작은 동네) 카페 체인도 허용해요
+  if (!candidates.some((c) => c.bucket === "cafe") && results.some((r) => r.places.some((p) => p.bucket === "cafe"))) {
+    const again = mergeCandidates(results, { taste: input.taste, plan: input.plan, seen: new Set(fixed.map((f) => f.id)), target, allowCafeChains: true });
+    candidates = again.candidates;
+    excluded = again.excluded;
+    console.info("[generate-course] 체인 아닌 카페가 없어 체인 카페도 후보에 넣었어요");
   }
 
   // 25곳이 안 되면 기본 검색어로 한 번 더 채우기
@@ -275,10 +265,14 @@ export async function collectPlaces(input: {
       [`${region} 맛집`, `${region} 카페`, `${region} 가볼만한곳`].map((q) => keyword(key, q, { size: 15, page: 1, ...near })),
     );
     for (const p of more.flat()) {
-      if (candidates.length >= TARGET) break;
+      if (candidates.length >= target) break;
       if (seen.has(p.id) || !Number.isFinite(p.x) || !Number.isFinite(p.y)) continue;
       seen.add(p.id);
-      if (blocked(p)) continue;
+      if (isNotDestination(p)) continue;
+      if (gateReason(p, input.taste)) {
+        excluded++;
+        continue;
+      }
       candidates.push(p);
     }
   }
@@ -290,7 +284,7 @@ export async function collectPlaces(input: {
       422,
     );
   }
-  if (excluded) console.info(`[generate-course] 제외 음식·술집 규칙으로 ${excluded}곳을 뺐어요`);
+  if (excluded) console.info(`[generate-course] 제외 규칙(음식·술집·체인·가게 형태)으로 ${excluded}곳을 뺐어요`);
   return {
     fixed,
     candidates,
@@ -299,4 +293,65 @@ export async function collectPlaces(input: {
     excluded,
     center: center ? { x: center.x, y: center.y } : undefined,
   };
+}
+
+/** 예전 프로필(상세 취향 없음)용 검색어 → 새 검색어 모양으로 */
+function legacyQueries(region: string, tasteCards: string[], timeSlot: string): TasteQuery[] {
+  const bucket: Record<string, TasteQuery["bucket"]> = { 음식: "food", 카페: "cafe", 놀거리: "play", 술집: "bar" };
+  return buildCategoryQueries(region, tasteCards, timeSlot).map((q) => ({ ...q, bucket: bucket[q.label] ?? "play", size: 15 }));
+}
+
+/**
+ * 검색 결과 → 후보 목록 (서버 전용, 순수 함수라 테스트에서도 써요)
+ * - 들르는 곳이 아닌 장소·제외 규칙(gateReason)에 걸리는 곳은 빼요
+ * - 분류(식사·카페·놀거리·술집)별 목표 수까지는 검색어끼리 번갈아 가며 고르게, 남는 자리는 아무 분류로 채워요
+ */
+export function mergeCandidates(
+  results: { q: TasteQuery; places: KakaoPlace[] }[],
+  opts: { taste?: TasteDetail; plan?: QueryPlan; seen: Set<string>; target: number; allowCafeChains?: boolean },
+): { candidates: KakaoPlace[]; excluded: number } {
+  const { taste, plan, seen, target } = opts;
+  let excluded = 0;
+  const ok = (p: KakaoPlace) => {
+    if (seen.has(p.id) || !Number.isFinite(p.x) || !Number.isFinite(p.y)) return false;
+    if (isNotDestination(p)) return false;
+    if (gateReason(p, taste, { allowCafeChains: opts.allowCafeChains })) {
+      seen.add(p.id);
+      excluded++;
+      return false;
+    }
+    return true;
+  };
+  const candidates: KakaoPlace[] = [];
+  const count: Record<string, number> = { food: 0, cafe: 0, play: 0, bar: 0 };
+  const quota = plan?.targets ?? { food: target, cafe: target, play: target, bar: target };
+  const take = (p: KakaoPlace, b: string) => {
+    seen.add(p.id);
+    candidates.push(p);
+    count[b] = (count[b] ?? 0) + 1;
+  };
+  const maxLen = Math.max(0, ...results.map((r) => r.places.length));
+  // 1차: 분류별 목표 수까지 (라운드 로빈)
+  for (let i = 0; i < maxLen && candidates.length < target; i++) {
+    for (const { q, places } of results) {
+      const p = places[i];
+      if (!p || count[q.bucket] >= quota[q.bucket] || !ok(p)) continue;
+      take(p, q.bucket);
+      if (candidates.length >= target) break;
+    }
+  }
+  // 2차: 남는 자리 채우기 (놀거리 → 카페 → 식사 순으로, 긴 일정일수록 식사·카페가 넘치지 않게)
+  const order: TasteQuery["bucket"][] = ["play", "cafe", "food", "bar"];
+  for (const b of order) {
+    for (let i = 0; i < maxLen && candidates.length < target; i++) {
+      for (const { q, places } of results) {
+        if (q.bucket !== b) continue;
+        const p = places[i];
+        if (!p || !ok(p)) continue;
+        take(p, b);
+        if (candidates.length >= target) break;
+      }
+    }
+  }
+  return { candidates, excluded };
 }

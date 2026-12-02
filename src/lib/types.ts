@@ -41,6 +41,9 @@ export interface Place {
   bestTime?: string;
   /** Google Places에서 받은 영업시간 (없으면 정보 없음) */
   openingHours?: OpeningHours;
+  /** Google 평점 (1~5)·리뷰 수 — 코스를 만들 때 평점 기준 검증에 써요 */
+  googleRating?: number;
+  googleReviews?: number;
   /** 코스 흐름용 장소 종류: MEAL 식당 · CAFE 카페 · ACTIVITY 놀거리 · BAR 술집 */
   slotType?: SlotType;
   /** AI가 잡은 총 체류 시간(분) — timeBreakdown이 이 시간 기준이에요 */

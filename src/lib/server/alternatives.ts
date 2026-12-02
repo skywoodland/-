@@ -8,7 +8,7 @@ import { openStatus } from "@/lib/hours";
 import { fillHours, isOffDay, toPlace } from "./engine";
 import { isNotDestination, keyword, type Bucket, type KakaoPlace } from "./kakao";
 import { placesEnabled } from "./places";
-import { avoidHit, isDrinkPlace, noDrinks, radiusOf } from "./tasteRules";
+import { gateReason, radiusOf } from "./tasteRules";
 
 const WANT = 4;
 /** A안 바로 근처 (동선이 크게 바뀌지 않게) */
@@ -38,9 +38,8 @@ export async function findAlternatives(
   const key = process.env.KAKAO_REST_API_KEY;
   if (!key) throw new Error("KAKAO_REST_API_KEY가 설정되지 않았어요");
 
-  const avoid = taste?.avoidFoods ?? [];
-  const noDrink = noDrinks(taste);
-  const blocked = (p: KakaoPlace) => (avoid.length > 0 && !!avoidHit(p, avoid)) || (noDrink && isDrinkPlace(p));
+  // 코스를 만들 때와 같은 제외 규칙 (제외 음식·술·카페 체인·음식점 체인·가게 형태)
+  const blocked = (p: KakaoPlace) => !!gateReason(p, taste);
 
   // 검색은 장소마다 동시에, 고르기는 순서대로 (같은 매장이 두 장소의 예비안에 겹치지 않게)
   const found = await Promise.all(req.stops.map((s) => searchNear(key, s, taste)));

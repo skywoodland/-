@@ -14,6 +14,9 @@ import {
   AVOID_FOODS,
   BUDGETS,
   COMPANIONS,
+  EXCLUDE_KINDS,
+  RATING_MODES,
+  excludeKindLock,
   HOBBIES,
   LIKE_FOODS,
   MAX_LIKE_FOODS,
@@ -696,20 +699,28 @@ function Chip({
   onClick,
   badge,
   tone = "primary",
+  disabled,
+  title,
 }: {
   option: Option;
   on: boolean;
   onClick: () => void;
   badge?: string;
   tone?: "primary" | "danger";
+  disabled?: boolean;
+  title?: string;
 }) {
   return (
     <button
       onClick={onClick}
       aria-pressed={on}
+      disabled={disabled}
+      title={title}
       className={cn(
         "relative flex items-center gap-1.5 rounded-full border px-3.5 py-2 text-sm font-medium transition active:scale-[0.97]",
-        on
+        disabled
+          ? "cursor-not-allowed border-dashed border-gray-200 text-gray-400"
+          : on
           ? tone === "danger"
             ? "border-red-400 bg-red-50 text-red-600"
             : "border-primary bg-primary-soft text-primary"
@@ -813,7 +824,76 @@ function DetailStep({
         </div>
       </Section>
 
-      <Section n={3} title="취미·활동" hint="여러 개 고를 수 있어요 · 지도에서 찾을 수 있는 장소 위주로 넣어요">
+      <Section n={3} title="가게 고르는 기준" hint="식사·카페·술집에 적용해요 · 구글 리뷰가 적은 동네 가게는 무조건 빼지 않아요">
+        <div className="grid grid-cols-2 gap-2">
+          {RATING_MODES.map((o) => {
+            const on = (taste.ratingMode ?? "any") === o.id;
+            return (
+              <button
+                key={o.id}
+                onClick={() => setTaste((t) => ({ ...t, ratingMode: o.id === "any" ? undefined : o.id }))}
+                aria-pressed={on}
+                className={cn(
+                  "flex flex-col items-start gap-1 rounded-2xl border px-3 py-3 text-left transition active:scale-[0.98]",
+                  on ? "border-primary bg-primary-soft" : "border-gray-200",
+                )}
+              >
+                <span className={cn("text-sm font-semibold break-keep", on ? "text-primary" : "text-gray-800")}>
+                  <span className="mr-1">{o.emoji}</span>
+                  {o.label}
+                </span>
+                <span className="text-[11px] leading-snug text-stone break-keep">{o.desc}</span>
+              </button>
+            );
+          })}
+        </div>
+      </Section>
+
+      <Section n={4} title="빼고 싶은 가게" hint="카페는 대형·저가 체인을 늘 빼요 · 음식점 체인은 켤 때만 빼요">
+        <button
+          role="switch"
+          aria-checked={!!taste.excludeFoodChains}
+          onClick={() => setTaste((t) => ({ ...t, excludeFoodChains: t.excludeFoodChains ? undefined : true }))}
+          className="mb-4 flex w-full items-center justify-between rounded-2xl border border-gray-200 px-4 py-3 text-left"
+        >
+          <span>
+            <span className="block text-sm font-semibold">🏷️ 음식점 프랜차이즈·체인점 빼기</span>
+            <span className="mt-0.5 block text-[11px] text-stone">버거·치킨·분식·고깃집 체인 등</span>
+          </span>
+          <span className={cn("relative h-6 w-11 shrink-0 rounded-full transition", taste.excludeFoodChains ? "bg-primary" : "bg-gray-200")}>
+            <span
+              className={cn(
+                "absolute top-0.5 h-5 w-5 rounded-full bg-white shadow-sm transition-all",
+                taste.excludeFoodChains ? "left-[22px]" : "left-0.5",
+              )}
+            />
+          </span>
+        </button>
+        <p className="mb-2 text-xs font-semibold text-gray-500">가고 싶지 않은 가게 형태 (여러 개)</p>
+        <div className="flex flex-wrap gap-2">
+          {EXCLUDE_KINDS.map((k) => {
+            const lock = excludeKindLock(taste, k.id);
+            const on = (taste.excludeKinds ?? []).includes(k.id);
+            return (
+              <Chip
+                key={k.id}
+                option={lock ? { ...k, label: `${k.label} · ${lock}` } : k}
+                tone="danger"
+                on={on && !lock}
+                disabled={!!lock}
+                onClick={() =>
+                  setTaste((t) => {
+                    const cur = t.excludeKinds ?? [];
+                    return { ...t, excludeKinds: cur.includes(k.id) ? cur.filter((x) => x !== k.id) : [...cur, k.id] };
+                  })
+                }
+              />
+            );
+          })}
+        </div>
+      </Section>
+
+      <Section n={5} title="취미·활동" hint="여러 개 고를 수 있어요 · 고른 활동을 모두 골고루 찾아요">
         <div className="flex flex-wrap gap-2">
           {HOBBIES.map((h) => (
             <Chip key={h.id} option={h} on={taste.hobbies.includes(h.id)} onClick={() => toggle("hobbies", h.id)} />
@@ -821,7 +901,7 @@ function DetailStep({
         </div>
       </Section>
 
-      <Section n={4} title="반려동물 동반 여부">
+      <Section n={6} title="반려동물 동반 여부">
         <SingleChoice
           options={PET_OPTIONS}
           value={taste.pet}
@@ -832,11 +912,11 @@ function DetailStep({
         />
       </Section>
 
-      <Section n={5} title="선호하는 이동 수단" hint="장소 사이 거리를 이동 수단에 맞게 조절해요">
+      <Section n={7} title="선호하는 이동 수단" hint="장소 사이 거리를 이동 수단에 맞게 조절해요">
         <SingleChoice options={TRANSPORTS} value={taste.transport} onChange={(v) => setTaste((t) => ({ ...t, transport: v }))} cols={4} />
       </Section>
 
-      <Section n={6} title="추가 편의 옵션">
+      <Section n={8} title="추가 편의 옵션">
         <p className="mb-2 text-xs font-semibold text-gray-500">웨이팅</p>
         <SingleChoice options={WAITING_OPTIONS} value={taste.waiting} onChange={(v) => setTaste((t) => ({ ...t, waiting: v }))} />
         <p className="mt-4 mb-2 text-xs font-semibold text-gray-500">1인 예산</p>
