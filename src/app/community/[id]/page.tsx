@@ -3,18 +3,18 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
-import { ExternalLink, Heart, Lock, MessageCircle, Send, Share2, Trash2 } from "lucide-react";
+import { ExternalLink, Heart, Lock, MessageCircle, Send, Share2, Star, Trash2 } from "lucide-react";
 import { chipOf } from "@/lib/taste";
 import { ProfileAvatar } from "@/components/ProfileAvatar";
 import { api } from "@/lib/api";
 import { BOOKING_PROVIDERS } from "@/lib/booking";
-import type { CommunityComment, CourseDetail } from "@/lib/types";
+import { AUDIENCES, type CommunityComment, type CourseDetail } from "@/lib/types";
 import { useApp } from "@/components/AppProvider";
 import { BottomSheet, MockPhoto, SubHeader, VerifiedMark } from "@/components/ui";
 import { CourseMap } from "@/components/CourseMap";
 import { RouteArtSection } from "@/components/RouteArtSection";
 import { TagPin } from "@/components/PhotoTags";
-import { TRAVEL_MIN, cn, formatCount, formatMin } from "@/lib/utils";
+import { cn, formatCount, formatMin } from "@/lib/utils";
 import { timeSlotText } from "@/lib/timeRange";
 
 function ago(iso: string) {
@@ -56,8 +56,9 @@ export default function CourseDetailPage() {
     );
   }
 
-  const times: number[] = [];
-  course.stops.reduce((t, s) => (times.push(t), t + s.duration + TRAVEL_MIN), course.startMin);
+  // 시간표: 서버가 계산한 실제 도착 시각 (게시자가 숨기면 표시 안 함)
+  const times: number[] | undefined = course.times;
+  const verifiedCount = course.photos.length;
   const comments = course.commentList;
   const setComments = (list: CommunityComment[]) => setCourse({ ...course, commentList: list, comments: list.length });
 
@@ -154,14 +155,34 @@ export default function CourseDetailPage() {
           {course.verified && <VerifiedMark className="text-2xl" />}
         </div>
         {course.summary && <p className="mt-2 text-[15px] text-gray-600">{course.summary}</p>}
+        {/* 게시자가 쓴 소개글·추천 대상·해시태그 */}
+        {course.intro && <p className="mt-3 rounded-2xl bg-sand/60 px-4 py-3 text-[14px] leading-relaxed whitespace-pre-line text-gray-700">{course.intro}</p>}
+        {((course.audience?.length ?? 0) > 0 || (course.hashtags?.length ?? 0) > 0) && (
+          <div className="mt-2.5 flex flex-wrap gap-1.5">
+            {course.audience?.map((a) => (
+              <span key={a} className="rounded-full bg-primary-soft px-2.5 py-1 text-xs font-semibold text-primary">
+                {AUDIENCES.find((x) => x.id === a)?.label} 추천
+              </span>
+            ))}
+            {course.hashtags?.map((t) => (
+              <span key={t} className="rounded-full bg-sand px-2.5 py-1 text-xs font-semibold text-gray-700">
+                #{t}
+              </span>
+            ))}
+          </div>
+        )}
         <p className="mt-1 text-xs text-gray-400">
           {course.day}요일 · {timeSlotText(course.timeSlot)} · {ago(course.publishedAt)} 게시
         </p>
-        {course.verified && (
+        {course.verified ? (
           <p className="mt-2 inline-flex rounded-full bg-primary-soft px-2.5 py-1 text-xs font-semibold text-primary">
             🏅 작성자가 모든 장소를 실제로 방문해 사진으로 인증했어요
           </p>
-        )}
+        ) : verifiedCount > 0 ? (
+          <p className="mt-2 inline-flex rounded-full bg-sage px-2.5 py-1 text-xs font-semibold text-sage-ink">
+            📸 {course.stops.length}곳 중 {verifiedCount}곳을 사진으로 인증했어요
+          </p>
+        ) : null}
 
         {/* 인증 코스 그림 지도 (주인은 만들기, 다른 사람은 보기) */}
         <RouteArtSection courseId={course.id} className="mt-4" />
@@ -199,7 +220,8 @@ export default function CourseDetailPage() {
         <h2 className="mb-1 text-[17px] font-bold">코스 타임라인</h2>
         <p className="mb-4 text-xs text-gray-400">사진 위 + 는 메뉴, # 는 스팟 정보예요. 눌러서 확인해 보세요.</p>
         <ol className="relative flex flex-col gap-7 border-l-2 border-dashed border-gray-200 pl-5">
-          {course.stops.map(({ place: p }, i) => {
+          {course.stops.map((st, i) => {
+            const p = st.place;
             const photo = course.photos.find((x) => x.stopIndex === i);
             const booking = photo?.bookingUrl ? BOOKING_PROVIDERS.find((b) => b.id === photo.bookingProvider) : null;
             return (
@@ -207,7 +229,10 @@ export default function CourseDetailPage() {
                 <span className="absolute top-0 -left-[31px] flex h-6 w-6 items-center justify-center rounded-full bg-primary text-xs font-bold text-white ring-4 ring-white">
                   {i + 1}
                 </span>
-                <p className="text-xs font-semibold text-primary">{formatMin(times[i])}</p>
+                <p className="flex items-center gap-1.5 text-xs font-semibold text-primary">
+                  {times ? formatMin(times[i]) : `${i + 1}번째`}
+                  {photo && <span className="rounded-full bg-sage px-1.5 py-0.5 text-[10.5px] text-sage-ink">📸 인증</span>}
+                </p>
                 <p className="mt-0.5 text-base font-bold">
                   {p.name} <span className="text-xs font-normal text-gray-400">{p.category}</span>
                 </p>
@@ -239,6 +264,34 @@ export default function CourseDetailPage() {
                   >
                     {booking.label}에서 예약하기 <ExternalLink size={14} />
                   </a>
+                )}
+                {/* 게시자가 더 올린 사진 */}
+                {st.extraPhotos && st.extraPhotos.length > 0 && (
+                  <div className="no-scrollbar mt-2 flex gap-1.5 overflow-x-auto">
+                    {st.extraPhotos.map((u, k) => (
+                      // eslint-disable-next-line @next/next/no-img-element
+                      <img key={u} src={u} alt={`${p.name} 사진 ${k + 2}`} loading="lazy" className="h-28 w-28 shrink-0 rounded-xl object-cover" />
+                    ))}
+                  </div>
+                )}
+                {/* 별점·한줄평 */}
+                {(st.rating || st.review) && (
+                  <div className="mt-2 rounded-xl bg-sand/60 px-3 py-2">
+                    {st.rating && (
+                      <span className="flex items-center gap-0.5" role="img" aria-label={`별점 ${st.rating}점`}>
+                        {[1, 2, 3, 4, 5].map((k) => (
+                          <Star key={k} size={14} className={k <= st.rating! ? "fill-primary text-primary" : "text-line-strong"} />
+                        ))}
+                      </span>
+                    )}
+                    {st.review && <p className="mt-0.5 text-[13.5px] text-gray-700">“{st.review}”</p>}
+                  </div>
+                )}
+                {(typeof st.cost === "number" || st.note) && (
+                  <p className="mt-1.5 flex flex-wrap gap-x-3 gap-y-0.5 text-xs text-stone">
+                    {typeof st.cost === "number" && <span className="font-num">1인 약 {st.cost.toLocaleString()}원</span>}
+                    {st.note && <span>📝 {st.note}</span>}
+                  </p>
                 )}
                 {p.summary?.[0] && <p className="mt-2 text-sm text-gray-600">{p.summary[0]}</p>}
               </li>

@@ -22,13 +22,36 @@ function makeClient() {
     // 서버리스 함수 하나가 연결을 많이 잡지 않도록
     max: Number(process.env.DATABASE_POOL_MAX ?? 3),
   });
-  return new PrismaClient({ adapter });
+  // publishMeta는 8단계 DB 업그레이드 전에는 없는 칸이라 기본 조회에서 빼요 (필요한 곳에서만 select로 따로 읽고, 실패하면 기본값)
+  return new PrismaClient({ adapter, omit: { course: { publishMeta: true } } });
 }
 
-const g = globalThis as unknown as { __prisma?: PrismaClient };
+/** 게시 꾸미기 읽기 (DB 업그레이드 전이면 null) */
+export async function readPublishMeta(courseId: string): Promise<unknown> {
+  try {
+    const r = await db().course.findUnique({ where: { id: courseId }, select: { publishMeta: true } });
+    return r?.publishMeta ?? null;
+  } catch {
+    return null;
+  }
+}
+
+/** 게시 꾸미기 저장 (DB 업그레이드 전이면 false) */
+export async function writePublishMeta(courseId: string, meta: object): Promise<boolean> {
+  try {
+    await db().course.update({ where: { id: courseId }, data: { publishMeta: meta }, select: { id: true } });
+    return true;
+  } catch (e) {
+    console.warn("[publishMeta] 저장 실패 (supabase-upgrade-8.sql 실행 필요?)", e instanceof Error ? e.message : e);
+    return false;
+  }
+}
+
+type Db = ReturnType<typeof makeClient>;
+const g = globalThis as unknown as { __prisma?: Db };
 
 /** 처음 쓸 때 연결 (DATABASE_URL이 없으면 그때 에러) */
-export function db(): PrismaClient {
+export function db(): Db {
   if (!g.__prisma) g.__prisma = makeClient();
   return g.__prisma;
 }

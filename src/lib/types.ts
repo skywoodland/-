@@ -147,7 +147,56 @@ export interface EditorStop {
   gapBefore?: number;
   /** 다음 장소까지 찾아 둔 실제 대중교통 경로 (어느 장소 사이인지 함께 저장, route=null이면 경로 없음) */
   transit?: { fromId: string; toId: string; route: TransitRoute | null };
+  /** 내 메모 (예약 시간·주문할 메뉴 등, 200자까지) */
+  note?: string;
+  /** 예상 비용 (1인, 원) */
+  cost?: number;
+  /** 다음 장소까지 직접 고른 이동 수단 (toId 장소로 갈 때만 적용. 순서가 바뀌면 자동 추천으로 돌아가요) */
+  moveMode?: { mode: MoveMode; toId: string };
+  /** 고정: [AI로 다시 짜기]를 해도 이 장소는 남겨요 (최대 3곳) */
+  locked?: boolean;
 }
+
+/* ---------------- 게시 꾸미기 (Course.publishMeta) ---------------- */
+
+/** 추천 대상 */
+export const AUDIENCES = [
+  { id: "solo", label: "혼자" },
+  { id: "couple", label: "연인" },
+  { id: "friends", label: "친구" },
+  { id: "family", label: "가족" },
+  { id: "parents", label: "부모님과" },
+  { id: "kids", label: "아이와" },
+  { id: "pet", label: "반려동물과" },
+] as const;
+export type AudienceId = (typeof AUDIENCES)[number]["id"];
+
+/** 장소별 게시 내용 (인증 사진은 StopPhoto, 나머지는 여기) */
+export interface PublishStopMeta {
+  /** 이 장소 id일 때만 보여요 (게시 뒤 장소를 바꾸면 숨김) */
+  placeId: string;
+  /** 1~5 */
+  rating?: number;
+  /** 한줄평 (100자까지) */
+  review?: string;
+  /** 대표 사진 말고 더 올린 사진 (최대 4장, 순서대로) */
+  photos?: string[];
+}
+
+export interface PublishMeta {
+  /** 코스 소개글 (300자까지) */
+  intro?: string;
+  /** #없이 저장 (최대 8개, 15자까지) */
+  hashtags?: string[];
+  audience?: AudienceId[];
+  /** 공개 항목 (없으면 시간표만 공개) */
+  show?: { times: boolean; cost: boolean; memo: boolean };
+  /** key = 장소 순서(0부터) */
+  stops?: Record<string, PublishStopMeta>;
+}
+
+/** 전체 공개(커뮤니티 목록) / 링크가 있는 사람만 */
+export type Visibility = "public" | "link";
 
 /** POST /api/alternatives 요청: 예비안을 찾을 장소들 */
 export interface AlternativesRequest {
@@ -328,8 +377,23 @@ export interface CourseDetail extends FeedCourse {
   day: string;
   timeSlot: string;
   startMin: number;
-  /** 선택된 장소 + 머무는 시간 */
-  stops: { place: Place; duration: number }[];
+  /** 선택된 장소 + 머무는 시간. 메모·비용은 게시자가 공개했을 때만, 별점·한줄평·추가 사진은 게시할 때 적은 것 */
+  stops: {
+    place: Place;
+    duration: number;
+    note?: string;
+    cost?: number;
+    rating?: number;
+    review?: string;
+    extraPhotos?: string[];
+  }[];
+  /** 장소별 도착 시각 (게시자가 시간표를 숨기면 없음) */
+  times?: number[];
   photos: StopPhotoData[];
   commentList: CommunityComment[];
+  intro?: string;
+  hashtags?: string[];
+  audience?: AudienceId[];
+  /** 게시 화면에서 다시 고칠 때 쓰는 원본 (주인에게만) */
+  meta?: PublishMeta;
 }

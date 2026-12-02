@@ -109,7 +109,7 @@ const RETRY_WAITS_SEC = [5, 10, 15, 20, 30, 30, 45, 60];
 const RETRY_BUDGET_MS = 8 * 60 * 1000;
 
 /** DB에 저장하는 코스 필드 (isNew 같은 화면용 값은 제외) */
-const PERSISTED: (keyof MyCourse)[] = ["pinned", "stops", "title", "startMin"];
+const PERSISTED: (keyof MyCourse)[] = ["pinned", "stops", "title", "startMin", "day"];
 const SAVE_DELAY_MS = 600;
 
 interface MeResponse {

@@ -93,6 +93,9 @@ model Course {
   verifiedAt     DateTime?
   /// 커뮤니티 코스를 '내 코스로 담기'로 복사했다면 원본 코스 id
   remixedFromId  String?
+  /// 게시 꾸미기 { intro, hashtags, audience, show: { times, cost, memo }, stops: { [stopIndex]: { placeId, rating, review, photos } } }
+  /// (supabase-upgrade-8.sql. 실행 전 DB에서도 앱이 멈추지 않게 기본 조회에서는 빼고(db.ts omit) 필요할 때만 따로 읽어요)
+  publishMeta    Json?
   createdAt      DateTime  @default(now())
   updatedAt      DateTime  @updatedAt
 

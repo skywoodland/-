@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { auth } from "@/auth";
-import { db } from "@/lib/server/db";
+import { db, readPublishMeta } from "@/lib/server/db";
 import { feedInclude, toDetail } from "@/lib/server/community";
 import { dbErrorText, jsonError, missingAuthEnv } from "@/lib/server/session";
 import { validShareToken } from "@/lib/server/share";
@@ -18,14 +18,16 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
     const prisma = db();
     const c = await prisma.course.findUnique({ where: { id }, include: { ...feedInclude, photos: true } });
     if (!c || (!c.isPublic && c.userId !== me && !validShareToken(id, new URL(req.url).searchParams.get("s")))) return jsonError(404, "코스를 찾을 수 없어요");
-    const [like, comments] = await Promise.all([
+    const [like, comments, meta] = await Promise.all([
       me ? prisma.like.findUnique({ where: { userId_courseId: { userId: me, courseId: id } } }) : null,
       prisma.comment.findMany({ where: { courseId: id }, include: { user: { select: { nickname: true } } }, orderBy: { createdAt: "asc" }, take: 100 }),
+      readPublishMeta(id),
     ]);
     return NextResponse.json({
       course: toDetail(c, {
         likedByMe: !!like,
         isMine: c.userId === me,
+        meta,
         comments: comments.map((m) => ({
           id: m.id,
           nickname: m.user.nickname ?? "알 수 없음",

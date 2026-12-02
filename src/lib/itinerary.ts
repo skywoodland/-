@@ -86,6 +86,8 @@ export interface MoveLeg {
   recommend?: boolean;
   /** 대중교통 구간이고 실제 경로를 찾았으면 노선·시간 */
   transit?: TransitRoute;
+  /** 사용자가 이 구간의 이동 수단을 직접 골랐는지 */
+  chosen?: boolean;
 }
 
 /** 두 지점 직선거리(m). x = 경도, y = 위도 */
@@ -245,6 +247,25 @@ export function planLeg(from: Pick<Place, "x" | "y">, to: Pick<Place, "x" | "y">
   return { distanceMeters: d, estimatedMoveMinutes: minutes, mode, moveTip: tip, ...(recommend ? { recommend } : {}) };
 }
 
+/** 사용자가 직접 고른 이동 수단으로 계산한 구간 (추천 문구 없이 시간·거리만) */
+export function planLegAs(from: Pick<Place, "x" | "y">, to: Pick<Place, "x" | "y">, ctx: MoveContext, mode: MoveMode): MoveLeg | undefined {
+  if (!hasXY(from) || !hasXY(to)) return undefined;
+  const d = haversineMeters(from, to);
+  const minutes = round5(rawMinutes(mode, d, ctx));
+  const tips: Record<MoveMode, string> = {
+    walk: `걸어서 약 ${dur(minutes)} 거리예요.`,
+    transit: `대중교통으로 약 ${minutes}분이에요.`,
+    car: `차로 약 ${minutes}분이에요. 도착지 주차 가능 여부를 미리 확인해 주세요.`,
+    taxi: `택시로 약 ${minutes}분이에요.`,
+    bike: `${ctx.seoul ? "따릉이" : "자전거"}로 약 ${minutes}분이에요.`,
+    kickboard: `전동킥보드로 약 ${minutes}분이에요. 헬멧 착용하고 안전하게 이동하세요!`,
+  };
+  return { distanceMeters: d, estimatedMoveMinutes: minutes, mode, moveTip: tips[mode], chosen: true };
+}
+
+/** 이동 조건이 없는 예전 코스에서 구간 수단을 직접 고를 때 쓰는 기본 조건 */
+const FALLBACK_CTX: MoveContext = { modes: ["walk", "transit"], seoul: false, fragile: false, senior: false };
+
 /** 예전 코스(이동 조건 없음)·좌표 없는 장소의 이동 시간 */
 export const DEFAULT_TRAVEL_MIN = 20;
 
@@ -256,10 +277,12 @@ export const courseMoveContext = (stops: EditorStop[]) => stops.find((s) => s.tr
 export function courseLegs(stops: EditorStop[]): (MoveLeg | undefined)[] {
   const ctx = courseMoveContext(stops);
   return stops.slice(0, -1).map((s, i) => {
-    if (!ctx) return undefined;
     const from = s.options[s.selected];
     const to = stops[i + 1].options[stops[i + 1].selected];
-    const leg = planLeg(from, to, ctx);
+    // 이 구간 수단을 직접 골랐으면 (그 다음 장소가 그대로일 때만) 그 수단으로
+    const chosen = s.moveMode && s.moveMode.toId === to.id ? s.moveMode.mode : undefined;
+    if (!ctx && !chosen) return undefined;
+    const leg = chosen ? planLegAs(from, to, ctx ?? FALLBACK_CTX, chosen) : planLeg(from, to, ctx!);
     if (leg?.mode === "transit") {
       const cached = s.transit;
       if (cached && cached.fromId === from.id && cached.toId === to.id && cached.route) {

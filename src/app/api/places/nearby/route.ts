@@ -1,6 +1,7 @@
 /**
  * 코스에 장소 하나 더 넣기 (편집 화면의 [+ 다른 장소 넣기] → 카테고리 선택)
- * POST /api/places/nearby { category, x, y, day, start, end, excludeIds, profileId }
+ * POST /api/places/nearby { category | query, x, y, day, start, end, excludeIds, profileId }
+ * - query(직접 검색)면 카테고리 규칙 없이 그 이름으로 찾아요: 코스 근처 20km 안을 정확도 순, 없으면 전국
  * - 앞뒤 장소 사이 근처에서 그 카테고리의 실제 매장을 카카오 로컬로 찾아요 (AI 없음)
  * - 키워드만으로 찾으면 '보라매공원점' 같은 식당도 '공원'에 걸리므로, 카카오 카테고리(category_name·그룹 코드)로 한 번 더 걸러요
  * - 제외 음식은 내 프로필 기준으로 빼고, 영업시간 키가 있으면 그 요일에 쉬는 곳은 빼고 여는 곳을 앞으로
@@ -54,14 +55,15 @@ const str = (v: unknown, max: number) => (typeof v === "string" ? v.trim().slice
 
 function validate(b: Record<string, unknown>): NearbyRequest | string {
   const category = str(b.category, 20);
-  if (!addCategoryOf(category) || !RULES[category]) return "카테고리가 올바르지 않아요";
+  const query = str(b.query, 40);
+  if (!query && (!addCategoryOf(category) || !RULES[category])) return "카테고리가 올바르지 않아요";
   const x = num(b.x);
   const y = num(b.y);
   if (x === undefined || y === undefined) return "위치가 올바르지 않아요";
   const day = str(b.day, 1);
   if (!DAYS.includes(day)) return "요일이 올바르지 않아요";
   const excludeIds = Array.isArray(b.excludeIds) ? b.excludeIds.map((v) => str(v, 60)).filter(Boolean).slice(0, 80) : [];
-  return { category, x, y, day, start: num(b.start) ?? 720, end: num(b.end) ?? 780, excludeIds, profileId: str(b.profileId, 40) || undefined };
+  return { category: query ? undefined : category, query: query || undefined, x, y, day, start: num(b.start) ?? 720, end: num(b.end) ?? 780, excludeIds, profileId: str(b.profileId, 40) || undefined };
 }
 
 export const POST = withUser<unknown>(async (user, _ctx, request) => {
@@ -71,8 +73,6 @@ export const POST = withUser<unknown>(async (user, _ctx, request) => {
   if (!b) return jsonError(400, "요청 형식이 올바르지 않아요");
   const req = validate(b);
   if (typeof req === "string") return jsonError(400, req);
-  const cat = addCategoryOf(req.category)!;
-  const rule = RULES[cat.id];
 
   let avoid: string[] = [];
   if (req.profileId) {
@@ -82,6 +82,27 @@ export const POST = withUser<unknown>(async (user, _ctx, request) => {
 
   try {
     const center = { x: req.x, y: req.y };
+    const dist = (x: { x?: number; y?: number }) => haversineMeters(center, { x: x.x!, y: x.y! });
+
+    // 직접 검색: 이름이 맞는 곳을 그대로 (코스 근처 정확도 순 → 없으면 전국)
+    if (req.query) {
+      const used = new Set(req.excludeIds.map((id) => id.replace(/^kakao-/, "")));
+      let found = await keyword(key, req.query, { ...center, radius: 20000, sort: "accuracy" });
+      if (!found.length) found = await keyword(key, req.query, {});
+      const places = found
+        .filter((k) => !used.has(k.id) && Number.isFinite(k.x) && Number.isFinite(k.y))
+        .slice(0, 8)
+        .map((k) => {
+          const p = toPlace(k);
+          p.reason = "직접 찾아서 넣은 장소예요.";
+          return p;
+        });
+      if (placesEnabled() && places.length) await fillHours(places).catch(() => null);
+      return NextResponse.json({ places });
+    }
+
+    const cat = addCategoryOf(req.category!)!;
+    const rule = RULES[cat.id];
     const used = new Set(req.excludeIds.map((id) => id.replace(/^kakao-/, "")));
     const fits = (k: KakaoPlace) =>
       !used.has(k.id) &&
@@ -101,7 +122,6 @@ export const POST = withUser<unknown>(async (user, _ctx, request) => {
       if (found.size >= WANT + 3) break;
     }
 
-    const dist = (x: { x?: number; y?: number }) => haversineMeters(center, { x: x.x!, y: x.y! });
     const places: Place[] = [...found.values()]
       .sort((a, b) => dist(a) - dist(b))
       .slice(0, WANT + 3) // 영업시간으로 몇 곳 빠질 수 있어 조금 넉넉히

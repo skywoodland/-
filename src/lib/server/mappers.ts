@@ -18,7 +18,8 @@ export function toProfile(p: Profile): TasteProfile {
   };
 }
 
-export function toMyCourse(c: Course): MyCourse {
+/** publishMeta는 기본 조회에서 빠져 있어요 (db.ts omit) */
+export function toMyCourse(c: Omit<Course, "publishMeta">): MyCourse {
   return {
     id: c.id,
     title: c.title,

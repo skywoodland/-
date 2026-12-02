@@ -2,6 +2,7 @@ import { PROFILE_EMOJIS } from "@/lib/mock";
 import { cleanTaste, type StoredTaste } from "@/lib/taste";
 import { isOwnUploadUrl } from "./s3";
 import type { EditorStop } from "@/lib/types";
+import { MOVE_MODES } from "@/lib/itinerary";
 
 /** 사진·AI 아바타를 S3 없이 임시 저장할 때 DataURL 최대 길이 (작게 줄인 JPEG 기준 넉넉히) */
 const MAX_DATA_URL = 200_000;
@@ -61,7 +62,13 @@ export function validStops(v: unknown): v is EditorStop[] {
       typeof s.duration === "number" &&
       s.duration >= 10 &&
       s.duration <= 600 &&
-      (s.gapBefore === undefined || (typeof s.gapBefore === "number" && s.gapBefore >= 0 && s.gapBefore <= 720)),
+      (s.gapBefore === undefined || (typeof s.gapBefore === "number" && s.gapBefore >= 0 && s.gapBefore <= 720)) &&
+      // 내 메모·비용·구간 이동 수단·고정
+      (s.note === undefined || (typeof s.note === "string" && s.note.length <= 200)) &&
+      (s.cost === undefined || (Number.isInteger(s.cost) && s.cost >= 0 && s.cost <= 10_000_000)) &&
+      (s.moveMode === undefined ||
+        (typeof s.moveMode === "object" && MOVE_MODES.some((m) => m.id === s.moveMode.mode) && typeof s.moveMode.toId === "string")) &&
+      (s.locked === undefined || typeof s.locked === "boolean"),
   );
 }
 

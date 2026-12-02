@@ -29,9 +29,17 @@ export const ADD_CATEGORIES: AddCategory[] = [
 
 export const addCategoryOf = (id: string) => ADD_CATEGORIES.find((c) => c.id === id);
 
+/** 직접 검색해서 넣은 장소의 기본 머무는 시간 (장소 종류 기준) */
+export function defaultStay(slot?: string) {
+  return slot === "MEAL" ? 70 : slot === "CAFE" ? 50 : slot === "BAR" ? 90 : 60;
+}
+
 /** POST /api/places/nearby 요청 */
 export interface NearbyRequest {
-  category: string;
+  /** 카테고리로 찾을 때 (ADD_CATEGORIES id) */
+  category?: string;
+  /** 직접 검색할 때 (장소 이름 등). category와 둘 중 하나 */
+  query?: string;
   /** 검색 중심 (앞뒤 장소의 가운데) */
   x: number;
   y: number;
