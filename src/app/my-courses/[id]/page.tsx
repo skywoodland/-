@@ -16,6 +16,7 @@ import {
   Loader2,
   MapPin,
   Minus,
+  Pencil,
   Phone,
   Plus,
   RefreshCw,
@@ -120,6 +121,7 @@ function Editor({ course }: { course: MyCourse }) {
 
   const [removeIdx, setRemoveIdx] = useState<number | null>(null);
   const [deleteOpen, setDeleteOpen] = useState(false);
+  const [titleOpen, setTitleOpen] = useState(false);
 
   /* ---- 카카오톡 공유: SDK와 공유 정보를 미리 받아 두면 누르자마자 카톡이 열려요 (늦게 열면 PC 브라우저가 창을 막아요) ---- */
   const [shareInfo, setShareInfo] = useState<ShareInfo | null>(null);
@@ -232,6 +234,14 @@ function Editor({ course }: { course: MyCourse }) {
       <SubHeader
         title={course.title}
         right={
+          <>
+          <button
+            aria-label="코스 제목 바꾸기"
+            onClick={() => setTitleOpen(true)}
+            className="flex h-9 w-9 items-center justify-center rounded-full text-stone active:bg-sand"
+          >
+            <Pencil size={16} />
+          </button>
           <button
             aria-label="코스 삭제"
             onClick={() => setDeleteOpen(true)}
@@ -239,7 +249,18 @@ function Editor({ course }: { course: MyCourse }) {
           >
             <Trash2 size={15} /> 삭제
           </button>
+          </>
         }
+      />
+      <TitleEditModal
+        open={titleOpen}
+        title={course.title}
+        onClose={() => setTitleOpen(false)}
+        onSave={(t) => {
+          app.updateMyCourse(course.id, { title: t });
+          setTitleOpen(false);
+          app.toast("코스 제목을 바꿨어요");
+        }}
       />
       <DeleteCourseModal
         courseId={deleteOpen ? course.id : null}
@@ -837,5 +858,57 @@ function HoursLine({
     <p className="flex items-center gap-1 text-[11px] text-gray-500">
       <Clock size={12} /> {day}요일 {text ?? "영업 중"}
     </p>
+  );
+}
+
+/** 코스 제목 바꾸기 (언제든지, 30자까지) */
+function TitleEditModal({
+  open,
+  title,
+  onClose,
+  onSave,
+}: {
+  open: boolean;
+  title: string;
+  onClose: () => void;
+  onSave: (t: string) => void;
+}) {
+  const [value, setValue] = useState(title);
+  useEffect(() => {
+    if (open) setValue(title);
+  }, [open, title]);
+  const v = value.trim();
+  const save = () => {
+    if (!v) return;
+    if (v === title) onClose();
+    else onSave(v);
+  };
+  return (
+    <Modal open={open} onClose={onClose}>
+      <h2 className="text-lg font-bold">코스 제목 바꾸기</h2>
+      <input
+        value={value}
+        maxLength={30}
+        autoFocus
+        enterKeyHint="done"
+        onChange={(e) => setValue(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === "Enter" && !e.nativeEvent.isComposing) {
+            e.preventDefault();
+            save();
+          }
+        }}
+        className="mt-4 h-12 w-full rounded-2xl border border-line bg-surface px-4 text-[15px] outline-none focus:ring-2 focus:ring-primary"
+      />
+      <p className="font-num mt-1.5 text-right text-[11px] text-stone">{value.length}/30</p>
+      <div className="mt-3 flex gap-2">
+        <button onClick={onClose} className="h-12 flex-1 rounded-2xl bg-sand font-bold text-gray-700">
+          취소
+        </button>
+        <button onClick={save} disabled={!v} className="h-12 flex-1 rounded-2xl bg-primary font-bold text-white disabled:bg-gray-200 disabled:text-gray-400">
+          저장
+        </button>
+      </div>
+    </Modal>
   );
 }

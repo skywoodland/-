@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { Loader2, MapPin, Plus, Search } from "lucide-react";
 import type { PlaceSuggestion } from "@/lib/types";
 import { cn } from "@/lib/utils";
@@ -24,6 +24,7 @@ function Highlight({ text, query }: { text: string; query: string }) {
 /**
  * 필수 방문 장소 검색 (카카오맵처럼 입력하면 관련 장소가 아래에 쭉 떠요)
  * region이 있으면 그 지역에서 가까운 순서로 보여 줘요.
+ * 찾은 목록은 검색어가 있는 동안 계속 보여요 (빈 곳을 눌러 키패드를 닫아도 사라지지 않아요).
  */
 export function PlaceSearch({
   query,
@@ -44,8 +45,6 @@ export function PlaceSearch({
   const [nearby, setNearby] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [open, setOpen] = useState(false);
-  const boxRef = useRef<HTMLDivElement>(null);
 
   // 입력이 멈추고 0.25초 뒤에 검색 (이전 요청은 취소)
   useEffect(() => {
@@ -84,43 +83,31 @@ export function PlaceSearch({
     };
   }, [query, region]);
 
-  // 바깥을 누르면 목록 닫기
-  useEffect(() => {
-    const close = (e: PointerEvent) => {
-      if (boxRef.current && !boxRef.current.contains(e.target as Node)) setOpen(false);
-    };
-    document.addEventListener("pointerdown", close);
-    return () => document.removeEventListener("pointerdown", close);
-  }, []);
-
   const pick = (name: string) => {
     const v = name.trim();
     if (!v || disabled) return;
     onPick(v);
     setQuery("");
     setResults([]);
-    setOpen(false);
   };
 
-  const showList = open && query.trim().length > 0;
+  const showList = !disabled && query.trim().length > 0;
 
   return (
-    <div ref={boxRef}>
+    <div>
       <div className="flex gap-2">
         <div className="relative flex-1">
           <Search size={18} className="pointer-events-none absolute top-1/2 left-3.5 -translate-y-1/2 text-gray-400" />
           <input
             value={query}
             disabled={disabled}
-            onChange={(e) => {
-              setQuery(e.target.value);
-              setOpen(true);
-            }}
-            onFocus={() => setOpen(true)}
+            onChange={(e) => setQuery(e.target.value)}
+            enterKeyHint="done"
             onKeyDown={(e) => {
+              // 키패드의 [완료]·엔터는 키패드만 닫아요. 찾은 목록은 그대로 두고, 목록에서 고르거나 [+]로 넣어요
               if (e.key === "Enter" && !e.nativeEvent.isComposing) {
                 e.preventDefault();
-                pick(query);
+                e.currentTarget.blur();
               }
             }}
             maxLength={40}

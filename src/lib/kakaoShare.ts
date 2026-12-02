@@ -1,7 +1,8 @@
 /**
  * 카카오톡 공유 (카카오 JavaScript SDK). 카카오맵 SDK(window.kakao)와는 별개인 window.Kakao 예요.
  * NEXT_PUBLIC_KAKAO_JS_KEY 로 Kakao.init 하고, Kakao.Share.sendDefault(feed)로 보내요.
- * 카카오 개발자 콘솔 > 플랫폼 > Web 사이트 도메인에 배포 주소가 등록돼 있어야 링크가 열려요.
+ * 카카오 디벨로퍼스 콘솔에서 [앱] > [플랫폼 키] > [JavaScript 키] > [JavaScript SDK 도메인]과
+ * [앱] > [제품 링크 관리] > 웹 도메인에 배포 주소가 등록돼 있어야 공유창과 메시지 링크가 동작해요.
  */
 
 /** POST /api/courses/[id]/share 응답 */
