@@ -1,8 +1,9 @@
 "use client";
 
-import { useEffect } from "react";
+import { useEffect, useRef, useState } from "react";
+import { markBroken, usePlacePhoto } from "@/lib/placePhoto";
 import { useRouter } from "next/navigation";
-import { ChevronLeft } from "lucide-react";
+import { ChevronLeft, Pencil } from "lucide-react";
 import type { Place } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
@@ -27,16 +28,135 @@ export function BottomSheet({
       document.body.style.overflow = prev;
     };
   }, [open]);
+
+  /* ---- 끌어내려 닫기: 손잡이·제목을 끌거나, 내용이 맨 위일 때 내용을 아래로 끌면 따라 내려와요 ---- */
+  const sheetRef = useRef<HTMLDivElement>(null);
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const drag = useRef<{ y: number; t: number; active: boolean } | null>(null);
+  const [dy, setDy] = useState(0);
+  const [dragging, setDragging] = useState(false);
+  const [closing, setClosing] = useState(false);
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+
+  useEffect(() => {
+    if (open) {
+      setDy(0);
+      setClosing(false);
+      setDragging(false);
+      drag.current = null;
+    }
+  }, [open]);
+
+  const begin = (y: number, active: boolean) => {
+    drag.current = { y, t: performance.now(), active };
+  };
+  const move = (y: number) => {
+    const d = drag.current;
+    if (!d) return false;
+    const delta = y - d.y;
+    if (!d.active) {
+      // 내용에서 시작한 끌기: 맨 위에서 아래로 끌 때만 시트를 움직여요 (그 외에는 그냥 스크롤)
+      const top = (scrollRef.current?.scrollTop ?? 0) <= 0;
+      if (delta > 6 && top) {
+        d.active = true;
+        d.y = y;
+        d.t = performance.now();
+        setDragging(true);
+      } else {
+        if (delta < 0 || !top) drag.current = null;
+        return false;
+      }
+    }
+    setDy(Math.max(0, y - d.y));
+    return true;
+  };
+  const end = (y: number) => {
+    const d = drag.current;
+    drag.current = null;
+    if (!d?.active) return;
+    setDragging(false);
+    const moved = Math.max(0, y - d.y);
+    const speed = moved / Math.max(1, performance.now() - d.t);
+    const h = sheetRef.current?.offsetHeight ?? 400;
+    if (moved > h * 0.25 || (speed > 0.6 && moved > 30)) {
+      setClosing(true);
+      setDy(h);
+      setTimeout(() => onCloseRef.current(), 200);
+    } else {
+      setDy(0);
+    }
+  };
+
+  // 내용 영역의 끌기는 스크롤을 막아야 해서(passive: false) 직접 연결해요
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (!open || !el) return;
+    const onStart = (e: TouchEvent) => {
+      // 시간 막대·입력칸을 만질 때는 시트를 끌지 않아요
+      if ((e.target as HTMLElement).closest?.("[data-no-sheet-drag],[role=slider],input,textarea,.touch-none")) {
+        drag.current = null;
+        return;
+      }
+      begin(e.touches[0].clientY, false);
+    };
+    const onMove = (e: TouchEvent) => {
+      if (move(e.touches[0].clientY) && e.cancelable) e.preventDefault();
+    };
+    const onEnd = (e: TouchEvent) => end(e.changedTouches[0].clientY);
+    el.addEventListener("touchstart", onStart, { passive: true });
+    el.addEventListener("touchmove", onMove, { passive: false });
+    el.addEventListener("touchend", onEnd);
+    el.addEventListener("touchcancel", onEnd);
+    return () => {
+      el.removeEventListener("touchstart", onStart);
+      el.removeEventListener("touchmove", onMove);
+      el.removeEventListener("touchend", onEnd);
+      el.removeEventListener("touchcancel", onEnd);
+    };
+  }, [open]);
+
   if (!open) return null;
+  const h = sheetRef.current?.offsetHeight ?? 400;
   return (
     <div className="fixed inset-0 z-[70] flex justify-center">
-      <div className="absolute inset-0 animate-fade-in bg-[#1e1d1b]/35" onClick={onClose} />
-      <div className="absolute bottom-0 flex max-h-[85dvh] w-full max-w-[430px] animate-slide-up flex-col rounded-t-[28px] border-t border-line bg-surface pb-[env(safe-area-inset-bottom)]">
-        <div className="flex justify-center pt-3 pb-1">
-          <span className="h-1 w-10 rounded-full bg-line-strong" />
+      <div
+        className="absolute inset-0 animate-fade-in bg-[#1e1d1b]/35"
+        style={{ opacity: Math.max(0, 1 - dy / h), transition: dragging ? "none" : "opacity 200ms ease" }}
+        onClick={onClose}
+      />
+      <div
+        ref={sheetRef}
+        role="dialog"
+        aria-modal="true"
+        aria-label={title}
+        className="absolute bottom-0 flex max-h-[85dvh] w-full max-w-[430px] animate-slide-up flex-col rounded-t-[28px] border-t border-line bg-surface pb-[env(safe-area-inset-bottom)]"
+        style={{
+          transform: dy ? `translateY(${dy}px)` : undefined,
+          transition: dragging ? "none" : closing ? "transform 200ms ease-in" : "transform 220ms cubic-bezier(0.22, 1, 0.36, 1)",
+        }}
+      >
+        {/* 손잡이 + 제목: 아래로 끌면 닫혀요 */}
+        <div
+          className="shrink-0 cursor-grab touch-none select-none active:cursor-grabbing"
+          onPointerDown={(e) => {
+            if ((e.target as HTMLElement).closest("button,a,input,textarea")) return;
+            e.currentTarget.setPointerCapture(e.pointerId);
+            begin(e.clientY, true);
+            setDragging(true);
+          }}
+          onPointerMove={(e) => drag.current?.active && move(e.clientY)}
+          onPointerUp={(e) => end(e.clientY)}
+          onPointerCancel={(e) => end(e.clientY)}
+        >
+          <div className="flex justify-center pt-3 pb-2">
+            <span className="h-1.5 w-11 rounded-full bg-line-strong" />
+          </div>
+          {title && <h2 className="px-5 pt-1 pb-3 text-lg font-bold">{title}</h2>}
         </div>
-        {title && <h2 className="px-5 pt-2 pb-3 text-lg font-bold">{title}</h2>}
-        <div className="overflow-y-auto">{children}</div>
+        <div ref={scrollRef} className="overflow-y-auto overscroll-contain">
+          {children}
+        </div>
       </div>
     </div>
   );
@@ -88,8 +208,13 @@ export function SubHeader({
       </button>
       <h1 className="min-w-0 flex-1 truncate text-[17px] font-bold">
         {onTitleClick ? (
-          <button onClick={onTitleClick} aria-label={titleLabel} className="max-w-full truncate rounded-lg px-1 text-left active:bg-sand">
-            {title}
+          <button
+            onClick={onTitleClick}
+            aria-label={titleLabel}
+            className="flex max-w-full items-center gap-1 rounded-lg px-1 text-left active:bg-sand"
+          >
+            <span className="truncate">{title}</span>
+            <Pencil size={13} strokeWidth={2} className="shrink-0 text-stone" aria-hidden />
           </button>
         ) : (
           title
@@ -107,20 +232,42 @@ export function MockPhoto({
   place,
   className,
   emojiSize = "text-5xl",
+  credit,
   children,
 }: {
-  place: Pick<Place, "emoji" | "hue">;
+  place: Pick<Place, "emoji" | "hue"> & Partial<Pick<Place, "id" | "name">>;
   className?: string;
   emojiSize?: string;
+  /** 사진이 있으면 오른쪽 아래에 출처(카카오맵)를 작게 표시 */
+  credit?: boolean;
   children?: React.ReactNode;
 }) {
   const h = place.hue;
+  // 카카오 장소면 카카오맵 대표 사진을, 없으면 이모지를 보여 줘요
+  const photo = usePlacePhoto(place.id);
   return (
     <div
       className={cn("relative flex items-center justify-center overflow-hidden", className)}
       style={{ background: `hsl(${h} 32% 91%)`, boxShadow: "inset 0 0 0 1px rgba(30,29,27,0.04)" }}
     >
-      <span className={cn("select-none", emojiSize)}>{place.emoji}</span>
+      {photo ? (
+        // eslint-disable-next-line @next/next/no-img-element
+        <img
+          src={photo}
+          alt={place.name ? `${place.name} 대표 사진` : ""}
+          loading="lazy"
+          decoding="async"
+          referrerPolicy="no-referrer"
+          draggable={false}
+          onError={() => place.id && markBroken(place.id)}
+          className="absolute inset-0 h-full w-full object-cover"
+        />
+      ) : (
+        <span className={cn("select-none", emojiSize)}>{place.emoji}</span>
+      )}
+      {photo && credit && (
+        <span className="absolute right-2 bottom-2 rounded-full bg-black/45 px-2 py-0.5 text-[10px] font-medium text-white">카카오맵</span>
+      )}
       {children}
     </div>
   );
