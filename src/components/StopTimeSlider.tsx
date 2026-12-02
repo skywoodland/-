@@ -4,7 +4,7 @@ import { useRef, useState } from "react";
 import { cn, formatDuration, formatMin } from "@/lib/utils";
 
 /**
- * 장소 하나의 머무는 시간을 두 손잡이로 드래그해서 정하는 슬라이더 (10분 단위).
+ * 장소 하나의 머무는 시간을 두 손잡이로 드래그해서 정하는 슬라이더 (한 칸 5분).
  * - 왼쪽 손잡이: 도착 시각. 앞으로 당기면 빨리 시작, 뒤로 밀면 그 앞에 '여유 시간'이 생겨요
  * - 오른쪽 손잡이: 떠나는 시각. 늘리면 뒤 장소들이 그만큼 밀려요
  * free(앞 장소에서 이동해 도착할 수 있는 가장 빠른 시각)부터 시작 손잡이까지는 여유 시간으로 표시해요.
@@ -15,7 +15,7 @@ export function StopTimeSlider({
   min,
   max,
   free,
-  step = 10,
+  step = 5,
   minSpan = 30,
   onChange,
   onStart,

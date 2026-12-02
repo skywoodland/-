@@ -2,6 +2,7 @@
  * 코스에 장소 하나 더 넣기 (편집 화면의 [+ 다른 장소 넣기] → 카테고리 선택)
  * POST /api/places/nearby { category, x, y, day, start, end, excludeIds, profileId }
  * - 앞뒤 장소 사이 근처에서 그 카테고리의 실제 매장을 카카오 로컬로 찾아요 (AI 없음)
+ * - 키워드만으로 찾으면 '보라매공원점' 같은 식당도 '공원'에 걸리므로, 카카오 카테고리(category_name·그룹 코드)로 한 번 더 걸러요
  * - 제외 음식은 내 프로필 기준으로 빼고, 영업시간 키가 있으면 그 요일에 쉬는 곳은 빼고 여는 곳을 앞으로
  */
 import { NextResponse } from "next/server";
@@ -14,7 +15,7 @@ import type { Place } from "@/lib/types";
 import { db } from "@/lib/server/db";
 import { fillHours, isOffDay, toPlace } from "@/lib/server/engine";
 import { CourseGenError } from "@/lib/server/errors";
-import { keyword, type KakaoPlace } from "@/lib/server/kakao";
+import { isNotDestination, keyword, type KakaoPlace } from "@/lib/server/kakao";
 import { placesEnabled } from "@/lib/server/places";
 import { jsonError, withUser } from "@/lib/server/session";
 import { avoidHit } from "@/lib/server/tasteRules";
@@ -25,12 +26,35 @@ export const dynamic = "force-dynamic";
 export const maxDuration = 30;
 
 const WANT = 5;
+
+/* ---------- 카테고리별 '진짜 그 종류인지' 규칙 (카카오 category_name 기준, 가게 이름은 보지 않아요) ---------- */
+
+/** 먹고 마시는 곳 (식당·카페·술집) */
+const isEatery = (k: KakaoPlace) => k.bucket === "food" || k.bucket === "cafe" || k.slot === "BAR";
+/** 먹고 마시는 곳이 아니면서 카테고리 이름이 규칙에 맞는지 */
+const notEatery = (re: RegExp) => (k: KakaoPlace) => !isEatery(k) && re.test(k.categoryName);
+
+const RULES: Record<string, (k: KakaoPlace) => boolean> = {
+  food: (k) => k.bucket === "food" && k.slot !== "BAR",
+  cafe: (k) => k.bucket === "cafe",
+  dessert: (k) => k.bucket === "cafe" && /디저트|제과|베이커리|케이크|아이스크림|도넛|떡|빙수|와플|마카롱|초콜릿|간식/.test(k.categoryName),
+  shop: notEatery(/소품|생활용품|잡화|문구|팬시|인테리어|선물|기념품|편집|액세서리|디자인|공예품|캐릭터/),
+  walk: notEatery(/공원|산책|둘레길|수목원|식물원|정원|숲|호수|저수지|하천|계곡|해수욕장|해변|등산|자연/),
+  exhibit: notEatery(/미술관|박물관|전시|갤러리|화랑|기념관|과학관|아트/),
+  book: (k) => !isEatery(k) && /서점|책방|도서(?!관)/.test(k.categoryName),
+  photo: notEatery(/관광,명소|전망대|명소|포토|사진|테마거리|야경|해변|공원|정원|한옥/),
+  workshop: (k) => !isEatery(k) && /공방|체험|공예|클래스|도자기|만들기|향수|캔들|가죽|목공|원데이|취미/.test(`${k.categoryName} ${k.name}`),
+  play: (k) =>
+    !isEatery(k) && (k.groupCode === "AT4" || k.groupCode === "CT1" || /^(여행|문화,예술|스포츠,레저)/.test(k.categoryName)),
+  bar: (k) => k.slot === "BAR",
+};
+
 const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : undefined);
 const str = (v: unknown, max: number) => (typeof v === "string" ? v.trim().slice(0, max) : "");
 
 function validate(b: Record<string, unknown>): NearbyRequest | string {
   const category = str(b.category, 20);
-  if (!addCategoryOf(category)) return "카테고리가 올바르지 않아요";
+  if (!addCategoryOf(category) || !RULES[category]) return "카테고리가 올바르지 않아요";
   const x = num(b.x);
   const y = num(b.y);
   if (x === undefined || y === undefined) return "위치가 올바르지 않아요";
@@ -48,6 +72,7 @@ export const POST = withUser<unknown>(async (user, _ctx, request) => {
   const req = validate(b);
   if (typeof req === "string") return jsonError(400, req);
   const cat = addCategoryOf(req.category)!;
+  const rule = RULES[cat.id];
 
   let avoid: string[] = [];
   if (req.profileId) {
@@ -56,35 +81,40 @@ export const POST = withUser<unknown>(async (user, _ctx, request) => {
   }
 
   try {
-    const near = { x: req.x, y: req.y, sort: "distance" as const };
-    // 가까운 곳 먼저, 부족하면 조금 더 넓게
-    let found = await keyword(key, cat.query, { ...near, radius: 1500 });
-    if (found.length < WANT) found = [...found, ...(await keyword(key, cat.query, { ...near, radius: 4000 }))];
-
+    const center = { x: req.x, y: req.y };
     const used = new Set(req.excludeIds.map((id) => id.replace(/^kakao-/, "")));
-    const fits = (k: KakaoPlace) => {
-      if (used.has(k.id) || !Number.isFinite(k.x) || !Number.isFinite(k.y)) return false;
-      if (cat.bucket && k.bucket !== cat.bucket) return false;
-      if (cat.slot && k.slot !== cat.slot) return false;
-      if (!cat.slot && k.slot === "BAR" && cat.id !== "play") return false; // 음식점·카페에 술집이 섞이지 않게
-      if (avoid.length && avoidHit(k, avoid)) return false;
-      return true;
-    };
-    const places: Place[] = [];
-    for (const k of found) {
-      if (places.length >= WANT + 3) break; // 영업시간으로 몇 곳 빠질 수 있어 조금 넉넉히
-      if (!fits(k)) continue;
-      used.add(k.id);
-      const p = toPlace(k);
-      p.reason = `직접 고른 '${cat.label}' 카테고리에서 찾은 근처 장소예요.`;
-      places.push(p);
+    const fits = (k: KakaoPlace) =>
+      !used.has(k.id) &&
+      Number.isFinite(k.x) &&
+      Number.isFinite(k.y) &&
+      !isNotDestination(k) &&
+      rule(k) &&
+      !(avoid.length && avoidHit(k, avoid));
+
+    // 검색어마다 가까운 곳(1.5km)부터, 맞는 곳이 부족하면 4km까지 넓혀요
+    const found = new Map<string, KakaoPlace>();
+    for (const radius of [1500, 4000]) {
+      const lists = await Promise.all(
+        cat.queries.map((q) => keyword(key, q, { ...center, radius, sort: "distance" }).catch(() => [] as KakaoPlace[])),
+      );
+      for (const k of lists.flat()) if (!found.has(k.id) && fits(k)) found.set(k.id, k);
+      if (found.size >= WANT + 3) break;
     }
+
+    const dist = (x: { x?: number; y?: number }) => haversineMeters(center, { x: x.x!, y: x.y! });
+    const places: Place[] = [...found.values()]
+      .sort((a, b) => dist(a) - dist(b))
+      .slice(0, WANT + 3) // 영업시간으로 몇 곳 빠질 수 있어 조금 넉넉히
+      .map((k) => {
+        const p = toPlace(k);
+        p.reason = `직접 고른 '${cat.label}' 카테고리에서 찾은 근처 장소예요.`;
+        return p;
+      });
 
     let out = places;
     if (placesEnabled() && places.length) {
       const { status } = await fillHours(places);
       const rank = (x: Place) => ({ open: 0, unknown: 1, outsideHours: 2, closedDay: 3 })[openStatus(x, req.day, req.start, req.end)];
-      const dist = (x: Place) => haversineMeters({ x: req.x, y: req.y }, { x: x.x!, y: x.y! });
       out = places
         .filter((x) => !isOffDay(x, status.get(x.id), req.day, req.start, req.end))
         .sort((a, b) => rank(a) - rank(b) || dist(a) - dist(b));

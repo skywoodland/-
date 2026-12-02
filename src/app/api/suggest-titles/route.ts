@@ -30,7 +30,9 @@ const clean = (t: string) =>
 export const POST = withUser(async (user, _ctx, req) => {
   const b = await readJson(req, 4 * 1024);
   if (!b) return jsonError(400, "요청 형식이 올바르지 않아요");
-  const region = String(b.region ?? "").trim().slice(0, 30);
+  // 지역은 최대 2곳 ("성수동, 강남역"). 예시 제목에는 첫 번째 지역 이름을 넣어요
+  const region = String(b.region ?? "").trim().slice(0, 62);
+  const firstRegion = region.split(",")[0].trim();
   const timeSlot = String(b.timeSlot ?? "").trim().slice(0, 20);
   if (!region) return jsonError(400, "지역을 먼저 골라 주세요");
   const day = DAYS.includes(String(b.day)) ? String(b.day) : "";
@@ -78,7 +80,7 @@ ${exclude.length ? `- 이미 보여 준 제목과 겹치지 않게: ${exclude.jo
   const ctx = { day, startMin: range?.start, endMin: range?.end, companion };
   const seed = Math.floor(Math.random() * TITLE_TEMPLATE_COUNT);
   for (let i = 0; titles.length < 3 && i < TITLE_TEMPLATE_COUNT; i++) {
-    const t = exampleTitle(region, seed + i, ctx);
+    const t = exampleTitle(firstRegion, seed + i, ctx);
     if (!titles.includes(t) && !exclude.includes(t)) titles.push(t);
   }
   return NextResponse.json({ titles: [...new Set(titles)].slice(0, 3), source });

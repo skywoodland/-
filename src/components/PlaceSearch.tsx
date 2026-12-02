@@ -23,7 +23,7 @@ function Highlight({ text, query }: { text: string; query: string }) {
 
 /**
  * 필수 방문 장소 검색 (카카오맵처럼 입력하면 관련 장소가 아래에 쭉 떠요)
- * region이 있으면 그 지역에서 가까운 순서로 보여 줘요.
+ * region이 있으면 그 지역 근처에서 정확도 순서로 보여 줘요.
  * 찾은 목록은 검색어가 있는 동안 계속 보여요 (빈 곳을 눌러 키패드를 닫아도 사라지지 않아요).
  */
 export function PlaceSearch({
@@ -31,6 +31,8 @@ export function PlaceSearch({
   onQueryChange: setQuery,
   region,
   disabled,
+  placeholder,
+  listLabel,
   onPick,
 }: {
   /** 입력 중인 검색어 (코스 만들기 버튼을 누를 때 안 고른 입력도 함께 보내려고 밖에서 들고 있어요) */
@@ -38,6 +40,10 @@ export function PlaceSearch({
   onQueryChange: (q: string) => void;
   region: string;
   disabled?: boolean;
+  /** 입력칸 안내 문구 (없으면 지역 기준 기본 문구) */
+  placeholder?: string;
+  /** 지역 없이 찾을 때 목록 위 안내 */
+  listLabel?: string;
   /** 장소 이름을 넘겨요 (목록에서 고르거나, 목록에 없으면 입력한 그대로) */
   onPick: (name: string) => void;
 }) {
@@ -111,7 +117,7 @@ export function PlaceSearch({
               }
             }}
             maxLength={40}
-            placeholder={disabled ? "최대 3곳까지 고를 수 있어요" : region.trim() ? `${region.trim()} 근처 장소 검색` : "장소 이름 검색"}
+            placeholder={placeholder ?? (disabled ? "최대 3곳까지 고를 수 있어요" : region.trim() ? `${region.trim()} 근처 장소 검색` : "장소 이름 검색")}
             className="h-12 w-full rounded-2xl border border-line bg-surface pr-4 pl-10 text-[15px] outline-none focus:ring-2 focus:ring-primary disabled:text-gray-400"
           />
           {loading && <Loader2 size={16} className="absolute top-1/2 right-3.5 -translate-y-1/2 animate-spin text-gray-400" />}
@@ -135,7 +141,7 @@ export function PlaceSearch({
           ) : (
             <>
               <p className="border-b border-gray-50 px-4 pt-2.5 pb-2 text-[11px] font-medium text-gray-400">
-                {nearby ? `${region.trim()}에서 가까운 순` : region.trim() ? `${region.trim()} 근처에 없어 전국에서 찾았어요` : "검색 결과"}
+                {nearby ? `${region.trim()} 근처 · 정확도 순` : region.trim() ? `${region.trim()} 근처에 없어 전국에서 찾았어요` : listLabel ?? "검색 결과 · 정확도 순"}
               </p>
               <ul className="max-h-72 overflow-y-auto">
                 {results.map((p) => (

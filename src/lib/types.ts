@@ -216,7 +216,10 @@ export interface GenerateCourseRequest {
   profileName: string;
   tasteCards: string[]; // 취향 카드 라벨 (예: "감성 카페")
   title: string;
+  /** 화면에 보여 줄 지역 이름 (2곳이면 "성수동, 강남역") */
   region: string;
+  /** 고른 지역 (최대 2곳). 서버는 지역마다 따로 장소를 찾아 섞어요 */
+  regions?: string[];
   day: string; // 월~일
   timeSlot: string; // "10:00~21:00" (예전 코스는 오전/오후/저녁/하루 종일)
   mustVisit: string[];

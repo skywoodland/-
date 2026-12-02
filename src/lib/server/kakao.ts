@@ -53,6 +53,12 @@ function bucketOf(groupCode: string, categoryName: string): Bucket {
   return "play";
 }
 
+/** 지하철역·주차장·은행·병원·편의점처럼 코스로 '들르는 곳'이 아닌 장소 (놀거리로 섞여 들지 않게) */
+const NOT_DESTINATION_GROUPS = new Set(["SW8", "PK6", "OL7", "BK9", "PO3", "HP8", "PM9", "CS2", "AG2", "AC5", "SC4", "AD5", "MT1"]);
+export function isNotDestination(k: Pick<KakaoPlace, "groupCode" | "categoryName">) {
+  return NOT_DESTINATION_GROUPS.has(k.groupCode) || /^(교통,수송|부동산|금융|의료,건강|공공,사회기관|교육,학원|서비스,산업 > (자동차|주차))/.test(k.categoryName);
+}
+
 function toPlace(d: KakaoDoc): KakaoPlace {
   const bucket = bucketOf(d.category_group_code, d.category_name);
   return {
@@ -180,6 +186,8 @@ const MIN_CANDIDATES = 12;
  */
 export async function collectPlaces(input: {
   region: string;
+  /** 고른 지역 (최대 2곳). 2곳이면 지역마다 따로 찾아 고르게 섞어요. 없으면 region 하나 */
+  regions?: string[];
   tasteCards: string[];
   timeSlot: string;
   mustVisit: string[];
@@ -189,20 +197,23 @@ export async function collectPlaces(input: {
 }): Promise<CollectResult> {
   const key = process.env.KAKAO_REST_API_KEY;
   if (!key) throw new CourseGenError("MISSING_KEYS", "KAKAO_REST_API_KEY가 설정되지 않았어요", 500);
-  const { region } = input;
+  const regions = (input.regions?.length ? input.regions : [input.region]).slice(0, 2);
+  const region = regions[0];
 
   // 1) 필수 방문 장소
   const fixed: KakaoPlace[] = [];
   const unresolvedMustVisit: string[] = [];
-  // 필수 장소들과 지역 중심을 동시에 검색 (결과 순서는 입력 순서 그대로)
-  const [hits, regionCenter] = await Promise.all([
-    Promise.all(
-      input.mustVisit.map(
-        async (name) =>
-          (await keyword(key, `${region} ${name}`, { size: 1 }))[0] ?? (await keyword(key, name, { size: 1 }))[0],
-      ),
-    ),
-    input.mustVisit.length ? Promise.resolve(undefined) : keyword(key, region, { size: 1 }).then((r) => r[0]),
+  // 필수 장소들과 지역 중심(지역마다)을 동시에 검색 (결과 순서는 입력 순서 그대로)
+  const findMust = async (name: string) => {
+    for (const r of regions) {
+      const hit = (await keyword(key, `${r} ${name}`, { size: 1 }))[0];
+      if (hit) return hit;
+    }
+    return (await keyword(key, name, { size: 1 }))[0];
+  };
+  const [hits, regionCenters] = await Promise.all([
+    Promise.all(input.mustVisit.map(findMust)),
+    Promise.all(regions.map((r) => keyword(key, r, { size: 1 }).then((x) => x[0] as KakaoPlace | undefined))),
   ]);
   input.mustVisit.forEach((name, i) => {
     const hit = hits[i];
@@ -210,22 +221,32 @@ export async function collectPlaces(input: {
     else if (!hit) unresolvedMustVisit.push(name);
   });
 
-  // 지역 중심 (필수 장소가 있으면 그 근처)
-  const center = fixed[0] ?? regionCenter ?? (await keyword(key, region, { size: 1 }))[0];
   // 이동 수단에 따라 반경 조절 (도보 1.5km · 자전거·킥보드 3km · 대중교통 4km · 택시 5km · 자가용 8km)
-  const near = center ? { x: center.x, y: center.y, radius: input.radius ?? radiusOf(input.taste) } : {};
+  const radius = input.radius ?? radiusOf(input.taste);
+  const found = regionCenters.filter((c): c is KakaoPlace => !!c);
+  // 지역이 1곳이면 필수 장소 근처, 2곳이면 각 지역 근처에서 찾아요
+  const centers = regions.length > 1 && found.length > 1 ? found : [fixed[0] ?? found[0]].filter((c): c is KakaoPlace => !!c);
+  // 거리 계산 기준점: 필수 장소, 없으면 지역들의 가운데
+  const center =
+    fixed[0] ??
+    (centers.length ? { x: centers.reduce((a, c) => a + c.x, 0) / centers.length, y: centers.reduce((a, c) => a + c.y, 0) / centers.length } : undefined);
 
-  // 2) 카테고리별 검색 (상세 취향이 있으면 1·2등 음식·취미 기준 4~6회, 예전 프로필은 3~4회)
-  const queries = input.taste
-    ? tasteQueries(region, input.taste, input.timeSlot)
-    : buildCategoryQueries(region, input.tasteCards, input.timeSlot);
-  const lists = await Promise.all(queries.map((q) => keyword(key, q.keyword, { size: 15, ...near })));
+  // 2) 카테고리별 검색 (상세 취향이 있으면 1·2등 음식·취미 기준 4~6회, 예전 프로필은 3~4회) × 지역 수
+  const perRegion = (regions.length > 1 && centers.length > 1 ? regions : [region]).map((r, i) => ({
+    near: centers[i] ? { x: centers[i].x, y: centers[i].y, radius } : {},
+    queries: input.taste ? tasteQueries(r, input.taste, input.timeSlot) : buildCategoryQueries(r, input.tasteCards, input.timeSlot),
+  }));
+  const queries = perRegion.flatMap((p) => p.queries);
+  const near = perRegion[0].near;
+  const lists = await Promise.all(perRegion.flatMap((p) => p.queries.map((q) => keyword(key, q.keyword, { size: 15, ...p.near }))));
 
   // 제외 음식(원천 배제)·'술 없이 마무리' → 후보 단계에서 아예 빼요
   const avoid = input.taste?.avoidFoods ?? [];
   const noDrink = noDrinks(input.taste);
   let excluded = 0;
   const blocked = (p: KakaoPlace) => {
+    // 지하철역·주차장·은행처럼 들르는 곳이 아닌 장소는 후보에서 빼요
+    if (isNotDestination(p)) return true;
     if ((avoid.length && avoidHit(p, avoid)) || (noDrink && isDrinkPlace(p))) {
       excluded++;
       return true;
@@ -265,7 +286,7 @@ export async function collectPlaces(input: {
   if (candidates.length < MIN_CANDIDATES) {
     throw new CourseGenError(
       "KAKAO_TOO_FEW",
-      `'${region}' 주변에서 찾은 실제 매장이 ${candidates.length}곳뿐이라 코스를 만들 수 없어요. 지역 이름을 더 구체적으로(예: 성수동, 해운대) 입력해 주세요`,
+      `'${regions.join("', '")}' 주변에서 찾은 실제 매장이 ${candidates.length}곳뿐이라 코스를 만들 수 없어요. 지역 이름을 더 구체적으로(예: 성수동, 해운대) 입력해 주세요`,
       422,
     );
   }

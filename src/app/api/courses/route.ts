@@ -15,9 +15,10 @@ export const POST = withUser(async (user, _ctx, req) => {
   const title = String(c.title ?? "")
     .trim()
     .slice(0, 40);
+  // 지역은 최대 2곳 ("성수동, 강남역")
   const region = String(c.region ?? "")
     .trim()
-    .slice(0, 40);
+    .slice(0, 62);
   if (
     !title ||
     !region ||

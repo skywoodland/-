@@ -6,7 +6,7 @@ import type { TasteDetail } from "@/lib/taste";
 import type { AlternativesRequest, Place } from "@/lib/types";
 import { openStatus } from "@/lib/hours";
 import { fillHours, isOffDay, toPlace } from "./engine";
-import { keyword, type Bucket, type KakaoPlace } from "./kakao";
+import { isNotDestination, keyword, type Bucket, type KakaoPlace } from "./kakao";
 import { placesEnabled } from "./places";
 import { avoidHit, isDrinkPlace, noDrinks, radiusOf } from "./tasteRules";
 
@@ -49,7 +49,7 @@ export async function findAlternatives(
     const out: Place[] = [];
     for (const k of found[i]) {
       if (out.length >= WANT + 3) break; // 영업시간으로 몇 곳 빠질 수 있어 조금 넉넉히
-      if (used.has(k.id) || !Number.isFinite(k.x) || !Number.isFinite(k.y)) continue;
+      if (used.has(k.id) || !Number.isFinite(k.x) || !Number.isFinite(k.y) || isNotDestination(k)) continue;
       if (stop.place.kind && k.bucket !== stop.place.kind) continue; // 식사는 식사로, 카페는 카페로
       if (stop.place.slotType && k.slot !== stop.place.slotType) continue; // 술집은 술집으로 (식당과 섞이지 않게)
       if (blocked(k)) continue;

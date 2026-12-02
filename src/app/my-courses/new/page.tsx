@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Bell, Check, CircleCheck, Loader2, Pencil, RefreshCw, RotateCcw, Sparkles, TriangleAlert, X } from "lucide-react";
+import { Bell, Check, CircleCheck, Loader2, Pencil, RefreshCw, RotateCcw, Search, Sparkles, TriangleAlert, X } from "lucide-react";
 import { api } from "@/lib/api";
 import { TIME_SLOTS } from "@/lib/mock";
 import { exampleTitle, pickRegions } from "@/lib/regions";
@@ -18,9 +18,10 @@ import { useApp } from "@/components/AppProvider";
 import { Modal, SubHeader, Switch } from "@/components/ui";
 import { cn } from "@/lib/utils";
 
-const CUSTOM = "직접 입력";
 /** 추천 지역 칩 개수 ([직접 입력]은 따로 항상 보여요) */
 const REGION_CHIPS = 3;
+/** 한 코스에 고를 수 있는 지역 수 */
+const MAX_REGIONS = 2;
 /** 날짜 칩: 오늘부터 2주 */
 const DATE_DAYS = 14;
 const MAX_MUST = 3;
@@ -57,9 +58,13 @@ function upcomingDates() {
 interface Draft {
   profileId: string | null;
   title: string;
+  /** 화면에 보여 준 추천 지역 칩 */
   regions: string[];
-  regionChoice: string;
-  customRegion: string;
+  /** 고른 지역 (최대 2곳) */
+  picked?: string[];
+  /** 예전 저장본 (지역 1곳) */
+  regionChoice?: string;
+  customRegion?: string;
   date: string;
   startMin: number;
   endMin: number;
@@ -110,8 +115,10 @@ export default function NewCoursePage() {
   const [title, setTitle] = useState("");
   // 추천 지역은 화면을 열 때마다 무작위로 (서버 렌더와 어긋나지 않게 화면에서 뽑아요). 처음엔 아무것도 안 골라요
   const [regions, setRegions] = useState<string[]>([]);
-  const [regionChoice, setRegionChoice] = useState<string>("");
-  const [customRegion, setCustomRegion] = useState("");
+  /** 고른 지역 (최대 2곳, 추천 칩이나 [직접 입력] 카카오 검색으로) */
+  const [picked, setPicked] = useState<string[]>([]);
+  const [customOpen, setCustomOpen] = useState(false);
+  const [regionQuery, setRegionQuery] = useState("");
   const [titleSeed, setTitleSeed] = useState(0);
   // 날짜는 '코스 만들기'를 누른 오늘이 기본값
   const [date, setDate] = useState("");
@@ -131,12 +138,12 @@ export default function NewCoursePage() {
   const regionRef = useRef<HTMLElement>(null);
 
   const profile = app.profiles.find((p) => p.id === profileId);
-  const region = regionChoice === CUSTOM ? customRegion.trim() : regionChoice;
+  const region = picked.join(", ");
   // 서버 렌더와 어긋나지 않게, 날짜는 화면에서 정한 뒤에만 요일을 계산해요
   const day = date ? weekdayOf(date) : "";
   const canSubmit = !!profileId && region.length > 0;
   const timeSlot = rangeLabel(startMin, endMin);
-  const titleExample = exampleTitle(region, titleSeed, {
+  const titleExample = exampleTitle(picked[0] ?? "", titleSeed, {
     day,
     startMin,
     endMin,
@@ -152,11 +159,10 @@ export default function NewCoursePage() {
       setProfileId(d.profileId);
       setTitle(d.title ?? "");
       const chips = Array.isArray(d.regions) && d.regions.length ? d.regions.slice(0, REGION_CHIPS) : pickRegions(REGION_CHIPS);
-      const choice = d.regionChoice ?? "";
-      // 고른 지역이 칩에 없으면(예전 저장본) 맨 앞에 넣어 보여 줘요
-      setRegions(choice && choice !== CUSTOM && !chips.includes(choice) ? [choice, ...chips].slice(0, REGION_CHIPS) : chips);
-      setRegionChoice(choice);
-      setCustomRegion(d.customRegion ?? "");
+      setRegions(chips);
+      // 예전 저장본은 지역 1곳 (regionChoice / 직접 입력한 customRegion)
+      const old = d.regionChoice === "직접 입력" ? d.customRegion?.trim() : d.regionChoice;
+      setPicked((Array.isArray(d.picked) ? d.picked : old ? [old] : []).slice(0, MAX_REGIONS));
       // 지난 날짜로 저장돼 있으면 오늘로
       setDate(d.date && d.date >= today ? d.date : today);
       setStartMin(d.startMin ?? DEFAULT_START);
@@ -192,8 +198,7 @@ export default function NewCoursePage() {
   /* ---- 입력할 때마다 임시 저장 (기본값 그대로면 지워요) ---- */
   const dirty =
     !!title.trim() ||
-    !!regionChoice ||
-    !!customRegion.trim() ||
+    picked.length > 0 ||
     mustVisit.length > 0 ||
     !!mustInput.trim() ||
     (!!date && date !== todayIso()) ||
@@ -211,8 +216,7 @@ export default function NewCoursePage() {
         profileId,
         title,
         regions,
-        regionChoice,
-        customRegion,
+        picked,
         date,
         startMin,
         endMin,
@@ -222,7 +226,7 @@ export default function NewCoursePage() {
       };
       localStorage.setItem(DRAFT_KEY, JSON.stringify(draft));
     } catch {}
-  }, [ready, dirty, profileId, title, regions, regionChoice, customRegion, date, startMin, endMin, modes, modesTouched, mustVisit, mustInput]);
+  }, [ready, dirty, profileId, title, regions, picked, date, startMin, endMin, modes, modesTouched, mustVisit, mustInput]);
 
   const resetAll = () => {
     try {
@@ -230,8 +234,9 @@ export default function NewCoursePage() {
     } catch {}
     setTitle("");
     setRegions(pickRegions(REGION_CHIPS));
-    setRegionChoice("");
-    setCustomRegion("");
+    setPicked([]);
+    setRegionQuery("");
+    setCustomOpen(false);
     setDate(todayIso());
     setStartMin(DEFAULT_START);
     setEndMin(DEFAULT_END);
@@ -269,15 +274,23 @@ export default function NewCoursePage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sugKey]);
 
-  const shuffleRegions = () => {
-    setRegions(pickRegions(REGION_CHIPS));
-    // 다른 지역을 보여 줄 때도 대신 골라 주지 않아요
-    if (regionChoice !== CUSTOM) setRegionChoice("");
-  };
-  const chooseRegion = (r: string) => {
-    setRegionChoice(r);
+  // 다른 지역을 보여 줄 때도 대신 골라 주지 않아요 (이미 고른 지역은 그대로)
+  const shuffleRegions = () => setRegions(pickRegions(REGION_CHIPS));
+  /** 지역 고르기/빼기 (최대 2곳) */
+  const toggleRegion = (r: string) => {
+    const v = r.trim();
+    if (!v) return;
+    if (picked.includes(v)) {
+      setPicked(picked.filter((x) => x !== v));
+      return;
+    }
+    if (picked.length >= MAX_REGIONS) {
+      app.toast(`지역은 ${MAX_REGIONS}곳까지 고를 수 있어요. 하나를 빼고 골라 주세요`);
+      return;
+    }
+    setPicked([...picked, v]);
     if (flash === "region") setFlash(null);
-    // 지역을 누를 때마다 그 지역 이름이 들어간 다른 제목 예시를 보여 줘요
+    // 지역을 고를 때마다 그 지역 이름이 들어간 다른 제목 예시를 보여 줘요
     setTitleSeed((s) => s + 1 + Math.floor(Math.random() * 7));
   };
 
@@ -339,6 +352,7 @@ export default function NewCoursePage() {
       tasteCards: chipLabels(profile.tasteCardIds),
       title: finalTitle,
       region,
+      regions: picked,
       day,
       timeSlot,
       mustVisit: must,
@@ -498,26 +512,67 @@ export default function NewCoursePage() {
         {/* 3. 지역/날짜/시간대 */}
         <Field ref={regionRef} step={3} label="언제, 어디로 가나요?" flash={flash === "region"} flashText="어디로 갈지 골라 주세요">
           <div className="mb-2 flex items-center justify-between">
-            <p className="text-xs font-medium text-gray-500">지역</p>
-            <button onClick={shuffleRegions} className="flex items-center gap-1 text-xs font-medium text-gray-500">
+            <p className="text-xs font-medium text-gray-500">
+              지역 <span className="text-gray-400">· 최대 {MAX_REGIONS}곳</span>
+            </p>
+            <button onClick={shuffleRegions} className="flex h-8 items-center gap-1 text-xs font-medium text-gray-500">
               <RefreshCw size={12} /> 다른 지역 보기
             </button>
           </div>
-          <Chips options={[...regions, CUSTOM]} value={regionChoice} onChange={chooseRegion} />
-          {regionChoice === CUSTOM && (
-            <input
-              value={customRegion}
-              maxLength={30}
-              enterKeyHint="done"
-              onChange={(e) => setCustomRegion(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === "Enter" && !e.nativeEvent.isComposing) e.currentTarget.blur();
-              }}
-              placeholder="예: 연남동, 전주 한옥마을, 강릉 안목해변"
-              className="mt-2 h-12 w-full rounded-2xl border border-line bg-surface px-4 text-[15px] outline-none focus:ring-2 focus:ring-primary"
-              autoFocus
-            />
+          {/* 직접 고른 지역(추천 칩에 없는 곳)을 앞에, 이어서 추천 지역, 마지막은 [직접 입력] */}
+          <div className="flex flex-wrap gap-2">
+            {[...picked.filter((p) => !regions.includes(p)), ...regions].map((r) => {
+              const on = picked.includes(r);
+              return (
+                <button
+                  key={r}
+                  onClick={() => toggleRegion(r)}
+                  aria-pressed={on}
+                  aria-label={on ? `${r} 빼기` : r}
+                  className={cn(
+                    "flex h-10 items-center gap-1 rounded-full border px-4 text-sm font-semibold",
+                    on ? "border-primary bg-primary text-white" : "border-gray-200 text-gray-600",
+                  )}
+                >
+                  {r}
+                  {on && <X size={14} className="-mr-1" />}
+                </button>
+              );
+            })}
+            <button
+              onClick={() => setCustomOpen((v) => !v)}
+              aria-expanded={customOpen}
+              className={cn(
+                "flex h-10 items-center gap-1 rounded-full border px-4 text-sm font-semibold",
+                customOpen ? "border-foreground bg-foreground text-white" : "border-gray-200 text-gray-600",
+              )}
+            >
+              <Search size={14} /> 직접 입력
+            </button>
+          </div>
+          {customOpen && (
+            <div className="mt-2">
+              <PlaceSearch
+                query={regionQuery}
+                onQueryChange={setRegionQuery}
+                region=""
+                disabled={picked.length >= MAX_REGIONS}
+                placeholder={picked.length >= MAX_REGIONS ? `지역은 ${MAX_REGIONS}곳까지 고를 수 있어요` : "역·동네 이름 검색 (예: 강남역, 연남동)"}
+                listLabel="카카오맵 검색 결과 · 정확도 순"
+                onPick={(name) => {
+                  toggleRegion(name);
+                  setRegionQuery("");
+                }}
+              />
+            </div>
           )}
+          <p className="mt-1.5 text-xs text-gray-500">
+            {picked.length >= MAX_REGIONS
+              ? `${picked.join(", ")} 두 곳을 오가며 코스를 짜요. 바꾸려면 하나를 눌러 빼 주세요`
+              : picked.length === 1
+                ? "한 곳 더 고르면 두 지역을 이어서 코스를 짜요"
+                : "추천 지역을 누르거나, [직접 입력]으로 역·동네를 검색해 골라 주세요"}
+          </p>
           <p className="mt-4 mb-2 text-xs font-medium text-gray-500">날짜</p>
           <div className="no-scrollbar -mx-4 flex gap-1.5 overflow-x-auto px-4">
             {dates.map((d) => {
@@ -615,7 +670,7 @@ export default function NewCoursePage() {
           <PlaceSearch
             query={mustInput}
             onQueryChange={setMustInput}
-            region={region}
+            region={picked[0] ?? ""}
             disabled={mustVisit.length >= MAX_MUST}
             onPick={(name) => {
               addMust(name);
@@ -811,25 +866,5 @@ function Field({
       )}
       {children}
     </section>
-  );
-}
-
-function Chips({ options, value, onChange }: { options: string[]; value: string; onChange: (v: string) => void }) {
-  return (
-    <div className="flex flex-wrap gap-2">
-      {options.map((o) => (
-        <button
-          key={o}
-          onClick={() => onChange(o)}
-          aria-pressed={value === o}
-          className={cn(
-            "rounded-full border px-4 py-2 text-sm font-semibold",
-            value === o ? "border-primary bg-primary text-white" : "border-gray-200 text-gray-600",
-          )}
-        >
-          {o}
-        </button>
-      ))}
-    </div>
   );
 }

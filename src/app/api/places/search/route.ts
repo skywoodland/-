@@ -1,7 +1,7 @@
 /**
  * 필수 방문 장소 자동완성 (카카오 로컬 키워드 검색)
  * GET /api/places/search?q=스타벅스&region=성수동
- * - region이 있으면 그 지역 중심 반경 20km 안에서 가까운 순서로 보여 줘요
+ * - region이 있으면 그 지역 중심 반경 20km 안에서 정확도 순서로 보여 줘요 (검색어와 가장 잘 맞는 곳이 위로)
  * - 근처에 없거나 region이 없으면 정확도 순 전국 검색
  */
 import { keyword, type KakaoPlace } from "@/lib/server/kakao";
@@ -43,7 +43,7 @@ export const GET = withUser<unknown>(async (_user, _ctx, request) => {
   try {
     const center = region ? await regionCenter(key, region) : null;
     if (center) {
-      const near = await keyword(key, q, { size: 15, ...center, radius: 20000, sort: "distance" });
+      const near = await keyword(key, q, { size: 15, ...center, radius: 20000, sort: "accuracy" });
       if (near.length) return Response.json({ places: near.map(toSuggestion), nearby: true });
     }
     const all = await keyword(key, q, { size: 15 });
