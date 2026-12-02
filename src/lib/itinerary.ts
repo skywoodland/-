@@ -352,7 +352,7 @@ export function stayBreakdown(slot: SlotType, waitMin: number, total: number) {
       // 식사는 60분 기준, 남는 10분 미만은 식사 시간에 합쳐 합계가 늘 총 체류 시간과 맞게
       const eat = rest - 60 >= 10 ? 60 : rest;
       const spare = rest - eat;
-      return `웨이팅·음식 대기 약 ${wait}분 + 식사 ${dur(eat)}${spare >= 10 ? ` + 여유 ${dur(spare)}` : ""}`;
+      return `${wait ? `웨이팅·음식 대기 약 ${wait}분 + ` : ""}식사 ${dur(eat)}${spare >= 10 ? ` + 여유 ${dur(spare)}` : ""}`;
     }
     case "CAFE":
       return wait ? `주문·음료 대기 약 ${wait}분 + 대화·휴식 ${dur(rest)}` : `커피 주문 및 대화·휴식 약 ${dur(total)}`;
@@ -365,7 +365,8 @@ export function stayBreakdown(slot: SlotType, waitMin: number, total: number) {
 
 /** 화면에 보여 줄 체류 안내: AI 문구가 지금 머무는 시간과 맞으면 그대로, 시간을 바꿨으면 다시 계산 */
 export function stayText(p: Place, duration: number, startMin: number) {
-  if (p.timeBreakdown && p.stayMinutes === duration) return p.timeBreakdown;
+  // 예전에 저장된 "대기 약 0분 + …"은 그 부분을 빼고 보여 줘요
+  if (p.timeBreakdown && p.stayMinutes === duration) return p.timeBreakdown.replace(/^[^+]*약 0분 \+ /, "");
   const slot = slotTypeOf(p);
   return stayBreakdown(slot, p.waitMinutes ?? defaultWaitMinutes(slot, startMin), duration);
 }

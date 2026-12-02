@@ -18,6 +18,11 @@ declare namespace kakao.maps {
     relayout(): void;
     panTo(latlng: LatLng): void;
     addControl(control: ZoomControl, position: number): void;
+    getProjection(): { containerPointFromCoords(latlng: LatLng): { x: number; y: number } };
+  }
+  namespace event {
+    function addListener(target: unknown, type: string, handler: () => void): void;
+    function removeListener(target: unknown, type: string, handler: () => void): void;
   }
   class ZoomControl {
     constructor();

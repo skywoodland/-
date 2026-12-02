@@ -6,14 +6,15 @@ import { useRouter } from "next/navigation";
 import { Bell, CalendarDays, Check, ChevronDown, CircleCheck, Loader2, Minus, Pencil, Plus, RefreshCw, RotateCcw, Search, Sparkles, TriangleAlert, X } from "lucide-react";
 import { api } from "@/lib/api";
 import { TIME_SLOTS } from "@/lib/mock";
-import { exampleTitle, pickRegions } from "@/lib/regions";
+import { MAX_REGION_GAP_KM, WARN_REGION_GAP_KM, cleanRegionName, exampleTitle, kmBetween, pickRegions, regionCoord } from "@/lib/regions";
+import { HScroll } from "@/components/DesktopScroll";
 import { rangeLabel } from "@/lib/timeRange";
 import { PlaceSearch } from "@/components/PlaceSearch";
 import { TimeRangeSlider } from "@/components/TimeRangeSlider";
 import { chipLabels, chipOf, type TasteDetail } from "@/lib/taste";
 import { MAX_MOVE_MODES, MOVE_MODES, type MoveMode } from "@/lib/itinerary";
 import { ProfileAvatar } from "@/components/ProfileAvatar";
-import type { CourseMix, MyCourse } from "@/lib/types";
+import type { CourseMix, MustPlace, MyCourse, PlaceSuggestion } from "@/lib/types";
 import { MIX_NOTE_MAX, clampMix, defaultMix, maxCafes, maxMeals } from "@/lib/courseMix";
 import { DateCalendar } from "@/components/DateCalendar";
 import { useApp } from "@/components/AppProvider";
@@ -57,6 +58,8 @@ function upcomingDates() {
   });
 }
 
+type XY = { x: number; y: number };
+
 /* ---------- 임시 저장 ---------- */
 
 interface Draft {
@@ -74,6 +77,10 @@ interface Draft {
   endMin: number;
   modes: MoveMode[] | null;
   mustVisit: string[];
+  /** 필수 장소 이름 → 목록에서 고른 장소의 id·좌표 */
+  mustPlaces?: Record<string, MustPlace>;
+  /** 고른 지역 이름 → 중심 좌표 */
+  centers?: Record<string, XY>;
   mustInput: string;
   /** 코스 구성 (직접 바꿨을 때만) */
   mix?: CourseMix | null;
@@ -135,6 +142,11 @@ export default function NewCoursePage() {
   const [endMin, setEndMin] = useState(DEFAULT_END);
   const [mustInput, setMustInput] = useState("");
   const [mustVisit, setMustVisit] = useState<string[]>([]);
+  const [mustPlaces, setMustPlaces] = useState<Record<string, MustPlace>>({});
+  /** 고른 지역의 중심 좌표 (두 지역 거리 확인용) */
+  const [centers, setCenters] = useState<Record<string, XY>>({});
+  /** 근처 지역을 찾는 중 (추천 칩 자리에 표시) */
+  const [nearLoading, setNearLoading] = useState(false);
   const [modes, setModes] = useState<MoveMode[]>(["walk", "transit"]);
   /** 이번 코스에서 이동 수단을 직접 바꿨는지 (안 바꿨으면 프로필 기본값을 따라가요) */
   const [modesTouched, setModesTouched] = useState(false);
@@ -187,6 +199,8 @@ export default function NewCoursePage() {
         setModesTouched(true);
       }
       setMustVisit(d.mustVisit ?? []);
+      setMustPlaces(d.mustPlaces ?? {});
+      setCenters(d.centers ?? {});
       setMustInput(d.mustInput ?? "");
       if (d.mix) {
         setMix(clampMix(d.mix, d.startMin ?? DEFAULT_START, d.endMin ?? DEFAULT_END));
@@ -210,11 +224,18 @@ export default function NewCoursePage() {
     try {
       last = localStorage.getItem(LAST_PROFILE_KEY);
     } catch {}
+    // 이 기기에 기록이 없으면(다른 기기·브라우저) 가장 최근에 만든 코스의 프로필
+    if (!last) {
+      const recent = [...app.myCourses]
+        .filter((c) => c.profileId)
+        .sort((a, b) => String(b.createdAt ?? "").localeCompare(String(a.createdAt ?? "")))[0];
+      last = recent?.profileId ?? null;
+    }
     const pick = app.profiles.length === 1 ? app.profiles[0] : app.profiles.find((p) => p.id === last);
     setProfileId(pick?.id ?? null);
     if (pick && !modesTouched) setModes(defaultModes(pick.taste));
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [ready, app.profiles, profileId]);
+  }, [ready, app.profiles, app.myCourses, profileId]);
 
   /* ---- 입력할 때마다 임시 저장 (기본값 그대로면 지워요) ---- */
   const dirty =
@@ -246,6 +267,8 @@ export default function NewCoursePage() {
         endMin,
         modes: modesTouched ? modes : null,
         mustVisit,
+        mustPlaces,
+        centers,
         mustInput,
         mix: mixTouched ? mix : null,
         noteOn,
@@ -253,7 +276,7 @@ export default function NewCoursePage() {
       };
       localStorage.setItem(DRAFT_KEY, JSON.stringify(draft));
     } catch {}
-  }, [ready, dirty, profileId, title, regions, picked, date, startMin, endMin, modes, modesTouched, mustVisit, mustInput, mix, mixTouched, noteOn, note]);
+  }, [ready, dirty, profileId, title, regions, picked, date, startMin, endMin, modes, modesTouched, mustVisit, mustPlaces, centers, mustInput, mix, mixTouched, noteOn, note]);
 
   /* ---- 시간대가 바뀌면 코스 구성도 맞춰요 (직접 바꿨으면 최대값 안으로만) ---- */
   useEffect(() => {
@@ -273,6 +296,8 @@ export default function NewCoursePage() {
     setStartMin(DEFAULT_START);
     setEndMin(DEFAULT_END);
     setMustVisit([]);
+    setMustPlaces({});
+    setCenters({});
     setMustInput("");
     setModesTouched(false);
     setModes(defaultModes(profile?.taste));
@@ -310,11 +335,37 @@ export default function NewCoursePage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sugKey]);
 
-  // 다른 지역을 보여 줄 때도 대신 골라 주지 않아요 (이미 고른 지역은 그대로)
-  const shuffleRegions = () => setRegions(pickRegions(REGION_CHIPS));
-  /** 지역 고르기/빼기 (최대 2곳) */
-  const toggleRegion = (r: string) => {
-    const v = r.trim();
+  /** 고른 지역 근처의 다른 지역 3곳으로 추천 칩을 바꿔요 (모르면 그대로) */
+  const nearReq = useRef(0);
+  const loadNearby = async (name: string, at?: XY, exclude: string[] = []) => {
+    const req = ++nearReq.current;
+    setNearLoading(true);
+    try {
+      const params = new URLSearchParams({ name });
+      if (at) {
+        params.set("x", String(at.x));
+        params.set("y", String(at.y));
+      }
+      if (exclude.length) params.set("exclude", exclude.join(","));
+      const r = await api<{ center: XY | null; suggestions: string[] }>(`/api/regions/nearby?${params}`);
+      if (req !== nearReq.current) return;
+      if (r.center) setCenters((c) => (c[name] ? c : { ...c, [name]: r.center! }));
+      if (r.suggestions.length) setRegions(r.suggestions.slice(0, REGION_CHIPS));
+    } catch {
+      // 못 찾으면 원래 추천 지역 그대로
+    } finally {
+      if (req === nearReq.current) setNearLoading(false);
+    }
+  };
+
+  // [다른 지역 보기]: 고른 지역이 있으면 그 근처의 다음 후보, 없으면 무작위 (대신 골라 주지는 않아요)
+  const shuffleRegions = () => {
+    if (picked.length) loadNearby(picked[0], centers[picked[0]], [...picked, ...regions]);
+    else setRegions(pickRegions(REGION_CHIPS));
+  };
+  /** 지역 고르기/빼기 (최대 2곳). at은 검색으로 고른 곳의 좌표 */
+  const toggleRegion = (r: string, at?: XY) => {
+    const v = cleanRegionName(r);
     if (!v) return;
     if (picked.includes(v)) {
       setPicked(picked.filter((x) => x !== v));
@@ -324,11 +375,32 @@ export default function NewCoursePage() {
       app.toast(`지역은 ${MAX_REGIONS}곳까지 고를 수 있어요. 하나를 빼고 골라 주세요`);
       return;
     }
+    const here = at ?? centers[v] ?? regionCoord(v);
+    // 두 번째 지역이 너무 멀면 막아요 (하루 코스로 오갈 수 없는 거리)
+    const first = picked[0];
+    const there = first ? centers[first] ?? regionCoord(first) : undefined;
+    if (here && there) {
+      const km = kmBetween(here, there);
+      if (km > MAX_REGION_GAP_KM) {
+        app.toast(`${first}와(과) ${v}은(는) 약 ${Math.round(km)}km 떨어져 있어 한 코스로 묶을 수 없어요. 가까운 지역을 골라 주세요`);
+        return;
+      }
+    }
+    if (here) setCenters((c) => ({ ...c, [v]: here }));
     setPicked([...picked, v]);
     if (flash === "region") setFlash(null);
+    // 첫 지역을 고르면 추천 칩을 그 근처 지역으로 바꿔요
+    if (!picked.length) loadNearby(v, here, [v]);
     // 지역을 고를 때마다 그 지역 이름이 들어간 다른 제목 예시를 보여 줘요
     setTitleSeed((s) => s + 1 + Math.floor(Math.random() * 7));
   };
+  /** 고른 두 지역 사이 거리 (km, 모르면 undefined) */
+  const regionGapKm = (() => {
+    if (picked.length < 2) return undefined;
+    const a = centers[picked[0]] ?? regionCoord(picked[0]);
+    const b = centers[picked[1]] ?? regionCoord(picked[1]);
+    return a && b ? kmBetween(a, b) : undefined;
+  })();
 
   const pickProfile = (id: string) => {
     setProfileId(id);
@@ -347,10 +419,12 @@ export default function NewCoursePage() {
     });
   };
 
-  const addMust = (name: string) => {
+  const addMust = (name: string, place?: PlaceSuggestion) => {
     const v = name.trim();
     if (!v || mustVisit.includes(v) || mustVisit.length >= MAX_MUST) return;
     setMustVisit([...mustVisit, v]);
+    // 목록에서 고른 곳은 그 장소 그대로 넣을 수 있게 id·좌표를 기억해요
+    if (place) setMustPlaces((m) => ({ ...m, [v]: { name: v, id: place.id, x: place.x, y: place.y } }));
   };
 
   /** 아직 안 채운 필수 칸으로 스크롤하고 잠깐 강조해요 */
@@ -397,6 +471,7 @@ export default function NewCoursePage() {
       day,
       timeSlot,
       mustVisit: must,
+      mustPlaces: must.map((m) => mustPlaces[m] ?? { name: m }),
       transportModes: modes,
       mix: { ...mix, ...(noteOn && note.trim() ? { note: note.trim() } : {}) },
     });
@@ -454,8 +529,8 @@ export default function NewCoursePage() {
 
       <div className="flex flex-col gap-8 px-4 pt-5">
         {/* 1. 프로필 */}
-        <Field ref={profileRef} step={1} label="어떤 취향으로 만들까요?" hint="취향 프로필을 골라 주세요" flash={flash === "profile"} flashText="취향 프로필을 골라 주세요">
-          <div className="no-scrollbar -mx-4 flex gap-3 overflow-x-auto px-4">
+        <Field ref={profileRef} step={1} label="어떤 취향으로 만들까요?" hint={profile ? undefined : "취향 프로필을 골라 주세요"} flash={flash === "profile"} flashText="취향 프로필을 골라 주세요">
+          <HScroll className="-mx-4 flex gap-3 px-4">
             {app.profiles.map((p) => (
               <button
                 key={p.id}
@@ -469,7 +544,7 @@ export default function NewCoursePage() {
                 {p.name}
               </button>
             ))}
-          </div>
+          </HScroll>
           {profile &&
             (() => {
               // 취향은 2~3개만 먼저 보여 주고, [더 보기]를 누르면 전부 + [취향 수정]
@@ -589,7 +664,7 @@ export default function NewCoursePage() {
           </div>
           {/* 직접 고른 지역(추천 칩에 없는 곳)을 앞에, 이어서 추천 지역, 마지막은 [직접 입력] */}
           <div className="flex flex-wrap gap-2">
-            {[...picked.filter((p) => !regions.includes(p)), ...regions].map((r) => {
+            {[...picked, ...regions.filter((r) => !picked.includes(r))].map((r) => {
               const on = picked.includes(r);
               return (
                 <button
@@ -607,6 +682,11 @@ export default function NewCoursePage() {
                 </button>
               );
             })}
+            {nearLoading && (
+              <span className="flex h-10 items-center gap-1 px-2 text-xs text-gray-400">
+                <Loader2 size={13} className="animate-spin" /> 근처 지역 찾는 중
+              </span>
+            )}
             <button
               onClick={() => setCustomOpen((v) => !v)}
               aria-expanded={customOpen}
@@ -627,8 +707,9 @@ export default function NewCoursePage() {
                 disabled={picked.length >= MAX_REGIONS}
                 placeholder={picked.length >= MAX_REGIONS ? `지역은 ${MAX_REGIONS}곳까지 고를 수 있어요` : "역·동네 이름 검색 (예: 강남역, 연남동)"}
                 listLabel="카카오맵 검색 결과 · 정확도 순"
-                onPick={(name) => {
-                  toggleRegion(name);
+                autoFocus
+                onPick={(name, place) => {
+                  toggleRegion(name, place?.x && place?.y ? { x: place.x, y: place.y } : undefined);
                   setRegionQuery("");
                 }}
               />
@@ -638,11 +719,16 @@ export default function NewCoursePage() {
             {picked.length >= MAX_REGIONS
               ? `${picked.join(", ")} 두 곳을 오가며 코스를 짜요. 바꾸려면 하나를 눌러 빼 주세요`
               : picked.length === 1
-                ? "한 곳 더 고르면 두 지역을 이어서 코스를 짜요"
+                ? `${picked[0]} 근처 지역을 추천해 드렸어요. 한 곳 더 고르면 두 지역을 이어서 코스를 짜요`
                 : "추천 지역을 누르거나, [직접 입력]으로 역·동네를 검색해 골라 주세요"}
           </p>
+          {regionGapKm !== undefined && regionGapKm > WARN_REGION_GAP_KM && (
+            <p className="mt-1 flex items-center gap-1 text-xs font-semibold text-primary">
+              <TriangleAlert size={12} /> 두 지역이 약 {Math.round(regionGapKm)}km 떨어져 있어 이동이 길어질 수 있어요
+            </p>
+          )}
           <p className="mt-4 mb-2 text-xs font-medium text-gray-500">날짜</p>
-          <div className="no-scrollbar -mx-4 flex gap-1.5 overflow-x-auto px-4">
+          <HScroll className="-mx-4 flex gap-1.5 px-4">
             {dates.map((d) => {
               const on = date === d.iso;
               return (
@@ -685,7 +771,7 @@ export default function NewCoursePage() {
                 </button>
               );
             })()}
-          </div>
+          </HScroll>
           {date && (
             <p className="mt-1.5 text-xs text-gray-500">
               {dateOf(date).getMonth() + 1}월 {dateOf(date).getDate()}일 {day}요일 기준으로 짜요
@@ -842,9 +928,10 @@ export default function NewCoursePage() {
             query={mustInput}
             onQueryChange={setMustInput}
             region={picked[0] ?? ""}
+            destOnly
             disabled={mustVisit.length >= MAX_MUST}
-            onPick={(name) => {
-              addMust(name);
+            onPick={(name, place) => {
+              addMust(name, place);
               setMustInput("");
             }}
           />
@@ -858,7 +945,10 @@ export default function NewCoursePage() {
               {mustVisit.map((m) => (
                 <span key={m} className="flex items-center gap-1 rounded-full bg-primary-soft py-1.5 pr-2 pl-3 text-sm font-medium text-primary">
                   📍 {m}
-                  <button aria-label={`${m} 삭제`} onClick={() => setMustVisit(mustVisit.filter((x) => x !== m))}>
+                  <button aria-label={`${m} 삭제`} onClick={() => {
+                      setMustVisit(mustVisit.filter((x) => x !== m));
+                      setMustPlaces((cur) => Object.fromEntries(Object.entries(cur).filter(([name]) => name !== m)));
+                    }}>
                     <X size={14} />
                   </button>
                 </span>

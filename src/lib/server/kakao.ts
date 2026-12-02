@@ -6,7 +6,9 @@
  * 여기서 모은 '실제 매장 목록'만 AI에게 넘기고, AI는 이 목록의 id 중에서만 고릅니다.
  */
 import type { TasteDetail } from "@/lib/taste";
-import type { SlotType } from "@/lib/itinerary";
+import type { MustPlace } from "@/lib/types";
+import { haversineMeters, type SlotType } from "@/lib/itinerary";
+import { MAX_REGION_GAP_KM } from "@/lib/regions";
 import { includesEvening } from "@/lib/timeRange";
 import { CourseGenError } from "./errors";
 import { gateReason, radiusOf, slotOf, tasteQueries, type QueryPlan, type TasteQuery } from "./tasteRules";
@@ -237,6 +239,8 @@ export async function collectPlaces(input: {
   tasteCards: string[];
   timeSlot: string;
   mustVisit: string[];
+  /** mustVisit과 같은 순서로, 목록에서 고른 장소의 id·좌표 */
+  mustPlaces?: MustPlace[];
   taste?: TasteDetail;
   /** 이동 수단·연령대로 정한 검색 반경(m). 없으면 프로필 이동 수단 기준 */
   radius?: number;
@@ -256,7 +260,14 @@ export async function collectPlaces(input: {
   const fixed: KakaoPlace[] = [];
   const unresolvedMustVisit: string[] = [];
   // 필수 장소들과 지역 중심(지역마다)을 동시에 검색 (결과 순서는 입력 순서 그대로)
-  const findMust = async (name: string) => {
+  const findMust = async (name: string, i: number) => {
+    // 목록에서 고른 곳이면 그 좌표 바로 근처에서 같은 id를 찾아요 (이름만으로 다시 찾으면 '서울숲' → '서울숲역 출구'처럼 엉뚱한 곳이 걸려요)
+    const mp = input.mustPlaces?.[i];
+    if (mp?.x && mp?.y) {
+      const near = await keyword(key, mp.name || name, { size: 15, x: mp.x, y: mp.y, radius: 300, sort: "distance" });
+      const exact = near.find((p) => mp.id && p.id === mp.id.replace(/^kakao-/, "")) ?? near.find((p) => p.name === (mp.name || name));
+      if (exact) return exact;
+    }
     for (const r of regions) {
       const hit = (await keyword(key, `${r} ${name}`, { size: 1 }))[0];
       if (hit) return hit;
@@ -264,7 +275,7 @@ export async function collectPlaces(input: {
     return (await keyword(key, name, { size: 1 }))[0];
   };
   const [hits, regionCenters] = await Promise.all([
-    Promise.all(input.mustVisit.map(findMust)),
+    Promise.all(input.mustVisit.map((name, i) => findMust(name, i))),
     Promise.all(regions.map((r) => keyword(key, r, { size: 1 }).then((x) => x[0] as KakaoPlace | undefined))),
   ]);
   input.mustVisit.forEach((name, i) => {
@@ -272,6 +283,18 @@ export async function collectPlaces(input: {
     if (hit && !fixed.some((f) => f.id === hit.id)) fixed.push(hit);
     else if (!hit) unresolvedMustVisit.push(name);
   });
+
+  // 두 지역이 너무 멀면 한 코스로 오갈 수 없어요 (화면에서도 막지만 한 번 더)
+  if (regionCenters[0] && regionCenters[1]) {
+    const km = haversineMeters(regionCenters[0], regionCenters[1]) / 1000;
+    if (km > MAX_REGION_GAP_KM) {
+      throw new CourseGenError(
+        "REGIONS_TOO_FAR",
+        `'${regions[0]}'와(과) '${regions[1]}'은(는) 약 ${Math.round(km)}km 떨어져 있어 하루 코스로 오가기 어려워요. 지역을 하나만 고르거나 가까운 곳으로 바꿔 주세요`,
+        422,
+      );
+    }
+  }
 
   // 이동 수단에 따라 반경 조절 (도보 1.5km · 자전거·킥보드 3km · 대중교통 4km · 택시 5km · 자가용 8km)
   const radius = input.radius ?? radiusOf(input.taste);

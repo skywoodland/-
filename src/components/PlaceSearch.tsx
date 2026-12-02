@@ -33,6 +33,8 @@ export function PlaceSearch({
   disabled,
   placeholder,
   listLabel,
+  destOnly,
+  autoFocus,
   onPick,
 }: {
   /** 입력 중인 검색어 (코스 만들기 버튼을 누를 때 안 고른 입력도 함께 보내려고 밖에서 들고 있어요) */
@@ -44,8 +46,12 @@ export function PlaceSearch({
   placeholder?: string;
   /** 지역 없이 찾을 때 목록 위 안내 */
   listLabel?: string;
-  /** 장소 이름을 넘겨요 (목록에서 고르거나, 목록에 없으면 입력한 그대로) */
-  onPick: (name: string) => void;
+  /** 코스로 들르는 곳만 보여 줘요 (지하철역·주차장·은행 등은 빼요) */
+  destOnly?: boolean;
+  /** 열리자마자 입력칸에 커서 */
+  autoFocus?: boolean;
+  /** 장소 이름을 넘겨요 (목록에서 고르면 그 장소 정보도, 목록에 없으면 입력한 그대로) */
+  onPick: (name: string, place?: PlaceSuggestion) => void;
 }) {
   const [results, setResults] = useState<PlaceSuggestion[]>([]);
   const [nearby, setNearby] = useState(false);
@@ -67,6 +73,7 @@ export function PlaceSearch({
       try {
         const params = new URLSearchParams({ q });
         if (region.trim()) params.set("region", region.trim());
+        if (destOnly) params.set("dest", "1");
         const res = await fetch(`/api/places/search?${params}`, { signal: ctrl.signal });
         const json = await res.json().catch(() => ({}));
         if (!res.ok) {
@@ -87,12 +94,12 @@ export function PlaceSearch({
       clearTimeout(t);
       ctrl.abort();
     };
-  }, [query, region]);
+  }, [query, region, destOnly]);
 
-  const pick = (name: string) => {
+  const pick = (name: string, place?: PlaceSuggestion) => {
     const v = name.trim();
     if (!v || disabled) return;
-    onPick(v);
+    onPick(v, place);
     setQuery("");
     setResults([]);
   };
@@ -107,6 +114,7 @@ export function PlaceSearch({
           <input
             value={query}
             disabled={disabled}
+            autoFocus={autoFocus}
             onChange={(e) => setQuery(e.target.value)}
             enterKeyHint="done"
             onKeyDown={(e) => {
@@ -147,7 +155,7 @@ export function PlaceSearch({
                 {results.map((p) => (
                   <li key={p.id}>
                     <button
-                      onClick={() => pick(p.name)}
+                      onClick={() => pick(p.name, p)}
                       className="flex w-full items-start gap-3 px-4 py-2.5 text-left active:bg-gray-50"
                     >
                       <MapPin size={16} className="mt-0.5 shrink-0 text-gray-400" />

@@ -55,3 +55,22 @@ export function formatCount(n: number) {
   if (n >= 1000) return `${(n / 1000).toFixed(1)}천`;
   return String(n);
 }
+
+/**
+ * 카카오 분류 이름을 화면에 보여 줄 쉬운 말로 ("인테리어장식판매" → "소품샵", "지하철출구" → "지하철역")
+ * 장소 판정에는 원래 분류(Place.category)를 그대로 쓰고, 보여 줄 때만 이걸 써요.
+ */
+export function categoryLabel(cat?: string) {
+  const c = (cat ?? "").trim();
+  const rules: [RegExp, string][] = [
+    [/인테리어|장식|소품|생활용품|팬시|잡화|선물|기념품/, "소품샵"],
+    [/지하철|전철|역사$/, "지하철역"],
+    [/근린공원|도시공원|어린이공원|공원$/, "공원"],
+    [/커피전문점/, "카페"],
+    [/서점|책방/, "서점"],
+    [/주차장/, "주차장"],
+    [/(판매|도매|소매|대리점)$/, "상점"],
+  ];
+  for (const [re, label] of rules) if (re.test(c)) return label;
+  return c;
+}

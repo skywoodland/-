@@ -1,34 +1,206 @@
 /**
- * 예비안 B~E 찾기 (코스를 먼저 보여 준 뒤 백그라운드로 호출). 서버 전용.
- * AI를 쓰지 않고, 지금 A안 근처에서 같은 종류의 실제 매장을 카카오 로컬로 찾아요.
+ * 예비안 찾기 (코스를 먼저 보여 준 뒤 백그라운드로 호출). 서버 전용.
+ * 지금 장소 근처의 실제 매장(카카오 로컬)에서 '바꾸기 월드컵' 후보 5곳을 정해진 순서로 골라요.
+ *
+ * 식사 자리 (2026-12-02)
+ *   1. 좋아하는 음식 1순위 계열의 다른 가게
+ *   2. 좋아하는 음식 2순위 계열의 다른 가게
+ *   3. 1·2순위가 아닌 새 계열 (갑자기 양식이 당기는 날을 위해)
+ *   4. 1~3에서 안 나온 또 다른 새 계열
+ *   5. 랜덤 (앞과 같은 계열이어도 괜찮아요)
+ * 카페·놀거리·술집 자리는 비슷한 곳 → 다른 분위기 2곳 → 또 다른 분위기 → 랜덤
+ *
+ * 카드 아래 한 줄 소개(blurb)는 AI가 이름·분류만 보고 짧게 써요 (실패하면 분류·거리로).
  */
 import type { TasteDetail } from "@/lib/taste";
-import type { AlternativesRequest, Place } from "@/lib/types";
-import { openStatus } from "@/lib/hours";
+import { ALT_COUNT, type AlternativesRequest, type Place } from "@/lib/types";
+import { haversineMeters } from "@/lib/itinerary";
+import { categoryLabel } from "@/lib/utils";
+import { askQuickJson } from "./ai";
 import { fillHours, isOffDay, toPlace } from "./engine";
-import { isNotDestination, keyword, type Bucket, type KakaoPlace } from "./kakao";
+import { category, isNotDestination, keyword, type KakaoPlace } from "./kakao";
 import { placesEnabled } from "./places";
-import { gateReason, radiusOf } from "./tasteRules";
+import { activityKind, foodFamily, gateReason } from "./tasteRules";
 
-const WANT = 4;
-/** A안 바로 근처 (동선이 크게 바뀌지 않게) */
+/** 지금 장소 근처 (동선이 크게 바뀌지 않게) */
 const NEAR_RADIUS = 1500;
-const BROAD_WORD: Record<Bucket, string> = { food: "맛집", cafe: "카페", play: "가볼만한곳" };
+
+/** 좋아하는 음식(취향 카드 id) → 식사 계열 이름 (tasteRules.foodFamily와 같은 이름) */
+const LIKE_FAMILY: Record<string, string> = {
+  korean: "한식", snack: "분식", chinese: "중식", japanese: "일식", western: "양식", asian: "아시안", fusion: "퓨전",
+};
+/** 계열 → 카카오 검색어 */
+const FAMILY_WORD: Record<string, string> = {
+  한식: "한식", 분식: "분식", 중식: "중식", 일식: "일식", 양식: "양식", 아시안: "베트남음식", 퓨전: "퓨전요리",
+  고기: "고깃집", 해산물: "해산물", 치킨: "치킨", 패스트푸드: "수제버거",
+};
+/** 새 계열을 고를 때 먼저 볼 순서 (흔한 것부터, 매번 조금씩 섞어요) */
+const NEW_FAMILIES = ["양식", "일식", "한식", "중식", "아시안", "고기", "분식", "해산물", "퓨전", "치킨", "패스트푸드"];
 
 type Stop = AlternativesRequest["stops"][number];
+type AltPick = { k: KakaoPlace; tag: string };
 
-/** 한 장소의 예비안 후보 검색 (가까운 순) */
+const lastSeg = (cat: string) => cat.split(">").pop()?.trim() || cat;
+/** 식사는 계열, 나머지는 분류 마지막 단계로 '종류'를 나눠요 (기타 계열은 분류로) */
+function kindKey(k: KakaoPlace | { name: string; categoryName: string }, slot?: string) {
+  if (slot === "MEAL") {
+    const f = foodFamily(k);
+    return f === "기타" ? lastSeg(k.categoryName) : f;
+  }
+  if (slot === "ACTIVITY") return `${activityKind(k)}:${lastSeg(k.categoryName)}`;
+  return lastSeg(k.categoryName);
+}
+const kindLabel = (key: string) => categoryLabel(key.includes(":") ? key.split(":")[1] : key);
+
+function shuffle<T>(a: T[]) {
+  const out = [...a];
+  for (let i = out.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [out[i], out[j]] = [out[j], out[i]];
+  }
+  return out;
+}
+
+/** 한 장소의 후보 검색 (식사는 1·2순위 계열 + 주변 음식점 전체, 나머지는 같은 분류 + 주변 훑기) */
 async function searchNear(key: string, stop: Stop, taste?: TasteDetail): Promise<KakaoPlace[]> {
   const { place } = stop;
   if (!place.x || !place.y) return [];
+  const at = { x: place.x, y: place.y };
+  const near = { ...at, radius: NEAR_RADIUS, sort: "distance" as const };
   const pet = taste?.pet === "required" ? "애견동반 " : "";
-  const near = { x: place.x, y: place.y, sort: "distance" as const };
-  const searches: Promise<KakaoPlace[]>[] = [];
-  if (pet) searches.push(keyword(key, `${pet}${place.category}`, { ...near, radius: NEAR_RADIUS }));
-  searches.push(keyword(key, place.category, { ...near, radius: NEAR_RADIUS }));
-  if (place.kind) searches.push(keyword(key, BROAD_WORD[place.kind], { ...near, radius: Math.max(NEAR_RADIUS, radiusOf(taste)) }));
-  const lists = await Promise.all(searches.map((p) => p.catch(() => [] as KakaoPlace[])));
+  const jobs: Promise<KakaoPlace[]>[] = [keyword(key, `${pet}${place.category}`, near)];
+  if (place.slotType === "MEAL") {
+    for (const like of (taste?.likeFoods ?? []).slice(0, 2)) {
+      const fam = LIKE_FAMILY[like];
+      if (fam) jobs.push(keyword(key, `${pet}${FAMILY_WORD[fam] ?? fam}`, near));
+    }
+    // 주변 음식점 전체 (여러 계열이 섞이게 2쪽)
+    jobs.push(category(key, "FD6", { ...at, radius: NEAR_RADIUS, page: 1 }), category(key, "FD6", { ...at, radius: NEAR_RADIUS, page: 2 }));
+  } else if (place.slotType === "CAFE" || place.kind === "cafe") {
+    jobs.push(category(key, "CE7", { ...at, radius: NEAR_RADIUS }), keyword(key, "디저트카페", near), keyword(key, "베이커리", near));
+  } else if (place.slotType === "BAR") {
+    jobs.push(keyword(key, "술집", near), keyword(key, "와인바", near), keyword(key, "이자카야", near));
+  } else {
+    jobs.push(
+      keyword(key, "가볼만한곳", { ...near, radius: 3000 }),
+      category(key, "AT4", { ...at, radius: 3000 }),
+      category(key, "CT1", { ...at, radius: 3000 }),
+      keyword(key, "소품샵", near),
+      keyword(key, "공원", near),
+    );
+  }
+  const lists = await Promise.all(jobs.map((p) => p.catch(() => [] as KakaoPlace[])));
   return lists.flat();
+}
+
+/**
+ * 후보를 월드컵 순서대로 골라요. 칸마다 예비 1곳(backup)을 함께 돌려줘서, 그 요일에 쉬는 곳이면 대신 써요.
+ * 순수 함수 (테스트 가능). rand는 테스트에서 고정할 수 있게.
+ */
+export function orderAlternatives(
+  stop: Pick<Stop, "place">,
+  pool: KakaoPlace[],
+  taste: TasteDetail | undefined,
+  rand: () => number = Math.random,
+): { main: AltPick; backup?: AltPick }[] {
+  const slot = stop.place.slotType;
+  const here = stop.place.x && stop.place.y ? { x: stop.place.x, y: stop.place.y } : undefined;
+  const dist = (k: KakaoPlace) => (here ? haversineMeters(here, k) : 0);
+  const left = [...pool].sort((a, b) => dist(a) - dist(b));
+  const curKey = kindKey({ name: stop.place.name, categoryName: stop.place.category }, slot);
+  const takenKinds = new Set<string>();
+  const out: { main: AltPick; backup?: AltPick }[] = [];
+
+  /** 조건에 맞는 가까운 곳 2개(본안+예비)를 빼 와요 */
+  const take = (test: (k: KakaoPlace) => boolean, tag: (k: KakaoPlace) => string) => {
+    const hit: KakaoPlace[] = [];
+    for (let i = 0; i < left.length && hit.length < 2; i++) {
+      if (test(left[i])) {
+        hit.push(left[i]);
+        left.splice(i, 1);
+        i--;
+      }
+    }
+    if (!hit.length) return false;
+    takenKinds.add(kindKey(hit[0], slot));
+    out.push({ main: { k: hit[0], tag: tag(hit[0]) }, ...(hit[1] ? { backup: { k: hit[1], tag: tag(hit[1]) } } : {}) });
+    return true;
+  };
+  /** 아직 안 나온 새 종류 하나 (흔한 순서를 살짝 섞어서, 그 종류 중 가장 가까운 곳) */
+  const takeNew = (avoid: Set<string>, label: (kind: string) => string) => {
+    const kinds = [...new Set(left.map((k) => kindKey(k, slot)))].filter((x) => !avoid.has(x) && !takenKinds.has(x));
+    if (!kinds.length) return false;
+    let order = kinds;
+    if (slot === "MEAL") {
+      const common = shuffle(NEW_FAMILIES.slice(0, 5)).concat(NEW_FAMILIES.slice(5));
+      order = [...kinds].sort((a, b) => (common.indexOf(a) + 1 || 99) - (common.indexOf(b) + 1 || 99));
+    } else {
+      order = shuffle(kinds);
+    }
+    const kind = order[0];
+    return take((k) => kindKey(k, slot) === kind, () => label(kind));
+  };
+
+  if (slot === "MEAL") {
+    const likes = (taste?.likeFoods ?? []).map((l) => LIKE_FAMILY[l]).filter(Boolean).slice(0, 2);
+    // 1·2순위 (좋아하는 음식이 없으면 지금 가게와 같은 계열을 1순위처럼)
+    const ranks = likes.length ? likes : [curKey];
+    ranks.forEach((fam, i) => {
+      const ok = take((k) => kindKey(k, slot) === fam, () => (likes.length ? `${i + 1}순위 · ${fam}` : `비슷한 맛 · ${fam}`));
+      if (!ok) takeNew(new Set(ranks), (f) => `새로운 맛 · ${f}`);
+    });
+    // 3·4: 1·2순위가 아닌 새 계열
+    while (out.length < ALT_COUNT - 1) {
+      if (!takeNew(new Set(ranks), (f) => `새로운 맛 · ${f}`)) break;
+    }
+  } else {
+    // 1: 비슷한 곳 (같은 분류), 2~4: 다른 분위기
+    if (!take((k) => kindKey(k, slot) === curKey, (k) => `비슷한 곳 · ${kindLabel(kindKey(k, slot))}`)) takeNew(new Set(), (x) => `다른 분위기 · ${kindLabel(x)}`);
+    while (out.length < ALT_COUNT - 1) {
+      if (!takeNew(new Set([curKey]), (x) => `다른 분위기 · ${kindLabel(x)}`)) break;
+    }
+  }
+  // 모자라면 남은 곳에서 가까운 순으로 채우고, 마지막 하나는 랜덤
+  while (out.length < ALT_COUNT - 1 && left.length) {
+    if (!take(() => true, (k) => `근처 추천 · ${kindLabel(kindKey(k, slot))}`)) break;
+  }
+  if (left.length) {
+    const i = Math.floor(rand() * Math.min(left.length, 12));
+    const [k] = left.splice(i, 1);
+    const j = left.length ? Math.floor(rand() * Math.min(left.length, 12)) : -1;
+    const b = j >= 0 ? left.splice(j, 1)[0] : undefined;
+    const tag = (x: KakaoPlace) => `랜덤 · ${kindLabel(kindKey(x, slot))}`;
+    out.push({ main: { k, tag: tag(k) }, ...(b ? { backup: { k: b, tag: tag(b) } } : {}) });
+  }
+  return out.slice(0, ALT_COUNT);
+}
+
+const fmtDist = (m: number) => (m < 1000 ? `${Math.round(m / 10) * 10}m` : `${(m / 1000).toFixed(1)}km`);
+
+/** 카드 아래 한 줄 소개: AI가 이름·분류만 보고 (모르는 건 지어내지 않게), 안 되면 분류·거리로 */
+async function writeBlurbs(items: { id: string; name: string; category: string }[]): Promise<Map<string, string>> {
+  const out = new Map<string, string>();
+  if (!items.length) return out;
+  try {
+    const list = items.map((p, i) => `${i + 1}. ${p.name} (${p.category})`).join("\n");
+    const r = await askQuickJson<{ lines?: unknown }>(
+      "너는 동네 가게를 짧게 소개하는 에디터야. 응답은 JSON 하나만.",
+      `아래 가게마다 어떤 곳인지 한 줄(12~28자)로 소개해 줘.
+- 이름과 분류에서 알 수 있는 것만 써. 메뉴 가격·평점·수상·'유명한' 같은 확인 안 된 말은 쓰지 마.
+- "~하기 좋은 곳", "~를 파는 곳"처럼 담백하게. 이모지·따옴표·마침표 없이.
+${list}
+출력: {"lines":["1번 소개","2번 소개", ...]} (순서 그대로 ${items.length}개)`,
+      8000,
+    );
+    const lines = Array.isArray(r.lines) ? r.lines : [];
+    items.forEach((p, i) => {
+      const t = String(lines[i] ?? "").replace(/["'.]/g, "").trim().slice(0, 40);
+      if (t.length >= 4) out.set(p.id, t);
+    });
+  } catch (e) {
+    console.warn("[alternatives] 한 줄 소개 실패", e instanceof Error ? e.message : e);
+  }
+  return out;
 }
 
 export async function findAlternatives(
@@ -39,39 +211,62 @@ export async function findAlternatives(
   if (!key) throw new Error("KAKAO_REST_API_KEY가 설정되지 않았어요");
 
   // 코스를 만들 때와 같은 제외 규칙 (제외 음식·술·카페 체인·음식점 체인·가게 형태)
-  const blocked = (p: KakaoPlace) => !!gateReason(p, taste);
-
-  // 검색은 장소마다 동시에, 고르기는 순서대로 (같은 매장이 두 장소의 예비안에 겹치지 않게)
   const found = await Promise.all(req.stops.map((s) => searchNear(key, s, taste)));
   const used = new Set(req.excludeIds.map((id) => id.replace(/^kakao-/, "")));
-  const picked: { stop: Stop; places: Place[] }[] = req.stops.map((stop, i) => {
-    const out: Place[] = [];
-    for (const k of found[i]) {
-      if (out.length >= WANT + 3) break; // 영업시간으로 몇 곳 빠질 수 있어 조금 넉넉히
-      if (used.has(k.id) || !Number.isFinite(k.x) || !Number.isFinite(k.y) || isNotDestination(k)) continue;
-      if (stop.place.kind && k.bucket !== stop.place.kind) continue; // 식사는 식사로, 카페는 카페로
-      if (stop.place.slotType && k.slot !== stop.place.slotType) continue; // 술집은 술집으로 (식당과 섞이지 않게)
-      if (blocked(k)) continue;
-      used.add(k.id);
-      const p = toPlace(k);
-      p.reason = `'${stop.place.name}' 대신 갈 수 있는 근처 ${p.category}예요. 동선이 거의 그대로예요.`;
-      out.push(p);
-    }
-    return { stop, places: out };
+
+  // 검색은 장소마다 동시에, 고르기는 순서대로 (같은 매장이 두 장소의 예비안에 겹치지 않게)
+  const plans = req.stops.map((stop, i) => {
+    const seen = new Set<string>();
+    const pool = found[i].filter((k) => {
+      if (seen.has(k.id) || used.has(k.id) || !Number.isFinite(k.x) || !Number.isFinite(k.y) || isNotDestination(k)) return false;
+      seen.add(k.id);
+      if (stop.place.kind && k.bucket !== stop.place.kind) return false; // 식사는 식사로, 카페는 카페로
+      if (stop.place.slotType && k.slot !== stop.place.slotType) return false; // 술집은 술집으로
+      return !gateReason(k, taste);
+    });
+    const ordered = orderAlternatives(stop, pool, taste);
+    ordered.forEach((o) => {
+      used.add(o.main.k.id);
+      if (o.backup) used.add(o.backup.k.id);
+    });
+    return { stop, ordered };
   });
 
-  // 영업시간 반영 (키가 있을 때만): 그 요일에 쉬는 곳은 빼고, 그 시간에 여는 곳을 앞으로
+  const toAlt = (stop: Stop, p: AltPick): Place => {
+    const place = toPlace(p.k);
+    place.altTag = p.tag;
+    const d = stop.place.x && stop.place.y ? haversineMeters({ x: stop.place.x, y: stop.place.y }, p.k) : undefined;
+    place.blurb = `${categoryLabel(place.category)}${d !== undefined ? ` · 지금 장소에서 ${fmtDist(d)}` : ""}`;
+    place.reason = undefined;
+    return place;
+  };
+
+  // 영업시간 반영 (키가 있을 때만): 그 요일·시간에 쉬는 곳이면 같은 칸의 예비로
+  const result: { stop: Stop; places: Place[] }[] = plans.map(({ stop, ordered }) => ({
+    stop,
+    places: ordered.map((o) => toAlt(stop, o.main)),
+  }));
   if (placesEnabled()) {
-    const all = picked.flatMap((p) => p.places);
+    const all = plans.flatMap(({ stop, ordered }) => ordered.flatMap((o) => [toAlt(stop, o.main), ...(o.backup ? [toAlt(stop, o.backup)] : [])]));
     const { status } = await fillHours(all);
-    for (const p of picked) {
-      const { start, end } = p.stop;
-      const rank = (x: Place) => ({ open: 0, unknown: 1, outsideHours: 2, closedDay: 3 })[openStatus(x, req.day, start, end)];
-      p.places = p.places
-        .filter((x) => !isOffDay(x, status.get(x.id), req.day, start, end))
-        .sort((a, b) => rank(a) - rank(b));
-    }
+    const byId = new Map(all.map((p) => [p.id, p]));
+    plans.forEach(({ stop, ordered }, i) => {
+      result[i].places = ordered.flatMap((o) => {
+        const main = byId.get(`kakao-${o.main.k.id}`)!;
+        if (!isOffDay(main, status.get(main.id), req.day, stop.start, stop.end)) return [main];
+        const b = o.backup && byId.get(`kakao-${o.backup.k.id}`);
+        return b && !isOffDay(b, status.get(b.id), req.day, stop.start, stop.end) ? [b] : [];
+      });
+    });
   }
 
-  return Object.fromEntries(picked.map((p) => [p.stop.key, p.places.slice(0, WANT)]));
+  // 한 줄 소개 (모든 장소를 한 번에)
+  const blurbs = await writeBlurbs(result.flatMap((r) => r.places.map((p) => ({ id: p.id, name: p.name, category: p.category }))));
+  for (const r of result) for (const p of r.places) {
+    const b = blurbs.get(p.id);
+    if (b) p.blurb = b;
+    // 카드에 보이는 이유 줄도 같은 소개로 (예전 "'OO' 대신 갈 수 있는 근처 …" 문구 대신)
+    p.reason = p.blurb;
+  }
+  return Object.fromEntries(result.map((r) => [r.stop.key, r.places.slice(0, ALT_COUNT)]));
 }

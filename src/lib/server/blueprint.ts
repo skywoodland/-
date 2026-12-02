@@ -72,7 +72,16 @@ export function stayRange(
   startMin: number,
   fixed = false,
 ): readonly [number, number] {
-  if (fixed) return STAY_RANGES.fixed;
+  const base = baseStayRange(p, startMin);
+  // 필수 장소도 그 종류의 범위를 따르되, 직접 넣은 곳이니 조금 더 오래 머물 수 있게 (지하철 출구에 2시간 같은 일은 없게)
+  if (fixed) return [Math.min(base[0], 30), base[1] + 30] as const;
+  return base;
+}
+
+function baseStayRange(
+  p: { slotType?: SlotType; name: string; category?: string; categoryName?: string },
+  startMin: number,
+): readonly [number, number] {
   switch (p.slotType) {
     case "MEAL":
       return startMin < 10 * 60 ? STAY_RANGES.breakfast : STAY_RANGES.meal;

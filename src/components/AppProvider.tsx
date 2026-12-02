@@ -4,6 +4,7 @@ import { createContext, useCallback, useContext, useEffect, useRef, useState } f
 import { signIn, signOut } from "next-auth/react";
 import { api } from "@/lib/api";
 import { stopStartTimes } from "@/lib/utils";
+import { ALT_COUNT } from "@/lib/types";
 import type {
   AlternativesRequest,
   AlternativesResponse,
@@ -81,7 +82,8 @@ interface AppState {
   /** 코스별 예비안 찾기 상태 (없으면 아직 시작 전) */
   altStatus: Record<string, "loading" | "done" | "error">;
   /** 아직 예비안이 없는 장소들의 B~E를 백그라운드로 찾아 붙이기 */
-  loadAlternatives: (courseId: string) => Promise<void>;
+  /** extraExclude: [새 후보 받기]처럼 방금 보여 준 후보는 빼고 찾을 때 */
+  loadAlternatives: (courseId: string, given?: MyCourse, extraExclude?: string[]) => Promise<void>;
 
   /** 내 코스 삭제 (DB에서도 지워요) */
   deleteCourse: (id: string) => Promise<void>;
@@ -269,7 +271,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
    * 예비안 B~E를 백그라운드로 찾아서 코스에 붙여요.
    * 받는 사이 순서·시간을 바꿔도 되도록, 응답이 오면 그때의 최신 코스에 장소 key로 합쳐요.
    */
-  const loadAlternatives = async (courseId: string, given?: MyCourse) => {
+  const loadAlternatives = async (courseId: string, given?: MyCourse, extraExclude: string[] = []) => {
     if (altInflight.current.has(courseId)) return;
     const course = given ?? coursesRef.current.find((c) => c.id === courseId);
     if (!course) return;
@@ -285,7 +287,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       const body: AlternativesRequest = {
         profileId: course.profileId,
         day: course.day,
-        excludeIds: course.stops.flatMap((s) => s.options.map((o) => o.id)),
+        excludeIds: [...course.stops.flatMap((s) => s.options.map((o) => o.id)), ...extraExclude].slice(0, 80),
         stops: pending.map(({ s, i }) => {
           const p = s.options[s.selected];
           return {
@@ -303,7 +305,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           if (!s.altsPending || !(s.key in alternatives)) return s;
           const have = new Set(s.options.map((o) => o.id));
           const extra = alternatives[s.key].filter((o) => !have.has(o.id));
-          const next = { ...s, options: [...s.options, ...extra].slice(0, 5) };
+          const next = { ...s, options: [...s.options, ...extra].slice(0, 1 + ALT_COUNT) };
           delete next.altsPending;
           return next;
         });

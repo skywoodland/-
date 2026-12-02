@@ -14,7 +14,7 @@ import { BottomSheet, MockPhoto, SubHeader, VerifiedMark } from "@/components/ui
 import { CourseMap } from "@/components/CourseMap";
 import { RouteArtSection } from "@/components/RouteArtSection";
 import { TagPin } from "@/components/PhotoTags";
-import { cn, formatCount, formatMin } from "@/lib/utils";
+import { categoryLabel, cn, formatCount, formatMin } from "@/lib/utils";
 import { timeSlotText } from "@/lib/timeRange";
 
 function ago(iso: string) {
@@ -234,7 +234,7 @@ export default function CourseDetailPage() {
                   {photo && <span className="rounded-full bg-sage px-1.5 py-0.5 text-[10.5px] text-sage-ink">📸 인증</span>}
                 </p>
                 <p className="mt-0.5 text-base font-bold">
-                  {p.name} <span className="text-xs font-normal text-gray-400">{p.category}</span>
+                  {p.name} <span className="text-xs font-normal text-gray-400">{categoryLabel(p.category)}</span>
                 </p>
                 {photo ? (
                   <div className="relative mt-2 aspect-square overflow-hidden rounded-2xl bg-gray-100">

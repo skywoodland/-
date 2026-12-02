@@ -52,6 +52,10 @@ export interface Place {
   waitMinutes?: number;
   /** 예: "웨이팅·음식 대기 약 20분 + 식사 50분 + 여유 20분" */
   timeBreakdown?: string;
+  /** 예비안이 왜 이 자리에 있는지 (바꾸기 월드컵 카드 위 작은 표시, 예: "1순위 한식", "새로운 맛 · 일식", "랜덤") */
+  altTag?: string;
+  /** 카드 아래 한 줄 소개 (예비안은 AI가 이름·분류만 보고 짧게) */
+  blurb?: string;
 }
 
 export interface HoursPoint {
@@ -261,6 +265,17 @@ export interface PlaceSuggestion {
   address: string;
   /** 고른 지역 중심에서의 거리(m). 전국 검색이면 없음 */
   distance?: number;
+  /** 경도(x)·위도(y) — 필수 장소를 고른 그 장소로 정확히 넣으려고 함께 보내요 */
+  x?: number;
+  y?: number;
+}
+
+/** 필수 방문 장소: 목록에서 고른 곳이면 카카오 id·좌표가 있어요 (직접 입력한 이름만 있으면 서버가 검색) */
+export interface MustPlace {
+  name: string;
+  id?: string;
+  x?: number;
+  y?: number;
 }
 
 /** POST /api/generate-course 요청 */
@@ -275,6 +290,8 @@ export interface GenerateCourseRequest {
   day: string; // 월~일
   timeSlot: string; // "10:00~21:00" (예전 코스는 오전/오후/저녁/하루 종일)
   mustVisit: string[];
+  /** mustVisit과 같은 순서의 고른 장소 (id·좌표가 있으면 이름으로 다시 찾지 않고 그 장소를 그대로 넣어요) */
+  mustPlaces?: MustPlace[];
   profileId?: string;
   /** 주 이동 수단 (최대 2개). 비어 있으면 프로필의 이동 수단 */
   transportModes?: MoveMode[];
@@ -416,3 +433,6 @@ export interface CourseDetail extends FeedCourse {
   /** 게시 화면에서 다시 고칠 때 쓰는 원본 (주인에게만) */
   meta?: PublishMeta;
 }
+
+/** 장소마다 찾아 두는 예비안 수 (바꾸기 월드컵 후보: 1순위 음식 → 2순위 음식 → 새 종류 → 또 새 종류 → 랜덤) */
+export const ALT_COUNT = 5;

@@ -107,7 +107,8 @@ export function enforceCategoryQuotas(stops: EditorStop[], caps: Caps, startMin:
 
   // 다른 종류로 바꾸거나(놀거리 우선), 안 되면 빼요
   const demote = (i: number) => {
-    const want: SlotType[] = count("CAFE") < caps.cafe && notAround(i, "CAFE") ? ["ACTIVITY", "CAFE"] : ["ACTIVITY"];
+    // 카페가 아직 모자라면 카페부터 (식당이 넘쳐서 빼는 자리를 카페로 채워요)
+    const want: SlotType[] = count("CAFE") < caps.cafe && notAround(i, "CAFE") ? ["CAFE", "ACTIVITY"] : ["ACTIVITY"];
     if (replaceAt(g, stops, i, want)) return true;
     if (canRemove(stops, i)) {
       stops.splice(i, 1);
@@ -203,7 +204,6 @@ export function enforceMixMinimums(stops: EditorStop[], bp: Blueprint, startMin:
           fixes++;
           continue;
         }
-        break;
       }
       const at = spots[0];
       if (at === undefined) break;
@@ -471,13 +471,17 @@ export function fitSchedule(
       .filter((i) => order(i) < 9 && canRemove(stops, i))
       .sort((a, b) => order(a) - order(b))[0];
     if (victim === undefined) return false;
-    notices.push(`시간이 모자라 '${placeOf(stops[victim]).name}'은(는) 뺐어요`);
+    dropNotices.push(`시간이 모자라 '${placeOf(stops[victim]).name}'은(는) 뺐어요`);
     stops.splice(victim, 1);
     return true;
   };
 
+  const dropNotices: string[] = [];
   outer: for (let round = 0; round < 6; round++) {
     startMin = origStart;
+    // 다시 맞출 때는 앞 라운드의 안내(비워 두고 시작 등)를 지워요. 뺀 장소 안내만 남겨요
+    notices.length = 0;
+    notices.push(...dropNotices);
     // 1) 범위 안으로 (식사는 처음엔 보통 길이로)
     let naive = stopStartTimes(startMin, stops);
     stops.forEach((s, i) => {
@@ -530,7 +534,7 @@ export function fitSchedule(
       if (hi === lo) {
         // 바로 앞 칸이 없으면: 첫 칸이면 시작을 늦추고, 아니면 여유 시간
         if (slack >= 10 && hi === 0) {
-          notices.push(`${hhmm(startMin)}~${hhmm(startMin + slack)}은 비워 두고 ${hhmm(startMin + slack)}부터 시작해요 (억지로 장소를 늘리지 않았어요)`);
+          notices.push(`${hhmm(startMin)}~${hhmm(startMin + slack)}은 비워 두고 ${hhmm(startMin + slack)}부터 시작해요`);
           startMin += Math.floor(slack / 10) * 10;
         } else if (slack >= 10) pad(hi - 1, hi, slack);
       } else {
@@ -538,7 +542,7 @@ export function fitSchedule(
         if (slack >= 10) slack = pad(lo, hi, slack);
         if (slack >= 10 && lo === 0) {
           const shift = Math.floor(slack / 10) * 10;
-          notices.push(`${hhmm(startMin)}~${hhmm(startMin + shift)}은 비워 두고 ${hhmm(startMin + shift)}부터 시작해요 (억지로 장소를 늘리지 않았어요)`);
+          notices.push(`${hhmm(startMin)}~${hhmm(startMin + shift)}은 비워 두고 ${hhmm(startMin + shift)}부터 시작해요`);
           startMin += shift;
         }
         // 모자라면 식사가 늦어져요. 식사 시간대를 벗어날 만큼이면 가벼운 장소를 빼고 다시
@@ -567,7 +571,7 @@ export function fitSchedule(
     if (slack >= 30) {
       if (!anchorIdx.length && startMin < 9 * 60) {
         const shift = Math.floor(slack / 10) * 10;
-        notices.push(`${hhmm(startMin)}~${hhmm(startMin + shift)}은 비워 두고 ${hhmm(startMin + shift)}부터 시작해요 (억지로 장소를 늘리지 않았어요)`);
+        notices.push(`${hhmm(startMin)}~${hhmm(startMin + shift)}은 비워 두고 ${hhmm(startMin + shift)}부터 시작해요`);
         startMin += shift;
       } else {
         notices.push(`일정은 ${hhmm(end0())} 무렵 끝나요. 남는 시간은 자유롭게 쉬어 가세요`);

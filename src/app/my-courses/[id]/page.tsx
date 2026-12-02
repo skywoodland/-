@@ -59,8 +59,9 @@ import { RouteArtSection } from "@/components/RouteArtSection";
 import { ADD_CATEGORIES, defaultStay, type AddCategory, type NearbyRequest } from "@/lib/addPlace";
 import { DAYS } from "@/lib/mock";
 import { chipLabels } from "@/lib/taste";
-import type { EditorStop, GenerateCourseRequest, GenerateCourseResponse, MyCourse, Place } from "@/lib/types";
-import { TRAVEL_MIN, cn, formatDuration, formatMin, stopStartTimes } from "@/lib/utils";
+import { ALT_COUNT, type EditorStop, type GenerateCourseRequest, type GenerateCourseResponse, type MyCourse, type Place } from "@/lib/types";
+import { PlaceWorldCup, type CupMeta } from "@/components/PlaceWorldCup";
+import { TRAVEL_MIN, categoryLabel, cn, formatDuration, formatMin, stopStartTimes } from "@/lib/utils";
 import {
   courseLegs,
   courseMoveContext,
@@ -80,7 +81,6 @@ import {
   type TransitStep,
 } from "@/lib/itinerary";
 
-const LETTERS = ["A", "B", "C", "D", "E"];
 const SUMMARY_LABELS = ["대표 메뉴", "핵심 장점", "방문 팁"];
 /** 장소 사이 여유 시간 버튼 단위·최대 */
 const GAP_STEP = 30;
@@ -309,13 +309,21 @@ function Editor({ course }: { course: MyCourse }) {
     commit({ stops: stops.map((s, j) => (j === i ? { ...s, selected: optionIdx } : s)) }, `${stops[i].options[optionIdx].name}(으)로 바꿨어요`);
   };
 
-  /** 직접 검색한 장소로 바꾸기: 예비안에 있으면 그걸 고르고, 없으면 예비안에 넣어서 골라요 (예비안은 최대 5곳) */
+  /** 새 후보 받기: 지금 장소만 남기고 예비안을 다시 찾아요 (지금 후보는 제외하고) */
+  const refreshAlternatives = (i: number) => {
+    const s = stops[i];
+    const cur = placeOf(s);
+    app.updateMyCourse(course.id, { stops: stops.map((x, j) => (j === i ? { ...x, options: [cur], selected: 0, altsPending: true } : x)) });
+    app.loadAlternatives(course.id, undefined, s.options.map((o) => o.id));
+  };
+
+  /** 직접 검색한 장소로 바꾸기: 예비안에 있으면 그걸 고르고, 없으면 예비안에 넣어서 골라요 */
   const swapToPlace = (i: number, place: Place) => {
     const s = stops[i];
     const exist = s.options.findIndex((o) => o.id === place.id);
     if (exist >= 0) return swapTo(i, exist);
     const options = [...s.options];
-    if (options.length >= 5) {
+    if (options.length >= 1 + ALT_COUNT) {
       // 지금 고른 장소가 아닌 마지막 예비안을 빼요
       for (let k = options.length - 1; k >= 0; k--) {
         if (k !== s.selected) {
@@ -398,6 +406,11 @@ function Editor({ course }: { course: MyCourse }) {
         day: course.day,
         timeSlot: course.timeSlot,
         mustVisit: lockedStops.map((s) => placeOf(s).name),
+        // 고정한 그 가게 그대로 (이름만 보내면 비슷한 이름의 다른 곳이 걸릴 수 있어요)
+        mustPlaces: lockedStops.map((s) => {
+          const p = placeOf(s);
+          return { name: p.name, id: p.id, x: p.x, y: p.y };
+        }),
         transportModes: courseMoveContext(stops)?.modes,
       };
       const r = await api<GenerateCourseResponse>("/api/generate-course", "POST", req);
@@ -533,7 +546,7 @@ function Editor({ course }: { course: MyCourse }) {
       <CourseMap
         points={stops.map((s, i) => {
           const p = placeOf(s);
-          return { emoji: p.emoji, name: p.name, x: p.x, y: p.y, url: p.url, sub: `${formatMin(times[i])} — ${formatMin(times[i] + s.duration)} · ${p.category}` };
+          return { emoji: p.emoji, name: p.name, x: p.x, y: p.y, url: p.url, sub: `${formatMin(times[i])} — ${formatMin(times[i] + s.duration)} · ${categoryLabel(p.category)}` };
         })}
         onPinClick={scrollToStop}
       />
@@ -751,17 +764,16 @@ function Editor({ course }: { course: MyCourse }) {
                           <span className="font-num shrink-0 font-semibold text-primary">
                             {formatMin(times[i])}–{formatMin(times[i] + s.duration)}
                           </span>
-                          <span className="truncate text-stone">· {p.category}</span>
+                          <span className="truncate text-stone">· {categoryLabel(p.category)}</span>
                         </span>
                         <span className="mt-0.5 block truncate text-[15px] font-bold tracking-[-0.02em]">
                           {s.locked ? "🔒 " : s.fixed ? "📍 " : ""}
                           {p.name}
                         </span>
                         {/* 이 장소를 넣은 이유 (AI, 취향 기준) — 한 줄만, 전체는 상세에서 */}
-                        {(p.reason || (p.real && p.summary[1])) && (
+                        {reasonOf(p) && (
                           <span className="mt-0.5 block truncate text-[12px] text-gray-600">
-                            <Sparkles size={11} className="mr-0.5 inline -translate-y-px text-primary" />
-                            {p.reason ?? p.summary[1]}
+                            {reasonOf(p)}
                           </span>
                         )}
                         {/* 머무는 시간 · 내 예상 비용 · 메모 (있을 때만) */}
@@ -798,6 +810,30 @@ function Editor({ course }: { course: MyCourse }) {
                       status={status}
                       onSwap={s.fixed ? undefined : () => setSwapIdx(i)}
                     />
+                  )}
+                  {/* 바로 보이는 바꾸기: 카드마다 아래에 (필수 장소 제외) */}
+                  {!s.fixed && !isWarn(status) && (
+                    <button
+                      type="button"
+                      onClick={() => setSwapIdx(i)}
+                      className="flex h-11 w-full items-center justify-between border-t border-dashed border-line-strong px-3.5 text-[13px] font-semibold text-primary active:bg-primary-soft"
+                    >
+                      <span className="flex items-center gap-1.5">
+                        <RefreshCw size={14} /> 다른 곳과 비교해서 바꾸기
+                      </span>
+                      <span className="flex items-center gap-1 text-[11.5px] font-medium text-stone">
+                        {s.altsPending ? (
+                          <>
+                            <Loader2 size={11} className="animate-spin" /> 후보 찾는 중
+                          </>
+                        ) : s.options.length > 1 ? (
+                          `후보 ${s.options.length - 1}곳`
+                        ) : (
+                          "후보 찾기"
+                        )}
+                        <ChevronRight size={14} />
+                      </span>
+                    </button>
                   )}
                 </div>
               </div>
@@ -883,7 +919,7 @@ function Editor({ course }: { course: MyCourse }) {
               <span className="font-num">
                 {formatMin(times[detailIdx])}–{formatMin(times[detailIdx] + detailStop.duration)}
               </span>{" "}
-              · {detailPlace.category}
+              · {categoryLabel(detailPlace.category)}
             </p>
             <h3 className="mt-0.5 text-xl font-bold tracking-[-0.03em]">{detailPlace.name}</h3>
             {detailPlace.real && (
@@ -942,9 +978,10 @@ function Editor({ course }: { course: MyCourse }) {
               )}
             </div>
             <div className="mt-4 rounded-2xl border border-line bg-paper p-4">
-              <p className="mb-2 flex items-center gap-1 text-sm font-bold">
-                <Sparkles size={16} className="text-primary" /> AI 3줄 요약
-              </p>
+              {/* 예비안에서 바꿔 넣은 곳은 기본 문구 대신 한 줄 소개 */}
+              {detailPlace.blurb && /동선에 잘 맞는 곳이에요$/.test(detailPlace.summary[1]) ? (
+                <p className="text-sm text-gray-700">{detailPlace.blurb}</p>
+              ) : (
               <ol className="flex flex-col gap-1.5 text-sm text-gray-700">
                 {detailPlace.summary.map((line, k) => (
                   <li key={k} className="flex gap-2">
@@ -957,6 +994,7 @@ function Editor({ course }: { course: MyCourse }) {
                   </li>
                 ))}
               </ol>
+              )}
             </div>
             {detailPlace.real && (
               <div className="mt-3 flex flex-col gap-1 text-xs text-gray-500">
@@ -1121,7 +1159,7 @@ function Editor({ course }: { course: MyCourse }) {
       </BottomSheet>
 
       {/* 예비안 B·C·D·E: 그 시간에 여는 곳을 위로, 동선이 어떻게 바뀌는지 함께 */}
-      <BottomSheet open={!!swapStop} onClose={() => setSwapIdx(null)} title="🔄 다른 장소로 바꾸기">
+      <BottomSheet open={!!swapStop} onClose={() => setSwapIdx(null)} title="🏆 장소 바꾸기 월드컵">
         {swapStop && swapIdx !== null && (
           <SwapList
             stops={stops}
@@ -1129,9 +1167,10 @@ function Editor({ course }: { course: MyCourse }) {
             start={times[swapIdx]}
             day={course.day}
             altStatus={altStatus}
-            onRetry={() => app.loadAlternatives(course.id)}
-            onPick={(k) => swapTo(swapIdx, k)}
+            onRetry={() => refreshAlternatives(swapIdx)}
+            onPick={(k) => (k === stops[swapIdx].selected ? setSwapIdx(null) : swapTo(swapIdx, k))}
             onPickPlace={(place) => swapToPlace(swapIdx, place)}
+            onMore={() => refreshAlternatives(swapIdx)}
             profileId={course.profileId}
           />
         )}
@@ -1187,6 +1226,12 @@ function sliderRange(i: number, times: number[], stops: EditorStop[]) {
   const min = i > 0 ? times[i] - gapOf(stops, i) : Math.max(0, Math.floor((times[0] - 180) / 30) * 30);
   const max = Math.min(24 * 60, Math.ceil(Math.max(min + 360, end + 90) / 60) * 60);
   return { min, max };
+}
+
+/** 카드에 보일 한 줄: AI가 고른 이유 → 예비안 한 줄 소개 (예전 기본 문구는 빼요) */
+function reasonOf(p: Place) {
+  const generic = /대신 갈 수 있는 근처|동선에 잘 맞는 곳이에요$|매장이에요$/;
+  return [p.reason, p.blurb, p.real ? p.summary[1] : undefined].find((t) => t && !generic.test(t));
 }
 
 function MenuItem({ icon: Icon, label, onClick, danger }: { icon: LucideIcon; label: string; onClick: () => void; danger?: boolean }) {
@@ -1564,6 +1609,7 @@ function SwapList({
   onRetry,
   onPick,
   onPickPlace,
+  onMore,
   profileId,
 }: {
   stops: EditorStop[];
@@ -1575,6 +1621,8 @@ function SwapList({
   onPick: (optionIdx: number) => void;
   /** 직접 검색해서 고른 장소로 바꾸기 */
   onPickPlace: (p: Place) => void;
+  /** 지금 예비안을 버리고 새 후보 받기 */
+  onMore?: () => void;
   profileId?: string;
 }) {
   const stop = stops[at];
@@ -1585,91 +1633,41 @@ function SwapList({
   const ctx = courseMoveContext(stops);
   const legMin = (a: Place | null, b: Place) => (a && ctx ? (planLeg(a, b, ctx)?.estimatedMoveMinutes ?? 0) : 0);
   const moveOf = (p: Place) => legMin(prev, p) + (next ? legMin(p, next) : 0);
-  const rank = (p: Place) => ({ open: 0, unknown: 1, outsideHours: 2, closedDay: 3 })[p.real ? openStatus(p, day, start, end) : "unknown"];
-  const order = stop.options
-    .map((_, k) => k)
-    .sort((a, b) => (a === stop.selected ? -1 : b === stop.selected ? 1 : rank(stop.options[a]) - rank(stop.options[b])));
+
+  /** 카드 아래 작은 정보: 지금 장소에서 거리 · 앞뒤 이동 시간 변화 · 영업시간 */
+  const metaOf = (k: number): CupMeta => {
+    const o = stop.options[k];
+    const current = k === stop.selected;
+    const status: OpenStatus = o.real ? openStatus(o, day, start, end) : "unknown";
+    const chips: CupMeta["chips"] = [];
+    if (!current && hasXY(cur) && hasXY(o)) chips.push({ text: formatDistance(haversineMeters(cur, o)) });
+    if (!current && ctx && (prev || next) && hasXY(o)) {
+      const delta = moveOf(o) - moveOf(cur);
+      chips.push(delta === 0 ? { text: "이동 그대로" } : { text: `이동 ${delta > 0 ? "+" : "−"}${Math.abs(delta)}분`, tone: delta > 0 ? "bad" : "good" });
+    }
+    if (status === "open") chips.push({ text: "영업 중", tone: "good" });
+    const warn = status === "closedDay" ? `${day}요일 휴무` : status === "outsideHours" ? "그 시간엔 닫아요" : undefined;
+    return { chips, warn };
+  };
 
   return (
-    <div className="px-5 pb-5">
-      <p className="-mt-1 mb-3 text-xs text-gray-500">
-        {stop.altsPending ? "근처의 다른 장소를 찾고 있어요." : "근처에서 찾은 예비안이에요. 그 시간에 여는 곳부터 보여 드려요."}
+    <div className="pb-5">
+      <p className="-mt-1 mb-3 px-5 text-xs text-gray-500">
+        {stop.altsPending
+          ? "근처 후보를 찾고 있어요. 찾으면 바로 대결이 시작돼요."
+          : "지금 장소와 후보를 하나씩 붙여 볼게요. 더 끌리는 곳을 누르면 그 곳이 남아요."}
       </p>
-      <ul className="flex flex-col gap-2.5">
-        {order.map((k) => {
-          const o = stop.options[k];
-          const current = k === stop.selected;
-          const status: OpenStatus = o.real ? openStatus(o, day, start, end) : "unknown";
-          const dist = !current && hasXY(cur) && hasXY(o) ? haversineMeters(cur, o) : null;
-          const delta = !current && ctx && (prev || next) && hasXY(o) ? moveOf(o) - moveOf(cur) : null;
-          return (
-            <li key={o.id}>
-              <button
-                disabled={current}
-                onClick={() => onPick(k)}
-                className={cn(
-                  "flex w-full gap-3 rounded-2xl border p-3 text-left",
-                  current ? "border-primary bg-primary-soft" : "border-line bg-surface active:bg-sand",
-                )}
-              >
-                <MockPhoto place={o} className="h-16 w-16 shrink-0 rounded-xl" emojiSize="text-2xl" />
-                <span className="block min-w-0 flex-1">
-                  <span className="flex items-center gap-1.5 text-sm font-bold">
-                    <span
-                      className={cn(
-                        "font-ordinal flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[11px]",
-                        current ? "bg-primary text-white" : "border border-line-strong text-foreground",
-                      )}
-                    >
-                      {LETTERS[k]}
-                    </span>
-                    <span className="truncate">{o.name}</span>
-                    {current && <span className="ml-auto shrink-0 text-[11px] text-primary">현재</span>}
-                    {!current && status === "open" && (
-                      <span className="ml-auto shrink-0 rounded-full bg-sage px-1.5 py-0.5 text-[10px] font-semibold text-sage-ink">영업 중</span>
-                    )}
-                  </span>
-                  <span className="mt-0.5 block text-xs text-gray-400">{o.category}</span>
-                  {/* 동선 변화: 지금 장소에서 얼마나 떨어졌는지, 앞뒤 이동 시간이 얼마나 바뀌는지 */}
-                  {(dist !== null || delta !== null) && (
-                    <span className="mt-1 flex flex-wrap gap-1 text-[11px]">
-                      {dist !== null && (
-                        <span className="rounded-full bg-sand px-1.5 py-0.5 text-stone">지금 장소에서 {formatDistance(dist)}</span>
-                      )}
-                      {delta !== null && (
-                        <span
-                          className={cn(
-                            "font-num rounded-full px-1.5 py-0.5 font-semibold",
-                            delta > 0 ? "bg-[#fbf3e8] text-[#8a5a24]" : delta < 0 ? "bg-sage text-sage-ink" : "bg-sand text-stone",
-                          )}
-                        >
-                          {delta === 0 ? "이동 시간 그대로" : `이동 ${delta > 0 ? "+" : "−"}${Math.abs(delta)}분`}
-                        </span>
-                      )}
-                    </span>
-                  )}
-                  {status !== "open" && <HoursLine place={o} day={day} start={start} end={end} />}
-                  <span className="mt-1 line-clamp-2 text-xs text-gray-600">{o.real ? o.summary[1] : o.summary[0]}</span>
-                </span>
-              </button>
-            </li>
-          );
-        })}
-      </ul>
-      {stop.altsPending ? (
-        altStatus === "error" ? (
-          <div className="mt-3 flex items-center justify-between rounded-2xl bg-sand px-4 py-3 text-xs text-gray-600">
-            예비안을 불러오지 못했어요
-            <button onClick={onRetry} className="flex h-10 items-center gap-1 rounded-full bg-primary-soft px-3.5 font-bold text-primary">
-              <RefreshCw size={12} /> 다시 찾기
-            </button>
-          </div>
-        ) : (
-          <SkeletonList label="다른 장소를 찾는 중이에요" />
-        )
-      ) : (
-        stop.options.length === 1 && <p className="mt-3 text-center text-xs text-gray-400">근처에서 대신 갈 만한 곳을 찾지 못했어요</p>
-      )}
+      <PlaceWorldCup
+        options={stop.options}
+        selected={stop.selected}
+        pending={!!stop.altsPending}
+        failed={altStatus === "error"}
+        metaOf={metaOf}
+        onRetry={onRetry}
+        onChoose={onPick}
+        onMore={onMore}
+      />
+      <div className="px-5">
       {/* 예비안에 없으면 직접 찾아서 바꾸기 */}
       <p className="mt-5 mb-2 text-[13px] font-bold">찾는 곳이 없나요?</p>
       <DirectPlaceSearch
@@ -1683,6 +1681,7 @@ function SwapList({
         placeholder="가고 싶은 곳 이름으로 직접 찾기"
         onPick={onPickPlace}
       />
+      </div>
     </div>
   );
 }
@@ -1835,7 +1834,7 @@ function AddPlaceSheet({
                         <MockPhoto place={o} className="h-16 w-16 shrink-0 rounded-xl" emojiSize="text-2xl" />
                         <span className="block min-w-0 flex-1">
                           <span className="block truncate text-sm font-bold">{o.name}</span>
-                          <span className="mt-0.5 block text-xs text-gray-400">{o.category}</span>
+                          <span className="mt-0.5 block text-xs text-gray-400">{categoryLabel(o.category)}</span>
                           {dist !== null && (
                             <span className="mt-1 inline-block rounded-full bg-sand px-1.5 py-0.5 text-[11px] text-stone">
                               {prev ? "앞 장소" : "다음 장소"}에서 {formatDistance(dist)}

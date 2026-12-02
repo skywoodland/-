@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { DAYS } from "@/lib/mock";
 import { parseTimeRange } from "@/lib/timeRange";
-import type { GenerateCourseRequest, GenerateCourseResponse } from "@/lib/types";
+import type { GenerateCourseRequest, GenerateCourseResponse, MustPlace } from "@/lib/types";
 import { CourseGenError } from "@/lib/server/errors";
 import { generateRealCourse } from "@/lib/server/engine";
 import { currentUser, missingAuthEnv } from "@/lib/server/session";
@@ -18,6 +18,22 @@ const str = (v: unknown, max: number) => (typeof v === "string" ? v.trim().slice
 const strList = (v: unknown, maxItems: number, maxLen: number) =>
   Array.isArray(v) ? v.map((x) => str(x, maxLen)).filter(Boolean).slice(0, maxItems) : [];
 
+/** 필수 장소 id·좌표 (한국 범위 밖 좌표나 이상한 값은 버려요) */
+function mustPlacesOf(v: unknown): MustPlace[] | undefined {
+  if (!Array.isArray(v)) return undefined;
+  const num = (x: unknown, lo: number, hi: number) => (typeof x === "number" && x >= lo && x <= hi ? x : undefined);
+  return v.slice(0, 3).map((m) => {
+    const o = (m ?? {}) as Record<string, unknown>;
+    const x = num(o.x, 124, 132);
+    const y = num(o.y, 33, 39);
+    return {
+      name: str(o.name, 40),
+      ...(typeof o.id === "string" && /^(kakao-)?\d{1,20}$/.test(o.id) ? { id: o.id } : {}),
+      ...(x && y ? { x, y } : {}),
+    };
+  });
+}
+
 function validate(body: unknown): GenerateCourseRequest | string {
   const b = (body ?? {}) as Record<string, unknown>;
   const req: GenerateCourseRequest = {
@@ -29,6 +45,7 @@ function validate(body: unknown): GenerateCourseRequest | string {
     day: str(b.day, 1),
     timeSlot: str(b.timeSlot, 20),
     mustVisit: strList(b.mustVisit, 3, 40),
+    mustPlaces: mustPlacesOf(b.mustPlaces),
     profileId: str(b.profileId, 40) || undefined,
     // 주 이동 수단 (최대 2개, 알 수 없는 값은 버림). 비어 있으면 프로필 이동 수단을 써요
     transportModes: cleanMoveModes(b.transportModes),

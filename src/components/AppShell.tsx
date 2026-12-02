@@ -6,6 +6,7 @@ import { usePathname, useRouter } from "next/navigation";
 import { CircleUserRound, Loader2, Route, TriangleAlert, Users, X } from "lucide-react";
 import { useApp } from "./AppProvider";
 import { BottomSheet } from "./ui";
+import { DesktopDragScroll } from "./DesktopScroll";
 import { cn } from "@/lib/utils";
 
 const TABS = [
@@ -22,6 +23,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
   return (
     <div className="relative mx-auto min-h-dvh w-full max-w-[430px] bg-background min-[431px]:border-x min-[431px]:border-line">
+      <DesktopDragScroll />
       <CompletionBanner pathname={pathname} />
       <main className={cn(!isSubPage && "pb-20")}>{children}</main>
       {!isSubPage && <BottomNav pathname={pathname} />}

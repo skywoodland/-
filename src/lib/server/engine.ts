@@ -7,7 +7,8 @@ import { parseTimeRange } from "@/lib/timeRange";
 import type { EditorStop, GenerateCourseRequest, MyCourse } from "@/lib/types";
 import { aiProvider, askCourse, buildPrompt } from "./ai";
 import { CourseGenError } from "./errors";
-import { collectPlaces, type KakaoPlace } from "./kakao";
+import { category as categorySearch, collectPlaces, isNotDestination, type KakaoPlace } from "./kakao";
+import { categoryLabel } from "@/lib/utils";
 import { activityKind, avoidHit, gateReason, hasElders, hasKids, isSeniorAge } from "./tasteRules";
 import { interpretNote, type NoteHint } from "./mixNote";
 import type { CourseMix } from "@/lib/types";
@@ -116,6 +117,14 @@ export async function generateRealCourse(req: GenerateCourseRequest): Promise<{ 
   const { fixed, unresolvedMustVisit, center } = collected;
   // 코스 구성에서 뺀 종류(식사 0·카페 0·산책·취미 끔)는 후보에서 빼요
   const candidates = collected.candidates.filter((k) => mixAllows(k, mix));
+  // 카페를 넣기로 했는데 후보에 카페가 하나도 없으면 주변 카페를 따로 찾아요 (식당이 카페 자리를 차지하지 않게)
+  if (mix?.cafes && center && !candidates.some((k) => k.slot === "CAFE")) {
+    const seen = new Set([...candidates, ...fixed].map((k) => k.id));
+    const found = (await categorySearch(process.env.KAKAO_REST_API_KEY!, "CE7", { ...center, radius: Math.max(800, searchRadiusMeters(ctx)) }))
+      .filter((k) => !seen.has(k.id) && !isNotDestination(k) && k.slot === "CAFE");
+    const ok = found.filter((k) => !gateReason(k, req.taste));
+    candidates.push(...(ok.length ? ok : found.filter((k) => !gateReason(k, req.taste, { allowCafeChains: true }))).slice(0, 8));
+  }
   if (!candidates.length) {
     throw new CourseGenError("KAKAO_TOO_FEW", "고른 코스 구성(식사·카페·산책·취미)에 맞는 장소를 찾지 못했어요. 구성을 하나 이상 켜 주세요", 422);
   }
@@ -226,6 +235,7 @@ export async function generateRealCourse(req: GenerateCourseRequest): Promise<{ 
     lap(`구글 검증 (조회 ${v.calls}곳, 교체 ${v.swaps}곳)`, tHours);
   }
   annotateStops(stops, startMin);
+  fixReasons(stops);
   lap("코스 생성 전체", t0);
 
   const course: MyCourse = {
@@ -240,7 +250,7 @@ export async function generateRealCourse(req: GenerateCourseRequest): Promise<{ 
     isNew: true,
     createdAt: new Date().toISOString(),
     stops,
-    summary: ai.courseSummary || undefined,
+    summary: consistentSummary(ai.courseSummary, stops, req.region, ctx) || undefined,
     source: "ai",
   };
   return { course, notices };
@@ -295,4 +305,39 @@ function annotateStops(stops: EditorStop[], startMin: number) {
     if (legs[i]) s.moveToNext = legs[i];
     else delete s.moveToNext;
   });
+}
+
+/* ------------------------------ 설명 문구 맞추기 ------------------------------ */
+
+const CAFE_SAYS = /카페(라|예요|이에요|로|입니다|라서)/;
+const MEAL_SAYS = /(식당|맛집|밥집)(이라|이에요|으로|입니다|이라서)/;
+
+/** 서버가 장소를 바꾸거나 AI가 착각해서, 중식당 이유에 "조용한 카페라 골랐어요" 같은 말이 남지 않게 */
+function fixReasons(stops: EditorStop[]) {
+  for (const s of stops) {
+    const p = placeOf(s);
+    if (!p.reason) continue;
+    const slot = p.slotType;
+    const wrong = (slot !== "CAFE" && CAFE_SAYS.test(p.reason)) || (slot === "CAFE" && MEAL_SAYS.test(p.reason));
+    if (wrong) p.reason = `${categoryLabel(p.category)} 중에서 코스 동선과 취향에 맞는 곳으로 골랐어요`;
+  }
+}
+
+/** 코스 한 줄 소개가 실제 장소와 어긋나면(카페가 없는데 "카페" 등) 실제 장소로 다시 써요 */
+function consistentSummary(summary: string | undefined, stops: EditorStop[], region: string, ctx: MoveContext) {
+  const slots = stops.map((s) => placeOf(s).slotType);
+  const has = (t: string) => slots.includes(t as never);
+  const text = summary?.trim() ?? "";
+  const broken =
+    !text ||
+    (/카페/.test(text) && !has("CAFE")) ||
+    (/(점심|저녁|식사|브런치|맛집)/.test(text) && !has("MEAL")) ||
+    (/(술|와인|맥주|바에서)/.test(text) && !has("BAR"));
+  if (!broken) return text;
+  const parts = [...new Set(stops.map((s) => {
+    const p = placeOf(s);
+    return p.slotType === "MEAL" ? `${categoryLabel(p.category)} 식사` : p.slotType === "CAFE" ? "카페" : p.slotType === "BAR" ? "한잔" : categoryLabel(p.category);
+  }))].slice(0, 4);
+  const how = ctx.modes.includes("walk") && ctx.modes.length === 1 ? "걸어서 " : "";
+  return `${region.split(",")[0].trim()} 일대에서 ${parts.join(", ")}까지 ${how}느긋하게 즐기는 코스예요.`;
 }

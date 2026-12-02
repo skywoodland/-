@@ -147,6 +147,12 @@
 .no-scrollbar {
   scrollbar-width: none;
 }
+/* 마우스가 있는 기기(PC)에서만 보이는 버튼 — 가로 목록 화살표 등 */
+@media (hover: hover) and (pointer: fine) {
+  .pointer-hover {
+    display: flex;
+  }
+}
 
 @keyframes slide-up {
   from {

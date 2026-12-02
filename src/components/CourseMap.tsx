@@ -197,6 +197,8 @@ function KakaoCourseMap({
   const map = useRef<kakao.maps.Map | null>(null);
   const drawn = useRef<{ setMap: (m: null) => void }[]>([]);
   const pins = useRef<HTMLElement[]>([]);
+  const selectedRef = useRef(selected);
+  selectedRef.current = selected;
   const [ready, setReady] = useState(false);
   const clickRef = useRef(onPinClick);
   clickRef.current = onPinClick;
@@ -262,6 +264,27 @@ function KakaoCourseMap({
       pins.current.push(el);
       drawn.current.push(new k.maps.CustomOverlay({ map: m, position: path[i], content: el, yAnchor: 1, zIndex: 10 + i, clickable: true }));
     });
+
+    // 가까운 핀끼리 이름표가 겹치면 뒤 번호의 이름표를 숨겨요 (번호 동그라미는 그대로, 고른 핀은 늘 보여요)
+    const declutter = () => {
+      const proj = m.getProjection();
+      if (!proj) return;
+      const boxes: { l: number; r: number; t: number; b: number }[] = [];
+      const order = pins.current.map((_, i) => i).sort((x, y) => Number(y === selectedRef.current) - Number(x === selectedRef.current) || x - y);
+      for (const i of order) {
+        const el = pins.current[i];
+        const label = el?.firstChild as HTMLElement | null;
+        if (!el || !label) continue;
+        const pt = proj.containerPointFromCoords(path[i]);
+        const w = label.offsetWidth || 60;
+        const box = { l: pt.x - w / 2, r: pt.x + w / 2, t: pt.y - 50, b: pt.y - 28 };
+        const hit = boxes.some((o) => box.l < o.r && box.r > o.l && box.t < o.b && box.b > o.t);
+        label.style.visibility = hit ? "hidden" : "";
+        if (!hit) boxes.push(box);
+      }
+    };
+    k.maps.event.addListener(m, "idle", declutter);
+    drawn.current.push({ setMap: () => k.maps.event.removeListener(m, "idle", declutter) });
 
     if (path.length === 1) {
       m.setCenter(path[0]);
