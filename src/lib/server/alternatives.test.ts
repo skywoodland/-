@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { emptyTaste } from "@/lib/taste";
 import type { SlotType } from "@/lib/itinerary";
 import type { KakaoPlace } from "./kakao";
-import { orderAlternatives } from "./alternatives";
+import { orderAlternatives, placeTheme } from "./alternatives";
 import { foodFamily } from "./tasteRules";
 
 let seq = 0;
@@ -63,7 +63,7 @@ describe("카페 예비안 순서", () => {
     ];
     const cafeStop = { place: { id: "kakao-x", name: "어떤카페", category: "커피전문점", slotType: "CAFE" as const, kind: "cafe" as const, x: 127.05, y: 37.54 } };
     const out = orderAlternatives(cafeStop, cafes, emptyTaste(), () => 0);
-    expect(out[0].main.tag).toBe("비슷한 곳 · 카페");
+    expect(out[0].main.tag).toBe("비슷한 곳 · 로스터리·커피");
     expect(out[1].main.tag.startsWith("다른 분위기")).toBe(true);
     expect(out.length).toBeGreaterThanOrEqual(4);
   });
@@ -93,5 +93,34 @@ describe("후보가 적을 때", () => {
     const cafes = Array.from({ length: 6 }, (_, i) => kp(`카페${i}`, "음식점 > 카페 > 커피전문점", "CAFE", "cafe"));
     const cafeStop = { place: { id: "kakao-y", name: "어떤카페", category: "커피전문점", slotType: "CAFE" as const, kind: "cafe" as const, x: 127.05, y: 37.54 } };
     expect(orderAlternatives(cafeStop, cafes, emptyTaste(), () => 0)).toHaveLength(5);
+  });
+});
+
+describe("놀거리·카페 테마 표시", () => {
+  it("넓은 카카오 분류 대신 알아보기 쉬운 테마로", () => {
+    expect(placeTheme({ name: "성수 아트스페이스", categoryName: "문화,예술 > 문화시설" }, "ACTIVITY")).toBe("미술관·전시");
+    expect(placeTheme({ name: "향기 공방", categoryName: "문화,예술 > 문화시설" }, "ACTIVITY")).toBe("공방·체험");
+    expect(placeTheme({ name: "서울숲", categoryName: "여행 > 공원 > 도시근린공원" }, "ACTIVITY")).toBe("공원·산책");
+    expect(placeTheme({ name: "메이드파니", categoryName: "가정,생활 > 인테리어장식판매" }, "ACTIVITY")).toBe("소품샵");
+    expect(placeTheme({ name: "무언가", categoryName: "여행" }, "ACTIVITY")).toBe("가볼 만한 곳");
+    expect(placeTheme({ name: "빵굽는집", categoryName: "음식점 > 간식 > 제과,베이커리" }, "CAFE")).toBe("베이커리");
+    expect(placeTheme({ name: "어떤카페", categoryName: "음식점 > 카페" }, "CAFE")).toBe("카페");
+  });
+
+  it("놀거리 후보는 서로 다른 테마로", () => {
+    const acts = [
+      kp("소품샵A", "가정,생활 > 인테리어장식판매", "ACTIVITY", "play"),
+      kp("소품샵B", "가정,생활 > 문구,팬시", "ACTIVITY", "play"),
+      kp("아트스페이스", "문화,예술 > 문화시설 > 갤러리", "ACTIVITY", "play"),
+      kp("향수 공방", "문화,예술 > 공방", "ACTIVITY", "play"),
+      kp("작은 책방", "문화,예술 > 서점", "ACTIVITY", "play"),
+      kp("동네 공원", "여행 > 공원", "ACTIVITY", "play"),
+    ];
+    const actStop = { place: { id: "kakao-a", name: "메이드파니", category: "인테리어장식판매", slotType: "ACTIVITY" as const, kind: "play" as const, x: 127.05, y: 37.54 } };
+    const out = orderAlternatives(actStop, acts, emptyTaste(), () => 0);
+    expect(out[0].main.tag).toBe("비슷한 곳 · 소품샵");
+    const themes = out.slice(1, 4).map((o) => o.main.tag.replace("다른 분위기 · ", ""));
+    expect(new Set(themes).size).toBe(themes.length);
+    expect(themes).not.toContain("소품샵");
   });
 });

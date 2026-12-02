@@ -21,7 +21,7 @@ import { fillHours, isOffDay, toPlace } from "./engine";
 import { shortCategory } from "./toPlace";
 import { category, isNotDestination, keyword, type KakaoPlace } from "./kakao";
 import { placesEnabled } from "./places";
-import { activityKind, foodFamily, gateReason, hasKids } from "./tasteRules";
+import { foodFamily, gateReason, hasKids } from "./tasteRules";
 
 /** 지금 장소 근처 (동선이 크게 바뀌지 않게) */
 const NEAR_RADIUS = 1500;
@@ -49,16 +49,63 @@ const broadOf = (kind: string) => BROAD[kind] ?? (NEW_FAMILIES.includes(kind) ? 
 type Stop = AlternativesRequest["stops"][number];
 type AltPick = { k: KakaoPlace; tag: string };
 
-/** 식사는 계열, 나머지는 분류 마지막 단계로 '종류'를 나눠요 (기타 계열은 분류로) */
+/**
+ * 놀거리·카페를 사람이 알아보는 테마로 (카카오 분류 '문화시설'·'여행'·'스포츠시설'처럼 넓은 이름 대신).
+ * 분류 전체와 이름을 함께 봐요. 위에서부터 먼저 맞는 것.
+ */
+const ACTIVITY_THEMES: [string, RegExp][] = [
+  ["미술관·전시", /미술관|갤러리|전시|아트센터|아트스페이스/],
+  ["박물관", /박물관|기념관|과학관|역사관/],
+  ["공방·체험", /공방|체험|클래스|공예|도자기|향수|캔들|원데이/],
+  ["서점", /서점|책방|북스|도서/],
+  ["팝업·편집숍", /팝업|편집숍|쇼룸|플래그십|스토어/],
+  ["소품샵", /소품|인테리어|장식|문구|잡화|생활용품|팬시|디자인|기념품|선물/],
+  ["영화관", /영화|시네마|CGV|메가박스|롯데시네마/],
+  ["공연", /공연|극장|씨어터|시어터|뮤지컬|연극|콘서트/],
+  ["방탈출·보드게임", /방탈출|보드게임|보드카페|오락|게임|VR|만화카페|노래방|코인/],
+  ["스포츠·운동", /클라이밍|볼링|당구|스크린|탁구|골프|사격|양궁|스케이트/],
+  ["스파·휴식", /스파|찜질|사우나|마사지|온천/],
+  ["시장 구경", /시장|마켓/],
+  ["전망·야경", /전망|야경|스카이|타워/],
+  ["역사·명소", /궁|고궁|문화유적|사찰|절$|성곽|향교|한옥/],
+  ["골목·거리 구경", /거리|골목|길$|로데오/],
+  ["공원·산책", /공원|숲|산책|둘레길|정원|수목원|식물원|호수|강변|한강|해변|산$/],
+  ["사진 명소", /사진|포토|스튜디오/],
+  ["테마파크·동물원", /테마파크|놀이공원|동물원|아쿠아리움|수족관|키즈/],
+];
+const CAFE_THEMES: [string, RegExp][] = [
+  ["베이커리", /베이커리|제과|빵/],
+  ["디저트", /디저트|케이크|도넛|아이스크림|젤라또|빙수|마카롱|와플/],
+  ["브런치", /브런치/],
+  ["로스터리·커피", /로스터리|로스팅|커피전문점|에스프레소|핸드드립/],
+  ["찻집", /찻집|전통차|티룸|티하우스|차$/],
+  ["북카페", /북카페|책/],
+  ["갤러리카페", /갤러리/],
+  ["보드게임 카페", /보드/],
+  ["대형·뷰 카페", /대형|루프탑|오션|뷰/],
+];
+/** 테마 판정에서 넓기만 한 분류 이름 (이것만 남으면 이름으로 다시 봐요) */
+const VAGUE = /^(문화시설|여행|관광명소|스포츠시설|스포츠,레저|가정,생활|쇼핑|서비스,산업|음식점|카페)$/;
+
+export function placeTheme(k: { name: string; categoryName: string }, slot?: string): string {
+  const text = `${k.categoryName} ${k.name}`;
+  const rules = slot === "CAFE" ? CAFE_THEMES : ACTIVITY_THEMES;
+  for (const [theme, re] of rules) if (re.test(text)) return theme;
+  const short = categoryLabel(shortCategory(k.categoryName, k.name));
+  if (slot === "CAFE") return "카페";
+  return VAGUE.test(short) ? "가볼 만한 곳" : short;
+}
+
+/** 식사는 계열, 카페·놀거리는 테마로 '종류'를 나눠요 (기타 계열은 분류로) */
 function kindKey(k: KakaoPlace | { name: string; categoryName: string }, slot?: string) {
   if (slot === "MEAL") {
     const f = foodFamily(k);
     return f === "기타" ? shortCategory(k.categoryName, k.name) : f;
   }
-  if (slot === "ACTIVITY") return `${activityKind(k)}:${shortCategory(k.categoryName, k.name)}`;
+  if (slot === "ACTIVITY" || slot === "CAFE") return placeTheme(k, slot);
   return shortCategory(k.categoryName, k.name);
 }
-const kindLabel = (key: string) => categoryLabel(key.includes(":") ? key.split(":")[1] : key);
+const kindLabel = (key: string) => categoryLabel(key);
 
 function shuffle<T>(a: T[]) {
   const out = [...a];
@@ -253,6 +300,8 @@ export async function findAlternatives(
       if (stop.place.slotType && k.slot !== stop.place.slotType) return false; // 술집은 술집으로
       // 키즈카페는 아이와 함께일 때만
       if (!hasKids(taste) && /키즈/.test(`${k.categoryName} ${k.name}`)) return false;
+      // 동네 체육센터·수영장·헬스장처럼 놀러 가는 곳이 아닌 시설은 빼요
+      if (stop.place.slotType === "ACTIVITY" && /체육센터|체육관|수영장|헬스|피트니스|주민센터|복지관|도서관/.test(`${k.categoryName} ${k.name}`)) return false;
       return !gateReason(k, taste);
     });
     const ordered = orderAlternatives(stop, pool, taste);
