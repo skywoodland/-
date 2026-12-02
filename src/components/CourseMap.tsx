@@ -66,13 +66,14 @@ function KakaoCourseMap({ points, className, onFail }: { points: MapPoint[]; cla
     drawn.current.forEach((o) => o.setMap(null));
     drawn.current = [];
 
-    const color = getComputedStyle(document.documentElement).getPropertyValue("--primary").trim() || "#2563eb";
+    const color = getComputedStyle(document.documentElement).getPropertyValue("--primary").trim() || "#e85d3f";
     const path = points.map((p) => new k.maps.LatLng(p.y!, p.x!));
     const bounds = new k.maps.LatLngBounds();
     path.forEach((ll) => bounds.extend(ll));
 
     drawn.current.push(
-      new k.maps.Polyline({ map: m, path, strokeWeight: 4, strokeColor: color, strokeOpacity: 0.85, strokeStyle: "solid" }),
+      new k.maps.Polyline({ map: m, path, strokeWeight: 7, strokeColor: "#ffffff", strokeOpacity: 0.9, strokeStyle: "solid" }),
+      new k.maps.Polyline({ map: m, path, strokeWeight: 3.5, strokeColor: color, strokeOpacity: 0.95, strokeStyle: "shortdash" }),
     );
     points.forEach((p, i) => {
       const el = document.createElement("div");
@@ -93,9 +94,9 @@ function KakaoCourseMap({ points, className, onFail }: { points: MapPoint[]; cla
   }, [ready, key]);
 
   return (
-    <div className={cn("relative h-48 overflow-hidden bg-[#eef3ea]", className)}>
+    <div className={cn("mdr-map relative h-48 overflow-hidden bg-[#f4efe6]", className)}>
       <div ref={box} className="absolute inset-0" />
-      {!ready && <div className="absolute inset-0 animate-pulse bg-gray-100" />}
+      {!ready && <div className="absolute inset-0 animate-pulse bg-sand" />}
     </div>
   );
 }

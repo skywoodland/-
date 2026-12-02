@@ -263,7 +263,7 @@ function PublishForm({ course }: { course: MyCourse }) {
       </ol>
 
       {/* 하단: 취향 공개 · 동의 · 게시 */}
-      <div className="fixed bottom-0 left-1/2 z-30 w-full max-w-[430px] -translate-x-1/2 border-t border-gray-100 bg-white px-4 pt-3 pb-[max(12px,env(safe-area-inset-bottom))]">
+      <div className="fixed bottom-0 left-1/2 z-30 w-full max-w-[430px] -translate-x-1/2 border-t border-line bg-background/92 backdrop-blur px-4 pt-3 pb-[max(12px,env(safe-area-inset-bottom))]">
         <div className="flex items-center gap-3">
           <div className="flex-1">
             <p className="text-sm font-semibold">내 취향 카드 공개</p>
@@ -389,9 +389,9 @@ function TagSheet({
             maxLength={30}
             onChange={(e) => setLabel(e.target.value)}
             placeholder={kind === "menu" ? "예: 시그니처 라떼 6,500원" : "예: 2층 창가 자리 노을 뷰"}
-            className="mt-4 h-12 w-full rounded-xl bg-gray-100 px-4 text-[15px] outline-none focus:ring-2 focus:ring-primary"
+            className="mt-4 h-12 w-full rounded-2xl border border-line bg-surface px-4 text-[15px] outline-none focus:ring-2 focus:ring-primary"
           />
-          <button disabled={!label.trim()} className="mt-3 h-12 w-full rounded-xl bg-primary font-bold text-white disabled:bg-gray-200 disabled:text-gray-400">
+          <button disabled={!label.trim()} className="mt-3 h-12 w-full rounded-2xl bg-primary font-bold text-white disabled:bg-gray-200 disabled:text-gray-400">
             태그 달기
           </button>
         </form>

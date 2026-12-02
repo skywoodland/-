@@ -19,7 +19,7 @@ function Body() {
       <h1 className="mt-4 text-xl font-bold">로그인하지 못했어요</h1>
       <p className="mt-2 text-sm leading-relaxed text-gray-500">{REASONS[code] ?? "잠시 뒤 다시 시도해 주세요."}</p>
       {code && <p className="mt-1 text-xs text-gray-400">오류 코드: {code}</p>}
-      <Link href="/community" className="mt-6 flex h-12 w-full items-center justify-center rounded-xl bg-primary font-bold text-white">
+      <Link href="/community" className="mt-6 flex h-12 w-full items-center justify-center rounded-2xl bg-primary font-bold text-white">
         커뮤니티로 돌아가기
       </Link>
     </div>

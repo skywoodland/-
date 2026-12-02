@@ -47,10 +47,10 @@ export function DeleteCourseModal({
             {course.published ? " · 커뮤니티 게시글과 인증 사진도 함께 사라져요" : ""}
           </p>
           <div className="mt-5 flex gap-2">
-            <button onClick={onClose} disabled={busy} className="h-12 flex-1 rounded-xl bg-gray-100 font-semibold text-gray-600">
+            <button onClick={onClose} disabled={busy} className="h-12 flex-1 rounded-2xl bg-sand font-semibold text-gray-600">
               취소
             </button>
-            <button onClick={confirm} disabled={busy} className="h-12 flex-1 rounded-xl bg-red-500 font-bold text-white disabled:opacity-50">
+            <button onClick={confirm} disabled={busy} className="h-12 flex-1 rounded-2xl bg-primary font-bold text-white active:bg-primary-strong disabled:opacity-50">
               {busy ? "삭제 중…" : "삭제하기"}
             </button>
           </div>

@@ -21,7 +21,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   useOnboardingGate(pathname);
 
   return (
-    <div className="relative mx-auto min-h-dvh w-full max-w-[430px] bg-white shadow-[0_0_24px_rgba(0,0,0,0.06)]">
+    <div className="relative mx-auto min-h-dvh w-full max-w-[430px] bg-background min-[431px]:border-x min-[431px]:border-line">
       <CompletionBanner pathname={pathname} />
       <main className={cn(!isSubPage && "pb-20")}>{children}</main>
       {!isSubPage && <BottomNav pathname={pathname} />}
@@ -45,7 +45,7 @@ function useOnboardingGate(pathname: string) {
 
 function BottomNav({ pathname }: { pathname: string }) {
   return (
-    <nav className="fixed bottom-0 left-1/2 z-30 w-full max-w-[430px] -translate-x-1/2 border-t border-gray-100 bg-white/95 pb-[env(safe-area-inset-bottom)] backdrop-blur">
+    <nav className="fixed bottom-0 left-1/2 z-30 w-full max-w-[430px] -translate-x-1/2 border-t border-line bg-background/92 pb-[env(safe-area-inset-bottom)] backdrop-blur">
       <ul className="grid grid-cols-3">
         {TABS.map(({ href, label, icon: Icon }) => {
           const active = pathname.startsWith(href);
@@ -54,11 +54,11 @@ function BottomNav({ pathname }: { pathname: string }) {
               <Link
                 href={href}
                 className={cn(
-                  "flex h-16 flex-col items-center justify-center gap-1 text-[11px] font-medium",
-                  active ? "text-primary" : "text-gray-400",
+                  "flex h-16 flex-col items-center justify-center gap-1 text-[11px] font-semibold tracking-[-0.02em]",
+                  active ? "text-primary" : "text-stone/70",
                 )}
               >
-                <Icon size={24} strokeWidth={active ? 2.4 : 1.8} />
+                <Icon size={23} strokeWidth={active ? 2.2 : 1.6} />
                 {label}
               </Link>
             </li>
@@ -92,7 +92,7 @@ function CompletionBanner({ pathname }: { pathname: string }) {
   if (generation.status === "error") {
     return (
       <div className="fixed top-3 left-1/2 z-50 w-[calc(100%-32px)] max-w-[398px] -translate-x-1/2 animate-drop-in">
-        <div className="flex items-start gap-2 rounded-2xl bg-red-600 py-3 pr-2 pl-4 text-white shadow-xl">
+        <div className="flex items-start gap-2 rounded-2xl bg-[#b4432c] py-3 pr-2 pl-4 text-white shadow-xl">
           <TriangleAlert size={18} className="mt-0.5 shrink-0" />
           <div className="flex-1 text-[13px]">
             <p className="font-bold">코스를 만들지 못했어요</p>
@@ -151,7 +151,7 @@ function Toasts({ lifted }: { lifted: boolean }) {
       {toasts.map((t) => (
         <div
           key={t.id}
-          className="pointer-events-auto flex animate-pop-in items-center justify-between gap-3 rounded-xl bg-gray-800/95 px-4 py-3 text-sm text-white shadow-lg"
+          className="pointer-events-auto flex animate-pop-in items-center justify-between gap-3 rounded-2xl bg-gray-900/95 px-4 py-3 text-sm text-white shadow-lg"
         >
           <span>{t.message}</span>
           {t.action && (
@@ -175,7 +175,7 @@ function LoginSheet() {
         <h2 className="mt-2 text-lg font-bold">로그인하고 내 코스를 만들어 보세요</h2>
         <p className="mt-1 text-sm text-gray-500">코스 만들기, 담기, 게시하기는 로그인 후 쓸 수 있어요.</p>
         {!session.configured && (
-          <p className="mt-4 rounded-xl bg-amber-50 px-3 py-2.5 text-left text-xs leading-relaxed text-amber-800">
+          <p className="mt-4 rounded-2xl bg-sand px-3 py-2.5 text-left text-xs leading-relaxed text-amber-800">
             <TriangleAlert size={14} className="mr-1 inline -translate-y-px" />
             서버에 {session.missing.join(", ")}이(가) 설정되지 않아서 지금은 로그인할 수 없어요.
           </p>
@@ -184,14 +184,14 @@ function LoginSheet() {
           <button
             disabled={!session.configured || !has("kakao")}
             onClick={() => login("kakao")}
-            className="h-12 rounded-xl bg-[#FEE500] font-semibold text-[#191919] disabled:opacity-40"
+            className="h-12 rounded-2xl bg-[#FEE500] font-semibold text-[#191919] disabled:opacity-40"
           >
             카카오로 시작하기
           </button>
           <button
             disabled={!session.configured || !has("naver")}
             onClick={() => login("naver")}
-            className="h-12 rounded-xl bg-[#03C75A] font-semibold text-white disabled:opacity-40"
+            className="h-12 rounded-2xl bg-[#03C75A] font-semibold text-white disabled:opacity-40"
           >
             네이버로 시작하기
           </button>

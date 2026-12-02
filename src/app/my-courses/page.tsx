@@ -43,8 +43,9 @@ export default function MyCoursesPage() {
   if (!app.loggedIn) {
     return (
       <div>
-        <header className="px-4 pt-4 pb-2">
-          <h1 className="text-[22px] font-extrabold">내 코스</h1>
+        <header className="px-5 pt-6 pb-2">
+          <p className="font-num text-[11px] font-medium tracking-[0.18em] text-stone uppercase">My Courses</p>
+          <h1 className="mt-0.5 text-[24px] font-extrabold tracking-[-0.03em]">내 코스</h1>
         </header>
         <div className="flex min-h-[60dvh] flex-col items-center justify-center px-8 text-center">
           <p className="text-5xl">🗺️</p>
@@ -53,7 +54,7 @@ export default function MyCoursesPage() {
           {app.session.status === "error" && (
             <p className="mt-3 text-xs text-red-500">{app.session.error}</p>
           )}
-          <button onClick={() => app.requireLogin(() => {})} className="mt-6 h-12 w-full rounded-xl bg-primary font-bold text-white">
+          <button onClick={() => app.requireLogin(() => {})} className="mt-6 h-12 w-full rounded-2xl bg-primary font-bold text-white active:bg-primary-strong">
             로그인 / 회원가입
           </button>
         </div>
@@ -63,12 +64,13 @@ export default function MyCoursesPage() {
 
   return (
     <div>
-      <header className="px-4 pt-4 pb-2">
-        <h1 className="text-[22px] font-extrabold">내 코스</h1>
+      <header className="px-5 pt-6 pb-2">
+        <p className="font-num text-[11px] font-medium tracking-[0.18em] text-stone uppercase">My Courses</p>
+          <h1 className="mt-0.5 text-[24px] font-extrabold tracking-[-0.03em]">내 코스</h1>
       </header>
 
       {/* 취향 프로필 (인스타그램 하이라이트 구조) */}
-      <section className="no-scrollbar flex gap-4 overflow-x-auto px-4 py-3">
+      <section className="no-scrollbar flex gap-4 overflow-x-auto px-5 py-3">
         {app.profiles.map((p) => (
           <button
             key={p.id}
@@ -82,8 +84,8 @@ export default function MyCoursesPage() {
               emoji={p.emoji}
               url={p.avatarUrl}
               className={cn(
-                "h-16 w-16 bg-gray-100 text-3xl ring-offset-2 transition",
-                selected === p.id ? "ring-2 ring-primary" : "ring-1 ring-gray-200",
+                "h-16 w-16 bg-sand text-3xl ring-offset-2 ring-offset-background transition",
+                selected === p.id ? "ring-2 ring-primary" : "ring-1 ring-line",
               )}
             />
             <span className="w-full truncate text-center text-xs font-medium text-gray-700">{p.name}</span>
@@ -94,7 +96,7 @@ export default function MyCoursesPage() {
           className="flex w-16 shrink-0 flex-col items-center gap-1.5"
           aria-label="프로필 추가"
         >
-          <span className="flex h-16 w-16 items-center justify-center rounded-full border-2 border-dashed border-gray-300 text-gray-400">
+          <span className="flex h-16 w-16 items-center justify-center rounded-full border border-dashed border-line-strong bg-surface text-stone">
             <Plus size={26} />
           </span>
           <span className="text-xs text-gray-400">추가</span>
@@ -102,59 +104,61 @@ export default function MyCoursesPage() {
       </section>
 
       {/* 새 코스 만들기 */}
-      <section className="px-4 pt-2 pb-5">
+      <section className="px-5 pt-2 pb-6">
         <button
           onClick={() => app.requireLogin(() => router.push("/my-courses/new"))}
-          className="flex h-14 w-full items-center justify-center gap-2 rounded-2xl bg-primary text-[16px] font-bold text-white shadow-[0_6px_16px_-6px_var(--primary)] active:bg-primary-strong"
+          className="flex h-14 w-full items-center justify-center gap-2 rounded-2xl bg-primary text-[16px] font-bold tracking-[-0.02em] text-white active:bg-primary-strong"
         >
           <Plus size={22} strokeWidth={2.6} /> 새 코스 만들기
         </button>
       </section>
 
       {/* 내가 만든 코스 */}
-      <section className="px-4 pb-8">
-        <h2 className="mb-3 flex items-baseline gap-2 text-[15px] font-bold">
+      <section className="px-5 pb-10">
+        <h2 className="mb-4 flex items-baseline gap-2 border-t border-line pt-5 text-[15px] font-bold">
           <span>
-            내가 만든 코스 <span className="text-gray-400">{courses.length}</span>
+            내가 만든 코스 <span className="font-num font-medium text-stone">{String(courses.length).padStart(2, "0")}</span>
           </span>
-          {courses.length > 0 && <span className="text-xs font-normal text-gray-400">길게 누르면 삭제할 수 있어요</span>}
+          {courses.length > 0 && <span className="ml-auto text-[11px] font-normal tracking-normal text-stone/80">길게 누르면 삭제</span>}
         </h2>
         {courses.length === 0 ? (
           <p className="py-16 text-center text-sm text-gray-400">아직 만든 코스가 없어요.</p>
         ) : (
-          <ul className="grid grid-cols-2 gap-x-3 gap-y-5">
+          <ul className="grid grid-cols-2 gap-x-3 gap-y-6">
             {courses.map((c) => (
               <li key={c.id} className="relative">
                 <Link
                   href={`/my-courses/${c.id}`}
                   {...press.bind(c.id)}
-                  className="block select-none [-webkit-touch-callout:none] active:opacity-80"
+                  className="block select-none [-webkit-touch-callout:none]"
                 >
                   {/* 인증 사진이 생기면 사진, 아니면 동선 지도 카드 */}
                   <RouteThumb
                     points={c.stops.map((s) => s.options[s.selected])}
-                    className="aspect-square rounded-2xl ring-1 ring-black/5"
+                    className="aspect-square rounded-2xl border border-line"
                   >
                     {c.coverPhotoUrl && (
                       // eslint-disable-next-line @next/next/no-img-element
                       <img src={c.coverPhotoUrl} alt="" className="absolute inset-0 h-full w-full object-cover" />
                     )}
-                    <span className="absolute bottom-2 left-2 rounded-full bg-white/90 px-2 py-0.5 text-[10px] font-semibold text-gray-700 shadow-sm">
-                      {c.stops.length}곳 · {c.source === "ai" ? "AI 코스" : c.region}
+                    <span className="absolute bottom-2 left-2 rounded-full border border-line bg-white/90 px-2 py-0.5 text-[10px] font-medium text-stone">
+                      <span className="font-num">{c.stops.length}</span>곳{c.source === "ai" ? " · AI 코스" : ""}
                     </span>
                     {c.isNew && (
-                      <span className="absolute top-2 left-2 rounded-full bg-primary px-2 py-0.5 text-[10px] font-bold text-white">
+                      <span className="absolute top-2 left-2 rounded-full bg-primary px-2 py-0.5 text-[10px] font-bold tracking-wide text-white">
                         NEW
                       </span>
                     )}
                   </RouteThumb>
-                  <p className="mt-2 line-clamp-2 text-sm leading-snug font-semibold">
+                  <p className="mt-2.5 line-clamp-2 text-[14px] leading-snug font-bold tracking-[-0.02em]">
                     {c.verified && <span className="mr-0.5">🏅</span>}
                     {c.title}
                   </p>
-                  <p className="mt-0.5 text-xs text-gray-400">
-                    {c.region} · {c.day}요일 · {c.stops.length}곳{c.published ? " · 게시 중" : ""}
-                  </p>
+                  <div className="mt-2 flex flex-wrap gap-1">
+                    <span className="rounded-full border border-line bg-surface px-2 py-0.5 text-[10.5px] text-stone">{c.region}</span>
+                    <span className="rounded-full border border-line bg-surface px-2 py-0.5 text-[10.5px] text-stone">{c.day}요일</span>
+                    {c.published && <span className="rounded-full bg-sage px-2 py-0.5 text-[10.5px] font-medium text-sage-ink">게시 중</span>}
+                  </div>
                 </Link>
                 <button
                   aria-label={c.pinned ? "상단 고정 해제" : "상단 고정"}
@@ -164,8 +168,8 @@ export default function MyCoursesPage() {
                     app.toast(c.pinned ? "고정을 해제했어요" : "상단에 고정했어요");
                   }}
                   className={cn(
-                    "absolute top-2 right-2 flex h-8 w-8 items-center justify-center rounded-full shadow",
-                    c.pinned ? "bg-primary text-white" : "bg-white/85 text-gray-500",
+                    "absolute top-2 right-2 flex h-8 w-8 items-center justify-center rounded-full border",
+                    c.pinned ? "border-primary bg-primary text-white" : "border-line bg-white/90 text-stone",
                   )}
                 >
                   <Pin size={15} fill={c.pinned ? "currentColor" : "none"} />
@@ -173,7 +177,7 @@ export default function MyCoursesPage() {
                 <button
                   aria-label={`${c.title} 삭제`}
                   onClick={() => setDeleteId(c.id)}
-                  className="absolute top-2 right-11 flex h-8 w-8 items-center justify-center rounded-full bg-white/85 text-gray-500 shadow active:bg-white"
+                  className="absolute top-2 right-11 flex h-8 w-8 items-center justify-center rounded-full border border-line bg-white/90 text-stone active:bg-white"
                 >
                   <Trash2 size={15} />
                 </button>
@@ -188,7 +192,7 @@ export default function MyCoursesPage() {
         {selectedProfile && (
           <div className="px-5 pb-5">
             <div className="flex items-center gap-3 pb-4">
-              <ProfileAvatar emoji={selectedProfile.emoji} url={selectedProfile.avatarUrl} className="h-12 w-12 bg-gray-100 text-2xl" />
+              <ProfileAvatar emoji={selectedProfile.emoji} url={selectedProfile.avatarUrl} className="h-12 w-12 bg-sand text-2xl" />
               <div className="min-w-0">
                 <p className="truncate font-bold">{selectedProfile.name}</p>
                 <p className="truncate text-xs text-gray-500">{chipLabels(selectedProfile.tasteCardIds).slice(0, 4).join(" · ") || "취향을 골라 주세요"}</p>
@@ -200,7 +204,7 @@ export default function MyCoursesPage() {
                 setSelected(null);
                 router.push(`/profile/${selectedProfile.id}/edit`);
               }}
-              className="flex w-full items-center gap-3 rounded-xl px-2 py-3.5 text-left active:bg-gray-50"
+              className="flex w-full items-center gap-3 rounded-2xl px-2 py-3.5 text-left active:bg-sand"
             >
               <Pencil size={20} className="text-gray-500" />
               <span>
@@ -214,7 +218,7 @@ export default function MyCoursesPage() {
                 setSelected(null);
                 setReorderOpen(true);
               }}
-              className="flex w-full items-center gap-3 rounded-xl px-2 py-3.5 text-left active:bg-gray-50"
+              className="flex w-full items-center gap-3 rounded-2xl px-2 py-3.5 text-left active:bg-sand"
             >
               <ArrowUpDown size={20} className="text-gray-500" />
               <span className="font-semibold">순서 바꾸기</span>

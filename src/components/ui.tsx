@@ -30,10 +30,10 @@ export function BottomSheet({
   if (!open) return null;
   return (
     <div className="fixed inset-0 z-[70] flex justify-center">
-      <div className="absolute inset-0 animate-fade-in bg-black/40" onClick={onClose} />
-      <div className="absolute bottom-0 flex max-h-[85dvh] w-full max-w-[430px] animate-slide-up flex-col rounded-t-3xl bg-white pb-[env(safe-area-inset-bottom)]">
+      <div className="absolute inset-0 animate-fade-in bg-[#1e1d1b]/35" onClick={onClose} />
+      <div className="absolute bottom-0 flex max-h-[85dvh] w-full max-w-[430px] animate-slide-up flex-col rounded-t-[28px] border-t border-line bg-surface pb-[env(safe-area-inset-bottom)]">
         <div className="flex justify-center pt-3 pb-1">
-          <span className="h-1 w-10 rounded-full bg-gray-200" />
+          <span className="h-1 w-10 rounded-full bg-line-strong" />
         </div>
         {title && <h2 className="px-5 pt-2 pb-3 text-lg font-bold">{title}</h2>}
         <div className="overflow-y-auto">{children}</div>
@@ -56,8 +56,8 @@ export function Modal({
   if (!open) return null;
   return (
     <div className="fixed inset-0 z-[70] flex items-center justify-center px-6">
-      <div className="absolute inset-0 animate-fade-in bg-black/45" onClick={onClose} />
-      <div className="relative w-full max-w-[360px] animate-pop-in rounded-3xl bg-white p-6 shadow-2xl">{children}</div>
+      <div className="absolute inset-0 animate-fade-in bg-[#1e1d1b]/40" onClick={onClose} />
+      <div className="relative w-full max-w-[360px] animate-pop-in rounded-[28px] border border-line bg-surface p-6 shadow-xl">{children}</div>
     </div>
   );
 }
@@ -67,13 +67,13 @@ export function Modal({
 export function SubHeader({ title, right }: { title?: string; right?: React.ReactNode }) {
   const router = useRouter();
   return (
-    <header className="sticky top-0 z-20 flex h-14 items-center gap-1 border-b border-gray-50 bg-white/95 px-2 backdrop-blur">
+    <header className="sticky top-0 z-20 flex h-14 items-center gap-1 border-b border-line/70 bg-background/90 px-2 backdrop-blur">
       <button
         aria-label="뒤로 가기"
-        className="flex h-10 w-10 items-center justify-center rounded-full active:bg-gray-100"
+        className="flex h-10 w-10 items-center justify-center rounded-full active:bg-sand"
         onClick={() => (window.history.length > 1 ? router.back() : router.push("/community"))}
       >
-        <ChevronLeft size={26} />
+        <ChevronLeft size={26} strokeWidth={1.8} />
       </button>
       <h1 className="flex-1 truncate text-[17px] font-bold">{title}</h1>
       {right}
@@ -83,7 +83,7 @@ export function SubHeader({ title, right }: { title?: string; right?: React.Reac
 
 /* ---------------- Mock photo ---------------- */
 
-/** 실제 사진 업로드(S3) 전까지 쓰는 그라디언트 목업 사진 */
+/** 실제 사진 업로드(S3) 전까지 쓰는 목업 사진: 원색 그라데이션 대신 바랜 필름 톤의 단색 종이 */
 export function MockPhoto({
   place,
   className,
@@ -99,13 +99,57 @@ export function MockPhoto({
   return (
     <div
       className={cn("relative flex items-center justify-center overflow-hidden", className)}
-      style={{
-        background: `radial-gradient(circle at 30% 20%, hsl(${h} 90% 92%), transparent 60%), linear-gradient(135deg, hsl(${h} 70% 82%), hsl(${(h + 35) % 360} 65% 66%))`,
-      }}
+      style={{ background: `hsl(${h} 32% 91%)`, boxShadow: "inset 0 0 0 1px rgba(30,29,27,0.04)" }}
     >
-      <span className={cn("drop-shadow-sm select-none", emojiSize)}>{place.emoji}</span>
+      <span className={cn("select-none", emojiSize)}>{place.emoji}</span>
       {children}
     </div>
+  );
+}
+
+/* ---------------- 지도 공통 (크림·베이지 종이 지도) ---------------- */
+
+const MAP = {
+  ground: "#f4efe6",
+  road: "#fbf8f3",
+  water: "#e2e9e3",
+  park: "#e7eadb",
+};
+
+/** 핀을 지나는 부드러운 곡선 (Catmull-Rom → 베지어). 두 점이면 살짝 휘게 */
+function smoothPath(pts: { x: number; y: number }[]) {
+  if (pts.length < 2) return "";
+  const f = (n: number) => n.toFixed(1);
+  if (pts.length === 2) {
+    const [a, b] = pts;
+    const mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2;
+    const dx = b.x - a.x, dy = b.y - a.y;
+    const len = Math.hypot(dx, dy) || 1;
+    const bow = Math.min(10, len * 0.18);
+    return `M${f(a.x)} ${f(a.y)} Q${f(mx - (dy / len) * bow)} ${f(my + (dx / len) * bow)} ${f(b.x)} ${f(b.y)}`;
+  }
+  let d = `M${f(pts[0].x)} ${f(pts[0].y)}`;
+  for (let i = 0; i < pts.length - 1; i++) {
+    const p0 = pts[i - 1] ?? pts[i], p1 = pts[i], p2 = pts[i + 1], p3 = pts[i + 2] ?? p2;
+    const c1x = p1.x + (p2.x - p0.x) / 6, c1y = p1.y + (p2.y - p0.y) / 6;
+    const c2x = p2.x - (p3.x - p1.x) / 6, c2y = p2.y - (p3.y - p1.y) / 6;
+    d += ` C${f(c1x)} ${f(c1y)} ${f(c2x)} ${f(c2y)} ${f(p2.x)} ${f(p2.y)}`;
+  }
+  return d;
+}
+
+/** 지도 바탕 (도로·강·공원) */
+function MapGround() {
+  return (
+    <>
+      <rect width="100" height="100" fill={MAP.ground} />
+      <path d="M-5 82 C 25 68, 50 94, 105 74" stroke={MAP.water} strokeWidth="8" fill="none" />
+      <rect x="38" y="4" width="24" height="16" rx="4" fill={MAP.park} />
+      <rect x="80" y="46" width="16" height="14" rx="4" fill={MAP.park} />
+      <rect x="4" y="50" width="14" height="12" rx="4" fill={MAP.park} />
+      <path d="M0 40 H100 M30 0 V100 M74 0 V100 M0 10 L100 34" stroke={MAP.road} strokeWidth="2.2" fill="none" />
+      <path d="M0 64 H30 M52 40 V100" stroke={MAP.road} strokeWidth="1.2" fill="none" />
+    </>
   );
 }
 
@@ -125,16 +169,19 @@ export function RouteMap({
     const y = [62, 30, 58, 26, 64, 34][i % 6];
     return { x, y };
   });
-  const path = coords.map((c, i) => `${i ? "L" : "M"}${c.x} ${c.y}`).join(" ");
   return (
-    <div className={cn("relative h-44 overflow-hidden bg-[#eef3ea]", className)}>
-      <svg viewBox="0 0 100 100" preserveAspectRatio="none" className="absolute inset-0 h-full w-full">
-        {/* 목업 지도 배경: 도로·강 */}
-        <path d="M-5 85 C 25 70, 45 95, 105 75" stroke="#cfe3f5" strokeWidth="9" fill="none" />
-        <path d="M0 45 H100 M35 0 V100 M72 0 V100 M0 15 L100 40" stroke="#ffffff" strokeWidth="2.2" fill="none" />
-        <rect x="40" y="5" width="22" height="18" rx="3" fill="#dcebd3" />
-        <rect x="78" y="50" width="16" height="14" rx="3" fill="#dcebd3" />
-        <path d={path} stroke="var(--primary)" strokeWidth="1.6" strokeDasharray="3 2.2" fill="none" vectorEffect="non-scaling-stroke" />
+    <div className={cn("relative h-44 overflow-hidden", className)} style={{ background: MAP.ground }}>
+      <svg viewBox="0 0 100 100" preserveAspectRatio="none" className="absolute inset-0 h-full w-full" aria-hidden>
+        <MapGround />
+        <path
+          d={smoothPath(coords)}
+          stroke="var(--primary)"
+          strokeWidth="2.4"
+          strokeDasharray="5 4"
+          strokeLinecap="round"
+          fill="none"
+          vectorEffect="non-scaling-stroke"
+        />
       </svg>
       {coords.map((c, i) => (
         <div
@@ -142,15 +189,15 @@ export function RouteMap({
           className="absolute flex -translate-x-1/2 -translate-y-full flex-col items-center"
           style={{ left: `${c.x}%`, top: `${c.y}%` }}
         >
-          <span className="mb-0.5 max-w-20 truncate rounded-md bg-white/90 px-1.5 py-0.5 text-[10px] font-medium shadow-sm">
+          <span className="mb-1 max-w-20 truncate rounded-full border border-line bg-white/95 px-2 py-0.5 text-[10px] font-semibold">
             {points[i].name}
           </span>
-          <span className="flex h-7 w-7 items-center justify-center rounded-full border-2 border-white bg-primary text-xs font-bold text-white shadow-md">
+          <span className="font-num flex h-6 w-6 items-center justify-center rounded-full border-2 border-white bg-primary text-[11px] font-bold text-white shadow-md">
             {i + 1}
           </span>
         </div>
       ))}
-      <span className="absolute right-2 bottom-2 rounded-md bg-white/80 px-1.5 py-0.5 text-[10px] text-gray-500">
+      <span className="absolute right-2 bottom-2 rounded-full border border-line bg-white/85 px-2 py-0.5 text-[10px] text-stone">
         동선 미리보기
       </span>
     </div>
@@ -182,7 +229,7 @@ function geoToBox(pts: { x: number; y: number }[]) {
 
 /* ---------------- Route thumbnail ---------------- */
 
-const PIN_GAP = 13; // 핀 지름(10.4) + 여유. 이보다 가까우면 번호가 겹쳐 보입니다.
+const PIN_GAP = 12; // 핀 지름(9.2) + 여유. 이보다 가까우면 번호가 겹쳐 보입니다.
 
 /** 겹치는 핀을 서로 밀어내 최소 간격을 확보합니다 (같은 좌표여도 펼쳐짐). 썸네일 안쪽으로만 움직입니다. */
 function spreadPins(pts: { x: number; y: number }[]) {
@@ -216,7 +263,7 @@ function spreadPins(pts: { x: number; y: number }[]) {
 }
 
 /**
- * 인증 사진이 아직 없는 코스의 대표 썸네일. 동선 지도 스타일의 정사각 카드.
+ * 인증 사진이 아직 없는 코스의 대표 썸네일. 크림 종이 지도 + 테라코타 점선 곡선 동선 + 미니 핀.
  * (목록에 여러 개가 뜨므로 SDK 지도 대신 가벼운 SVG로 그립니다)
  */
 export function RouteThumb({
@@ -241,19 +288,41 @@ export function RouteThumb({
   } else {
     pts = points.map((_, i) => ({ x: n === 1 ? 50 : 18 + (i * 64) / (n - 1), y: [64, 36, 60, 32, 66][i % 5] }));
   }
-  const d = pts.map((c, i) => `${i ? "L" : "M"}${c.x.toFixed(1)} ${c.y.toFixed(1)}`).join(" ");
   return (
-    <div className={cn("relative overflow-hidden bg-[#f3f6f1]", className)}>
+    <div className={cn("relative overflow-hidden", className)} style={{ background: MAP.ground }}>
       <svg viewBox="0 0 100 100" className="absolute inset-0 h-full w-full" aria-hidden>
-        <path d="M-5 80 C 25 66, 50 92, 105 72" stroke="#dbe9f6" strokeWidth="8" fill="none" />
-        <path d="M0 40 H100 M30 0 V100 M74 0 V100 M0 10 L100 34" stroke="#ffffff" strokeWidth="2.4" fill="none" />
-        <rect x="38" y="4" width="24" height="16" rx="3" fill="#e2eedb" />
-        <rect x="80" y="46" width="16" height="14" rx="3" fill="#e2eedb" />
-        <path d={d} stroke="var(--primary)" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round" fill="none" />
+        <MapGround />
+        {/* 동선: 흰 테두리 위에 테라코타 점선 곡선 */}
+        <path d={smoothPath(pts)} stroke="#fff" strokeWidth="4" strokeLinecap="round" strokeLinejoin="round" fill="none" opacity="0.9" />
+        <path
+          d={smoothPath(pts)}
+          stroke="var(--primary)"
+          strokeWidth="1.8"
+          strokeDasharray="3.2 2.6"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          fill="none"
+        />
         {pts.map((c, i) => (
           <g key={i}>
-            <circle cx={c.x} cy={c.y} r="5.2" fill="var(--primary)" stroke="#fff" strokeWidth="1.6" />
-            <text x={c.x} y={c.y + 2} textAnchor="middle" fontSize="5.6" fontWeight="800" fill="#fff">
+            <ellipse cx={c.x} cy={c.y + 5.4} rx="3" ry="0.9" fill="#1e1d1b" opacity="0.08" />
+            <circle
+              cx={c.x}
+              cy={c.y}
+              r="4.6"
+              fill={i === 0 ? "var(--primary)" : "#fff"}
+              stroke="var(--primary)"
+              strokeWidth="1.3"
+            />
+            <text
+              x={c.x}
+              y={c.y + 1.7}
+              textAnchor="middle"
+              fontSize="4.6"
+              fontWeight="700"
+              className="font-num"
+              fill={i === 0 ? "#fff" : "var(--primary)"}
+            >
               {i + 1}
             </text>
           </g>
@@ -273,7 +342,7 @@ export function Switch({ checked, onChange, label }: { checked: boolean; onChang
       aria-checked={checked}
       aria-label={label}
       onClick={() => onChange(!checked)}
-      className={cn("relative h-6 w-11 shrink-0 rounded-full transition-colors", checked ? "bg-primary" : "bg-gray-200")}
+      className={cn("relative h-6 w-11 shrink-0 rounded-full transition-colors", checked ? "bg-primary" : "bg-line-strong")}
     >
       <span
         className={cn(

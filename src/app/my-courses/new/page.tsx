@@ -181,7 +181,7 @@ export default function NewCoursePage() {
             maxLength={30}
             onChange={(e) => setTitle(e.target.value)}
             placeholder={`예: ${titleExample}`}
-            className="h-12 w-full rounded-xl bg-gray-100 px-4 text-[15px] outline-none focus:ring-2 focus:ring-primary"
+            className="h-12 w-full rounded-2xl border border-line bg-surface px-4 text-[15px] outline-none focus:ring-2 focus:ring-primary"
           />
         </Field>
 
@@ -200,7 +200,7 @@ export default function NewCoursePage() {
               maxLength={30}
               onChange={(e) => setCustomRegion(e.target.value)}
               placeholder="예: 연남동, 전주 한옥마을, 강릉 안목해변"
-              className="mt-2 h-12 w-full rounded-xl bg-gray-100 px-4 text-[15px] outline-none focus:ring-2 focus:ring-primary"
+              className="mt-2 h-12 w-full rounded-2xl border border-line bg-surface px-4 text-[15px] outline-none focus:ring-2 focus:ring-primary"
               autoFocus
             />
           )}
@@ -213,7 +213,7 @@ export default function NewCoursePage() {
                 className={cn(
                   "h-10 rounded-xl text-sm font-semibold",
                   day === d ? "bg-primary text-white" : "bg-gray-100 text-gray-600",
-                  d === "토" && day !== d && "text-blue-500",
+                  d === "토" && day !== d && "text-sage-ink",
                   d === "일" && day !== d && "text-red-500",
                 )}
               >
@@ -307,7 +307,7 @@ export default function NewCoursePage() {
         </Field>
       </div>
 
-      <div className="fixed bottom-0 left-1/2 z-30 w-full max-w-[430px] -translate-x-1/2 border-t border-gray-100 bg-white px-4 pt-3 pb-[max(12px,env(safe-area-inset-bottom))]">
+      <div className="fixed bottom-0 left-1/2 z-30 w-full max-w-[430px] -translate-x-1/2 border-t border-line bg-background/92 backdrop-blur px-4 pt-3 pb-[max(12px,env(safe-area-inset-bottom))]">
         <button
           disabled={!canSubmit}
           onClick={submit}
@@ -334,7 +334,7 @@ export default function NewCoursePage() {
             <p className="mt-2 rounded-xl bg-gray-50 px-3 py-2.5 text-left text-sm break-all text-gray-700">
               {app.generation.error}
             </p>
-            <button onClick={submit} className="mt-5 h-12 w-full rounded-xl bg-primary font-bold text-white">
+            <button onClick={submit} className="mt-5 h-12 w-full rounded-2xl bg-primary font-bold text-white">
               다시 시도
             </button>
             <button
@@ -385,7 +385,7 @@ export default function NewCoursePage() {
                 <span className="flex-1 text-sm font-medium">완성되면 알림을 띄워드릴까요?</span>
                 <Switch checked={app.generation.notify} onChange={app.setNotify} label="완성 알림" />
               </div>
-              <button onClick={browseWhileWaiting} className="mt-4 h-12 w-full rounded-xl bg-primary font-bold text-white">
+              <button onClick={browseWhileWaiting} className="mt-4 h-12 w-full rounded-2xl bg-primary font-bold text-white">
                 기다리는 동안 다른 사람 코스 구경하기
               </button>
               <button onClick={waitHere} className="mt-2 h-10 w-full text-sm text-gray-500">

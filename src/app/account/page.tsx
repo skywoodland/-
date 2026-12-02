@@ -69,7 +69,7 @@ export default function AccountPage() {
         <p className="text-5xl">👣</p>
         <h1 className="mt-4 text-xl font-bold">로그인이 필요해요</h1>
         <p className="mt-1 text-sm text-gray-500">로그인하면 발자국과 친구 초대 혜택을 받을 수 있어요.</p>
-        <button onClick={() => app.requireLogin(() => {})} className="mt-6 h-12 w-full rounded-xl bg-primary font-bold text-white">
+        <button onClick={() => app.requireLogin(() => {})} className="mt-6 h-12 w-full rounded-2xl bg-primary font-bold text-white">
           로그인 / 회원가입
         </button>
       </div>
@@ -87,13 +87,13 @@ export default function AccountPage() {
   ];
 
   return (
-    <div className="min-h-dvh bg-gray-50 pb-6">
-      <header className="bg-white px-4 pt-4 pb-2">
+    <div className="min-h-dvh bg-background pb-6">
+      <header className="px-5 pt-6 pb-2">
         <h1 className="text-[22px] font-extrabold">내 계정</h1>
       </header>
 
       {/* 프로필 */}
-      <section className="flex items-center gap-3 bg-white px-4 pt-3 pb-5">
+      <section className="flex items-center gap-3 px-5 pt-3 pb-5">
         {app.me.image ? (
           // eslint-disable-next-line @next/next/no-img-element
           <img src={app.me.image} alt="" className="h-14 w-14 rounded-full object-cover" />
@@ -118,12 +118,12 @@ export default function AccountPage() {
       </section>
 
       {/* 발자국 지갑 */}
-      <section className="mx-4 mt-3 rounded-2xl bg-white p-5 shadow-sm">
+      <section className="mx-4 mt-3 rounded-2xl border border-line bg-surface p-5">
         <p className="text-sm font-semibold text-gray-500">보유 발자국</p>
         <p className="mt-1 text-3xl font-extrabold">
           👣 {app.me.freeFootprints}<span className="ml-1 text-lg font-bold">개</span>
         </p>
-        <div className="mt-4 rounded-xl bg-primary-soft px-3 py-2.5 text-xs text-gray-700">
+        <div className="mt-4 rounded-2xl bg-primary-soft px-3 py-2.5 text-xs text-gray-700">
           <p>
             <b className="text-primary">무료 발자국은 받은 날부터 60일 동안</b> 쓸 수 있어요.
           </p>
@@ -151,7 +151,7 @@ export default function AccountPage() {
       </section>
 
       {/* 친구 초대 */}
-      <section className="mx-4 mt-3 rounded-2xl bg-white p-5 shadow-sm">
+      <section className="mx-4 mt-3 rounded-2xl border border-line bg-surface p-5">
         <p className="font-bold">친구 초대하고 발자국 5개 받기</p>
         <p className="mt-1 text-sm text-gray-500">친구가 내 링크로 가입해서 첫 코스를 만들면 둘 다 발자국 5개를 받아요.</p>
         <div className="mt-3 flex items-center gap-2 rounded-xl bg-gray-100 py-2 pr-2 pl-3">
@@ -163,7 +163,7 @@ export default function AccountPage() {
       </section>
 
       {/* 설정 메뉴 */}
-      <section className="mx-4 mt-3 overflow-hidden rounded-2xl bg-white shadow-sm">
+      <section className="mx-4 mt-3 overflow-hidden rounded-2xl border border-line bg-surface">
         <ul>
           {menu.map(({ icon: Icon, label, onClick, right }) => (
             <li key={label} className="border-b border-gray-50 last:border-none">
@@ -202,7 +202,7 @@ export default function AccountPage() {
                 setNickBusy(false);
               }
             }}
-            className="mt-5 h-12 w-full rounded-xl bg-primary font-bold text-white disabled:bg-gray-200 disabled:text-gray-400"
+            className="mt-5 h-12 w-full rounded-2xl bg-primary font-bold text-white disabled:bg-gray-200 disabled:text-gray-400"
           >
             {nickBusy ? "저장하는 중…" : "저장하기"}
           </button>

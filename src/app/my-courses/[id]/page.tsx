@@ -213,9 +213,9 @@ function Editor({ course }: { course: MyCourse }) {
           <button
             aria-label="코스 삭제"
             onClick={() => setDeleteOpen(true)}
-            className="flex h-10 items-center gap-1 rounded-full px-3 text-sm font-semibold text-gray-500 active:bg-gray-100"
+            className="flex h-9 items-center gap-1 rounded-full border border-line px-3 text-[13px] font-semibold text-stone active:bg-sand"
           >
-            <Trash2 size={18} /> 삭제
+            <Trash2 size={15} /> 삭제
           </button>
         }
       />
@@ -232,17 +232,19 @@ function Editor({ course }: { course: MyCourse }) {
         })}
       />
 
-      <section className="px-4 pt-4">
+      <section className="px-5 pt-5">
         {course.source === "ai" ? (
-          <p className="mb-2 flex items-center gap-1 text-xs font-semibold text-primary">
-            <Sparkles size={13} /> AI가 카카오맵의 실제 장소로 만든 코스예요
+          <p className="mb-2 flex items-center gap-1 text-[11px] font-semibold text-primary">
+            <Sparkles size={12} /> AI가 카카오맵의 실제 장소로 만든 코스예요
           </p>
         ) : (
-          <p className="mb-2 text-xs text-gray-400">목업 데이터로 만든 예시 코스예요</p>
+          <p className="mb-2 text-[11px] text-stone">목업 데이터로 만든 예시 코스예요</p>
         )}
-        {course.summary && <p className="mb-3 text-[15px] font-medium text-gray-800">{course.summary}</p>}
+        {course.summary && (
+          <p className="mb-4 text-[16px] leading-relaxed font-semibold tracking-[-0.02em] text-foreground">{course.summary}</p>
+        )}
         {course.notices && course.notices.length > 0 && (
-          <ul className="mb-3 flex flex-col gap-1 rounded-xl bg-amber-50 px-3 py-2.5 text-xs text-amber-800">
+          <ul className="mb-4 flex flex-col gap-1 rounded-2xl border border-[#efdcc4] bg-[#fbf3e8] px-3.5 py-3 text-xs leading-relaxed text-[#8a5a24]">
             {course.notices.map((n) => (
               <li key={n} className="flex gap-1.5">
                 <TriangleAlert size={13} className="mt-0.5 shrink-0" />
@@ -251,29 +253,45 @@ function Editor({ course }: { course: MyCourse }) {
             ))}
           </ul>
         )}
-        <div className="flex flex-wrap items-center gap-1.5 text-xs">
+        <div className="flex flex-wrap items-center gap-1.5 text-[11.5px]">
           {profile && (
             <span className="rounded-full bg-primary-soft px-2.5 py-1 font-semibold text-primary">
               {profile.emoji} {profile.name}
             </span>
           )}
-          <span className="rounded-full bg-gray-100 px-2.5 py-1 text-gray-600">{course.region}</span>
-          <span className="rounded-full bg-gray-100 px-2.5 py-1 text-gray-600">{course.day}요일</span>
-          <span className="rounded-full bg-gray-100 px-2.5 py-1 text-gray-600">{timeSlotText(course.timeSlot)}</span>
+          <span className="rounded-full border border-line bg-surface px-2.5 py-1 text-stone">{course.region}</span>
+          <span className="rounded-full border border-line bg-surface px-2.5 py-1 text-stone">{course.day}요일</span>
+          <span className="rounded-full border border-line bg-surface px-2.5 py-1 text-stone">{timeSlotText(course.timeSlot)}</span>
         </div>
-        <p className="mt-3 text-sm text-gray-600">
-          <b className="text-gray-900">{formatMin(course.startMin)}</b> 출발 · <b className="text-gray-900">{formatMin(endMin)}</b> 마무리
-          · 총 {formatDuration(endMin - course.startMin)}
-        </p>
-        <p className="mt-1 text-xs text-gray-400">
-          카드를 <b>길게 눌러 끌면</b> 순서가 바뀌어요. 카드 아래 막대를 드래그해 시간을 바꾸고, 장소 사이에 <b>여유 시간</b>을 넣어 쉬어 갈 수 있어요.
+        {/* 일정 요약: 여행 노트의 머리말처럼 */}
+        <div className="mt-4 flex items-stretch rounded-2xl border border-line bg-surface">
+          <div className="flex-1 px-4 py-3">
+            <p className="text-[10px] font-medium tracking-[0.14em] text-stone">출발</p>
+            <p className="font-num mt-0.5 text-[17px] font-semibold">{formatMin(course.startMin)}</p>
+          </div>
+          <div className="my-3 border-l border-dashed border-line-strong" />
+          <div className="flex-1 px-4 py-3">
+            <p className="text-[10px] font-medium tracking-[0.14em] text-stone">마무리</p>
+            <p className="font-num mt-0.5 text-[17px] font-semibold">{formatMin(endMin)}</p>
+          </div>
+          <div className="my-3 border-l border-dashed border-line-strong" />
+          <div className="flex-1 px-4 py-3">
+            <p className="text-[10px] font-medium tracking-[0.14em] text-stone">총 시간</p>
+            <p className="mt-0.5 text-[15px] leading-[25px] font-semibold">{formatDuration(endMin - course.startMin)}</p>
+          </div>
+        </div>
+        <p className="mt-3 text-[11.5px] leading-relaxed text-stone">
+          카드를 <b className="font-semibold text-gray-700">길게 눌러 끌면</b> 순서가 바뀌어요. 카드 아래 막대를 드래그해 시간을 바꾸고, 장소 사이에{" "}
+          <b className="font-semibold text-gray-700">여유 시간</b>을 넣어 쉬어 갈 수 있어요.
         </p>
       </section>
 
       {/* 다녀와서 인증하면 그림 지도 (인증 전에는 안내만) */}
       <RouteArtSection courseId={course.id} className="mt-4 px-4" />
 
-      <ol ref={listRef} className="relative mt-4 flex flex-col px-4">
+      <ol ref={listRef} className="relative mt-6 flex flex-col pr-4 pl-3">
+        {/* 여행 일정표의 세로 점선 */}
+        <span aria-hidden className="pointer-events-none absolute top-6 bottom-10 left-[29px] border-l border-dashed border-[#DDD7CD]" />
         {stops.map((s, i) => {
           const p = s.options[s.selected];
           return (
@@ -283,21 +301,34 @@ function Editor({ course }: { course: MyCourse }) {
                   {legs[i - 1] ? (
                     <MoveBadge leg={legs[i - 1]!} from={stops[i - 1].options[stops[i - 1].selected]} to={p} />
                   ) : (
-                    <div className="flex items-center gap-1.5 py-2 pl-12 text-xs text-gray-400">
-                      <Footprints size={13} /> 이동 약 {TRAVEL_MIN}분
+                    <div className="flex items-center py-2 pl-[46px]">
+                      <span className="flex items-center gap-1.5 rounded-full bg-sand px-3 py-1.5 text-[11px] text-stone">
+                        <Footprints size={12} /> 이동 약 {TRAVEL_MIN}분
+                      </span>
                     </div>
                   )}
                   <GapRow gap={gapOf(stops, i)} onChange={(g) => setGap(i, g)} />
                 </>
               )}
+              <div className="relative pl-[46px]">
+                {/* 일정표 순서 번호 (점선 위 동그라미) */}
+                <span
+                  aria-hidden
+                  className={cn(
+                    "font-ordinal absolute top-4 left-[3px] z-[1] flex h-7 w-7 items-center justify-center rounded-full border text-[13px]",
+                    dragIdx === i ? "border-primary bg-primary text-white" : "border-line-strong bg-background text-foreground",
+                  )}
+                >
+                  {String(i + 1).padStart(2, "0")}
+                </span>
               <div
                 className={cn(
-                  "overflow-hidden rounded-2xl border bg-white transition-[box-shadow,border-color,transform] duration-150",
+                  "relative overflow-hidden rounded-2xl border bg-surface transition-[box-shadow,border-color,transform] duration-150",
                   dragIdx === i
-                    ? "border-primary shadow-2xl"
+                    ? "border-primary shadow-xl"
                     : pressIdx === i
                       ? "scale-[0.98] border-primary/40 shadow-md"
-                      : "border-gray-100 shadow-sm",
+                      : "border-line",
                 )}
               >
               <div
@@ -306,40 +337,42 @@ function Editor({ course }: { course: MyCourse }) {
                 {...bind(i)}
                 onClick={() => !shouldIgnoreClick() && setDetailIdx(i)}
                 onKeyDown={(e) => e.key === "Enter" && setDetailIdx(i)}
-                className="flex gap-3 p-3 select-none [-webkit-touch-callout:none]"
+                className="flex gap-3 p-3.5 pl-2 select-none [-webkit-touch-callout:none]"
               >
                 <span
                   data-drag-handle
                   aria-label="끌어서 순서 바꾸기"
-                  className="-ml-1 flex w-6 cursor-grab touch-none items-center justify-center text-gray-300 active:cursor-grabbing"
+                  className="flex w-5 shrink-0 cursor-grab touch-none items-center justify-center text-line-strong active:cursor-grabbing"
                 >
-                  <GripVertical size={20} />
+                  <GripVertical size={18} />
                 </span>
-                <MockPhoto place={p} className="h-20 w-20 shrink-0 rounded-xl" emojiSize="text-3xl" />
+                <MockPhoto place={p} className="h-[72px] w-[72px] shrink-0 rounded-xl" emojiSize="text-3xl" />
                 <div className="min-w-0 flex-1">
-                  <p className="text-xs font-semibold text-primary tabular-nums">
-                    {formatMin(times[i])} ~ {formatMin(times[i] + s.duration)}
+                  <p className="font-num text-[12px] font-semibold text-primary">
+                    {formatMin(times[i])}
+                    <span className="mx-1 text-line-strong">—</span>
+                    {formatMin(times[i] + s.duration)}
                   </p>
-                  <p className="mt-0.5 truncate text-[15px] font-bold">
+                  <p className="mt-0.5 truncate text-[15px] font-bold tracking-[-0.02em]">
                     {s.fixed ? "📍 " : ""}
                     {p.name}
                   </p>
                   {/* 이 장소를 넣은 이유 (AI, 취향 기준) */}
                   {(p.reason || (p.real && p.summary[1])) && (
-                    <p className="mt-0.5 line-clamp-2 text-xs leading-snug text-gray-600">
+                    <p className="mt-1 line-clamp-2 text-[12px] leading-snug text-gray-600">
                       <Sparkles size={11} className="mr-0.5 inline -translate-y-px text-primary" />
                       {p.reason ?? p.summary[1]}
                     </p>
                   )}
-                  <p className="mt-1 truncate text-[11px] text-gray-400">{p.category}</p>
-                  {p.real && <p className="text-[11px] leading-snug text-gray-500">⏱️ {stayText(p, s.duration, times[i])}</p>}
+                  <p className="mt-1.5 truncate text-[11px] text-stone">{p.category}</p>
+                  {p.real && <p className="text-[11px] leading-snug text-stone">⏱️ {stayText(p, s.duration, times[i])}</p>}
                   <HoursLine place={p} day={course.day} start={times[i]} end={times[i] + s.duration} />
-                  <div className="mt-2 flex items-center gap-1.5" onClick={(e) => e.stopPropagation()}>
-                    {s.fixed && <span className="text-[11px] text-gray-400">📍 필수 장소</span>}
+                  <div className="mt-2.5 flex items-center gap-1.5" onClick={(e) => e.stopPropagation()}>
+                    {s.fixed && <span className="text-[11px] text-stone">📍 필수 장소</span>}
                     {!s.fixed && (
                       <button
                         onClick={() => setSwapIdx(i)}
-                        className="ml-auto flex h-8 items-center gap-1 rounded-lg bg-primary-soft px-2.5 text-xs font-bold text-primary transition active:scale-95"
+                        className="ml-auto flex h-8 items-center gap-1 rounded-full bg-primary-soft px-3 text-xs font-bold text-primary active:scale-95"
                       >
                         <RefreshCw size={12} /> 바꾸기
                       </button>
@@ -349,7 +382,7 @@ function Editor({ course }: { course: MyCourse }) {
                       disabled={stops.length <= 1}
                       aria-label={`${p.name} 삭제`}
                       className={cn(
-                        "flex h-8 items-center gap-1 rounded-lg bg-gray-100 px-2.5 text-xs font-semibold text-gray-500 transition active:scale-95 disabled:opacity-40",
+                        "flex h-8 items-center gap-1 rounded-full border border-line px-3 text-xs font-semibold text-stone active:scale-95 disabled:opacity-40",
                         s.fixed && "ml-auto",
                       )}
                     >
@@ -358,8 +391,14 @@ function Editor({ course }: { course: MyCourse }) {
                   </div>
                 </div>
               </div>
+              {/* 티켓 절취선: 양옆 반달 홈 + 점선 */}
+              <div aria-hidden className="relative">
+                <div className="mx-3 border-t border-dashed border-line-strong" />
+                <span className="absolute top-0 -left-[7px] h-3.5 w-3.5 -translate-y-1/2 rounded-full border border-line bg-background" />
+                <span className="absolute top-0 -right-[7px] h-3.5 w-3.5 -translate-y-1/2 rounded-full border border-line bg-background" />
+              </div>
               {/* 시간 조절: 도착·떠나는 시각을 드래그 (앞에 생긴 틈은 여유 시간) */}
-              <div className="border-t border-gray-100 bg-gray-50/70 px-4 pt-1 pb-2">
+              <div className="px-4 pt-1 pb-2">
                 <StopTimeSlider
                   start={times[i]}
                   end={times[i] + s.duration}
@@ -376,12 +415,13 @@ function Editor({ course }: { course: MyCourse }) {
                 />
               </div>
               </div>
+              </div>
             </li>
           );
         })}
       </ol>
 
-      <div className="fixed bottom-0 left-1/2 z-30 w-full max-w-[430px] -translate-x-1/2 border-t border-gray-100 bg-white px-4 pt-3 pb-[max(12px,env(safe-area-inset-bottom))]">
+      <div className="fixed bottom-0 left-1/2 z-30 w-full max-w-[430px] -translate-x-1/2 border-t border-line bg-background/92 px-4 pt-3 pb-[max(12px,env(safe-area-inset-bottom))] backdrop-blur">
         {course.published && (
           <Link href={`/community/${course.id}`} className="mb-2 block text-center text-xs font-semibold text-primary">
             {course.verified ? "🏅 인증 코스" : "게시 중인 코스"} · 커뮤니티에서 보기
@@ -389,7 +429,7 @@ function Editor({ course }: { course: MyCourse }) {
         )}
         <Link
           href={`/my-courses/${course.id}/publish`}
-          className="flex h-14 w-full items-center justify-center rounded-2xl bg-primary text-[16px] font-bold text-white"
+          className="flex h-14 w-full items-center justify-center rounded-2xl bg-primary text-[16px] font-bold tracking-[-0.02em] text-white active:bg-primary-strong"
         >
           {course.published ? "인증·게시 관리" : "다녀와서 인증하고 게시하기"}
         </Link>
@@ -404,10 +444,10 @@ function Editor({ course }: { course: MyCourse }) {
               &apos;{stops[removeIdx].options[stops[removeIdx].selected].name}&apos; · 뒤 장소들의 시간이 앞당겨져요
             </p>
             <div className="mt-5 flex gap-2">
-              <button onClick={() => setRemoveIdx(null)} className="h-12 flex-1 rounded-xl bg-gray-100 font-semibold text-gray-600">
+              <button onClick={() => setRemoveIdx(null)} className="h-12 flex-1 rounded-2xl bg-sand font-semibold text-gray-600">
                 취소
               </button>
-              <button onClick={() => removeStop(removeIdx)} className="h-12 flex-1 rounded-xl bg-red-500 font-bold text-white">
+              <button onClick={() => removeStop(removeIdx)} className="h-12 flex-1 rounded-2xl bg-primary font-bold text-white active:bg-primary-strong">
                 삭제하기
               </button>
             </div>
@@ -421,11 +461,11 @@ function Editor({ course }: { course: MyCourse }) {
           <div className="px-5 pb-5">
             <MockPhoto place={detailPlace} className="aspect-[16/9] rounded-2xl" emojiSize="text-6xl" />
             <p className="mt-4 text-xs font-semibold text-primary">
-              {formatMin(times[detailIdx])} · {detailPlace.category}
+              <span className="font-num">{formatMin(times[detailIdx])}</span> · {detailPlace.category}
               {detailPlace.bestTime && <span className="ml-1 font-normal text-gray-400">· AI 추천 {detailPlace.bestTime}</span>}
             </p>
             <h3 className="mt-0.5 text-xl font-bold">{detailPlace.name}</h3>
-            <div className="mt-4 rounded-2xl bg-gray-50 p-4">
+            <div className="mt-4 rounded-2xl border border-line bg-paper p-4">
               <p className="mb-2 flex items-center gap-1 text-sm font-bold">
                 <Sparkles size={16} className="text-primary" /> AI 3줄 요약
               </p>
@@ -486,7 +526,7 @@ function Editor({ course }: { course: MyCourse }) {
                 }
                 target="_blank"
                 rel="noreferrer"
-                className="flex h-12 flex-1 items-center justify-center gap-1.5 rounded-xl bg-[#03C75A] font-semibold text-white"
+                className="flex h-12 flex-1 items-center justify-center gap-1.5 rounded-2xl bg-[#03C75A] font-semibold text-white"
               >
                 네이버 지도 보기 <ExternalLink size={15} />
               </a>
@@ -496,7 +536,7 @@ function Editor({ course }: { course: MyCourse }) {
                     setDetailIdx(null);
                     setSwapIdx(detailIdx);
                   }}
-                  className="flex h-12 items-center gap-1 rounded-xl bg-gray-100 px-4 font-semibold"
+                  className="flex h-12 items-center gap-1 rounded-2xl border border-line bg-surface px-4 font-semibold"
                 >
                   <RefreshCw size={16} /> 바꾸기
                 </button>
@@ -523,7 +563,7 @@ function Editor({ course }: { course: MyCourse }) {
                       onClick={() => swapTo(swapIdx, k)}
                       className={cn(
                         "flex w-full gap-3 rounded-2xl border p-3 text-left",
-                        current ? "border-primary bg-primary-soft" : "border-gray-100 active:bg-gray-50",
+                        current ? "border-primary bg-primary-soft" : "border-line bg-surface active:bg-sand",
                       )}
                     >
                       <MockPhoto place={o} className="h-16 w-16 shrink-0 rounded-xl" emojiSize="text-2xl" />
@@ -531,8 +571,8 @@ function Editor({ course }: { course: MyCourse }) {
                         <p className="flex items-center gap-1.5 text-sm font-bold">
                           <span
                             className={cn(
-                              "flex h-5 w-5 items-center justify-center rounded-md text-[11px]",
-                              current ? "bg-primary text-white" : "bg-gray-900 text-white",
+                              "font-ordinal flex h-5 w-5 items-center justify-center rounded-full text-[11px]",
+                              current ? "bg-primary text-white" : "border border-line-strong text-foreground",
                             )}
                           >
                             {LETTERS[k]}
@@ -551,11 +591,11 @@ function Editor({ course }: { course: MyCourse }) {
             </ul>
             {swapStop.altsPending ? (
               altStatus === "error" ? (
-                <div className="mt-3 flex items-center justify-between rounded-2xl bg-gray-50 px-4 py-3 text-xs text-gray-600">
+                <div className="mt-3 flex items-center justify-between rounded-2xl bg-sand px-4 py-3 text-xs text-gray-600">
                   예비안을 불러오지 못했어요
                   <button
                     onClick={() => app.loadAlternatives(course.id)}
-                    className="flex items-center gap-1 rounded-lg bg-primary-soft px-2.5 py-1.5 font-bold text-primary"
+                    className="flex items-center gap-1 rounded-full bg-primary-soft px-3 py-1.5 font-bold text-primary"
                   >
                     <RefreshCw size={12} /> 다시 찾기
                   </button>
@@ -563,7 +603,7 @@ function Editor({ course }: { course: MyCourse }) {
               ) : (
                 <ul className="mt-2.5 flex flex-col gap-2.5" aria-label="예비안을 찾는 중">
                   {[0, 1].map((k) => (
-                    <li key={k} className="flex animate-pulse gap-3 rounded-2xl border border-gray-100 p-3">
+                    <li key={k} className="flex animate-pulse gap-3 rounded-2xl border border-line p-3">
                       <div className="h-16 w-16 shrink-0 rounded-xl bg-gray-100" />
                       <div className="flex flex-1 flex-col justify-center gap-2">
                         <div className="h-3 w-2/3 rounded bg-gray-100" />
@@ -606,22 +646,28 @@ function MoveBadge({ leg, from, to }: { leg: MoveLeg; from: Place; to: Place }) 
   const Icon = MODE_ICON[leg.mode];
   const isTransit = leg.mode === "transit";
   return (
-    <div className="flex gap-2 py-2 pl-3">
-      <span className="flex w-6 shrink-0 justify-center" aria-hidden>
-        <span className="w-px border-l-2 border-dashed border-gray-200" />
+    <div className="relative py-2.5 pl-[46px]">
+      {/* 점선 위의 작은 이동 아이콘 */}
+      <span
+        aria-hidden
+        className="absolute top-1/2 left-[7px] z-[1] flex h-5 w-5 -translate-y-1/2 items-center justify-center rounded-full bg-background text-stone"
+      >
+        <Icon size={12} strokeWidth={2} />
       </span>
-      <div className="min-w-0 flex-1 rounded-xl bg-gray-50 px-3 py-2">
-        <p className="flex items-center gap-1.5 text-xs font-semibold text-gray-800">
-          <Icon size={14} className="shrink-0 text-primary" />
+      <div className="min-w-0 rounded-2xl bg-sand px-3.5 py-2.5">
+        <p className="flex items-center gap-1.5 text-[12px] font-semibold text-gray-700">
+          <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-surface">
+            <Icon size={11} className="text-primary" />
+          </span>
           {moveModeLabel(leg.mode)} {leg.transit ? "" : "약 "}
-          {leg.transit ? leg.transit.totalMinutes : leg.estimatedMoveMinutes}분
-          <span className="font-normal text-gray-400">· {formatDistance(leg.distanceMeters)}</span>
+          <span className="font-num">{leg.transit ? leg.transit.totalMinutes : leg.estimatedMoveMinutes}</span>분
+          <span className="font-normal text-stone">· {formatDistance(leg.distanceMeters)}</span>
           {isTransit && (
             <a
               href={kakaoRouteUrl(from, to, "traffic")}
               target="_blank"
               rel="noreferrer"
-              className="ml-auto flex shrink-0 items-center gap-0.5 font-medium text-gray-400 underline"
+              className="ml-auto flex shrink-0 items-center gap-0.5 font-medium text-stone underline underline-offset-2"
             >
               길찾기 <ExternalLink size={11} />
             </a>
@@ -658,7 +704,7 @@ function TransitStepLine({ step }: { step: TransitStep }) {
       <span
         className={cn(
           "flex shrink-0 items-center gap-0.5 rounded-md px-1.5 py-0.5 text-[10px] font-bold text-white",
-          step.kind === "subway" ? "bg-primary" : "bg-emerald-600",
+          step.kind === "subway" ? "bg-primary" : "bg-sage-ink",
         )}
       >
         <Icon size={10} /> {step.line}
@@ -679,10 +725,10 @@ function TransitStepLine({ step }: { step: TransitStep }) {
 function GapRow({ gap, onChange }: { gap: number; onChange: (g: number) => void }) {
   if (!gap) {
     return (
-      <div className="flex py-0.5 pl-11">
+      <div className="flex pb-2 pl-[42px]">
         <button
           onClick={() => onChange(GAP_STEP)}
-          className="flex items-center gap-1 rounded-full px-2 py-1 text-[11px] font-semibold text-gray-400 active:bg-gray-100"
+          className="flex items-center gap-1 rounded-full px-2 py-1 text-[11px] font-semibold text-stone/80 active:bg-sand"
         >
           <Plus size={12} /> 여유 시간 넣기
         </button>
@@ -690,31 +736,28 @@ function GapRow({ gap, onChange }: { gap: number; onChange: (g: number) => void 
     );
   }
   return (
-    <div className="flex gap-2 pb-2 pl-3">
-      <span className="flex w-6 shrink-0 justify-center" aria-hidden>
-        <span className="w-px border-l-2 border-dashed border-gray-200" />
-      </span>
-      <div className="flex min-w-0 flex-1 items-center gap-2 rounded-xl border border-dashed border-primary/40 bg-primary-soft/40 px-3 py-2">
+    <div className="pb-2.5 pl-[46px]">
+      <div className="flex min-w-0 items-center gap-2 rounded-2xl border border-dashed border-[#cfdcc9] bg-sage px-3.5 py-2.5">
         <span className="text-base">☕</span>
         <span className="min-w-0 flex-1 text-xs">
-          <b className="text-primary">여유 시간 {formatDuration(gap)}</b>
-          <span className="block text-[11px] text-gray-500">쉬어 가거나 자유롭게 둘러보는 시간이에요</span>
+          <b className="text-sage-ink">여유 시간 {formatDuration(gap)}</b>
+          <span className="block text-[11px] text-stone">쉬어 가거나 자유롭게 둘러보는 시간이에요</span>
         </span>
         <button
           onClick={() => onChange(gap - GAP_STEP)}
           aria-label="여유 시간 30분 줄이기"
-          className="flex h-7 w-7 items-center justify-center rounded-lg bg-white text-gray-600 shadow-sm active:scale-95"
+          className="flex h-7 w-7 items-center justify-center rounded-full border border-line bg-surface text-gray-600 active:scale-95"
         >
           <Minus size={13} />
         </button>
         <button
           onClick={() => onChange(gap + GAP_STEP)}
           aria-label="여유 시간 30분 늘리기"
-          className="flex h-7 w-7 items-center justify-center rounded-lg bg-white text-gray-600 shadow-sm active:scale-95"
+          className="flex h-7 w-7 items-center justify-center rounded-full border border-line bg-surface text-gray-600 active:scale-95"
         >
           <Plus size={13} />
         </button>
-        <button onClick={() => onChange(0)} aria-label="여유 시간 없애기" className="flex h-7 w-7 items-center justify-center text-gray-400">
+        <button onClick={() => onChange(0)} aria-label="여유 시간 없애기" className="flex h-7 w-7 items-center justify-center text-stone">
           <X size={14} />
         </button>
       </div>

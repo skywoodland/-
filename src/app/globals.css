@@ -1,15 +1,25 @@
 @import "tailwindcss";
 
 /*
- * 포인트 컬러: 딥 코발트 블루 #2563EB (2026-12-01 확정).
- * 컴포넌트에서는 반드시 `primary` 토큰(bg-primary, text-primary, bg-primary-soft …)만 사용하세요.
+ * 맘대로 디자인 토큰 — '꾸안꾸' 따뜻한 에디토리얼 · 아날로그 여행 노트 (2026-12-02 확정)
+ * 색은 여기 :root 에서만 바꿉니다. 컴포넌트에서는 토큰 클래스(bg-primary, bg-paper, border-line, text-stone …)만 쓰세요.
  */
 :root {
-  --primary: #2563eb;
-  --primary-strong: #1d4ed8;
-  --primary-soft: #eff4ff;
-  --background: #ffffff;
-  --foreground: #191f28;
+  /* 브랜드 포인트: 따뜻한 테라코타 코랄 */
+  --primary: #e85d3f;
+  --primary-strong: #d14d31;
+  --primary-soft: #fcefea;
+
+  /* 종이·잉크 */
+  --background: #faf8f5; /* 페이지 배경: 종이 크림 */
+  --surface: #ffffff; /* 카드·시트 */
+  --foreground: #1e1d1b; /* 메인 텍스트: 딥 차콜 */
+  --stone: #78736a; /* 서브 텍스트: 웜 스톤 */
+  --line: #eae6df; /* 카드 테두리 */
+  --line-strong: #ddd7cd; /* 점선·구분선 */
+  --sand: #f2efe9; /* 서브 태그·배지 배경 */
+  --sage: #edf2ec; /* 소프트 세이지 */
+  --sage-ink: #56704f; /* 세이지 위 글자 */
 }
 
 @theme inline {
@@ -17,17 +27,118 @@
   --color-primary-strong: var(--primary-strong);
   --color-primary-soft: var(--primary-soft);
   --color-background: var(--background);
+  --color-paper: var(--background);
+  --color-surface: var(--surface);
   --color-foreground: var(--foreground);
+  --color-ink: var(--foreground);
+  --color-stone: var(--stone);
+  --color-line: var(--line);
+  --color-line-strong: var(--line-strong);
+  --color-sand: var(--sand);
+  --color-sage: var(--sage);
+  --color-sage-ink: var(--sage-ink);
+
   --font-sans: "Pretendard Variable", Pretendard, -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo",
     "Noto Sans KR", "Malgun Gothic", sans-serif;
+  /* 시간·숫자용 모노: 숫자·콜론만 모노(Mdr Num), 한글('오전' 등)은 Pretendard 그대로 */
+  --font-mono: "Mdr Num", "Pretendard Variable", Pretendard, -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo",
+    "Noto Sans KR", "Malgun Gothic", sans-serif;
+  /* 순서 번호(01, 02)용 감성 세리프 */
+  --font-serif: "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, "Times New Roman", serif;
 }
 
-html,
-body {
-  background: #f2f4f6;
-  color: var(--foreground);
-  -webkit-tap-highlight-color: transparent;
-  word-break: keep-all;
+/*
+ * 회색 계열을 따뜻한 웜그레이로 바꿉니다.
+ * 기존 화면의 text-gray-500 · bg-gray-100 · border-gray-200 등이 모두 종이·스톤 톤으로 맞춰져요.
+ */
+@theme {
+  --color-gray-50: #f7f5f1;
+  --color-gray-100: #f2efe9;
+  --color-gray-200: #eae6df;
+  --color-gray-300: #ddd7cd;
+  --color-gray-400: #a8a297;
+  --color-gray-500: #78736a;
+  --color-gray-600: #5e5a53;
+  --color-gray-700: #45423d;
+  --color-gray-800: #2f2d2a;
+  --color-gray-900: #1e1d1b;
+
+  /* 그림자는 아주 옅게: 테두리가 주인공 */
+  --shadow-sm: 0 1px 2px rgba(30, 29, 27, 0.04);
+  --shadow: 0 1px 3px rgba(30, 29, 27, 0.06);
+  --shadow-md: 0 4px 12px rgba(30, 29, 27, 0.06);
+  --shadow-lg: 0 8px 24px rgba(30, 29, 27, 0.08);
+  --shadow-xl: 0 12px 32px rgba(30, 29, 27, 0.08);
+  --shadow-2xl: 0 20px 48px rgba(30, 29, 27, 0.12);
+}
+
+/* 숫자·콜론·마침표·물결만 기기의 모노 폰트로 (없으면 Pretendard 탭 숫자) */
+@font-face {
+  font-family: "Mdr Num";
+  src: local("SFMono-Regular"), local("SF Mono"), local("Menlo-Regular"), local("Consolas"), local("JetBrainsMono-Regular"),
+    local("RobotoMono-Regular"), local("DejaVu Sans Mono");
+  unicode-range: U+0030-0039, U+003A, U+002E, U+002F, U+007E;
+}
+
+@layer base {
+  html,
+  body {
+    background: #f1ede6;
+    color: var(--foreground);
+    -webkit-tap-highlight-color: transparent;
+    word-break: keep-all;
+  }
+
+  /* 제목은 자간을 살짝 좁혀 단단하게 */
+  h1,
+  h2,
+  h3 {
+    letter-spacing: -0.03em;
+  }
+
+  /* 기본 브라우저 스크롤바 숨기기 (스크롤은 그대로) */
+  * {
+    scrollbar-width: none;
+  }
+  *::-webkit-scrollbar {
+    display: none;
+  }
+
+  /* 누르면 살짝 들어가는 촉감. 유틸리티(active:scale-*)가 있으면 그쪽이 우선이에요 */
+  button,
+  a[href] {
+    transition-property: scale, background-color, border-color, color, opacity;
+    transition-duration: 150ms;
+    transition-timing-function: ease-out;
+  }
+  button:not(:disabled):active,
+  a[href]:active {
+    scale: 0.98;
+  }
+}
+
+/* ---------- 공통 유틸리티 ---------- */
+
+/** 시간(12:00~13:30)·숫자: 모노 + 탭 숫자 */
+@utility font-num {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.02em;
+}
+
+/** 순서 번호(01, 02): 세리프 이탤릭 */
+@utility font-ordinal {
+  font-family: var(--font-serif);
+  font-style: italic;
+  font-variant-numeric: lining-nums tabular-nums;
+  letter-spacing: -0.02em;
+}
+
+/** 흰 카드: 그림자 대신 얇은 웜그레이 테두리 */
+@utility card {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 1rem;
 }
 
 .no-scrollbar::-webkit-scrollbar {
@@ -74,7 +185,7 @@ body {
   }
 }
 .animate-slide-up {
-  animation: slide-up 0.25s ease-out;
+  animation: slide-up 0.28s cubic-bezier(0.22, 1, 0.36, 1);
 }
 .animate-fade-in {
   animation: fade-in 0.2s ease-out;
@@ -84,6 +195,57 @@ body {
 }
 .animate-pop-in {
   animation: pop-in 0.18s ease-out;
+}
+
+/* 스와이프 카드 첫 등장: 좌우로 살짝 흔들어 '밀 수 있다'는 힌트 */
+@keyframes swipe-hint {
+  0%,
+  100% {
+    transform: translateX(0) rotate(0deg);
+  }
+  18% {
+    transform: translateX(-22px) rotate(-2.4deg);
+  }
+  36% {
+    transform: translateX(0) rotate(0deg);
+  }
+  54% {
+    transform: translateX(18px) rotate(2deg);
+  }
+  72% {
+    transform: translateX(0) rotate(0deg);
+  }
+}
+.animate-swipe-hint {
+  transform-origin: 50% 110%;
+  animation: swipe-hint 1.5s cubic-bezier(0.45, 0, 0.25, 1) 0.6s 2 both;
+}
+/* 안내 문구 화살표가 은은하게 바깥으로 */
+@keyframes nudge-left {
+  0%,
+  100% {
+    transform: translateX(0);
+  }
+  50% {
+    transform: translateX(-3px);
+  }
+}
+@keyframes nudge-right {
+  0%,
+  100% {
+    transform: translateX(0);
+  }
+  50% {
+    transform: translateX(3px);
+  }
+}
+.animate-nudge-left {
+  display: inline-block;
+  animation: nudge-left 1.4s ease-in-out infinite;
+}
+.animate-nudge-right {
+  display: inline-block;
+  animation: nudge-right 1.4s ease-in-out infinite;
 }
 
 /* AI 아바타 만드는 중 */
@@ -102,11 +264,24 @@ body {
   }
 }
 .animate-avatar-ring {
-  background: conic-gradient(from 0deg, var(--primary), #a5b4fc, #fbcfe8, #fde68a, var(--primary));
+  background: conic-gradient(from 0deg, var(--primary), var(--line-strong), var(--sage), var(--primary));
   animation: avatar-spin 1.6s linear infinite;
 }
 .animate-avatar-float {
   animation: avatar-float 1.4s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-swipe-hint,
+  .animate-nudge-left,
+  .animate-nudge-right {
+    animation: none;
+  }
+}
+
+/* 카카오맵: 지도 타일만 크림·베이지 톤으로 (핀·동선은 그대로 또렷하게) */
+.mdr-map img {
+  filter: saturate(0.4) sepia(0.22) brightness(1.04) contrast(0.94);
 }
 
 /* 카카오맵 번호 핀 (CustomOverlay) */
@@ -119,28 +294,32 @@ body {
 }
 .mdr-pin-label {
   max-width: 88px;
-  margin-bottom: 2px;
+  margin-bottom: 3px;
   overflow: hidden;
-  border-radius: 6px;
-  background: rgba(255, 255, 255, 0.95);
-  padding: 2px 6px;
+  border: 1px solid var(--line);
+  border-radius: 9999px;
+  background: rgba(255, 255, 255, 0.96);
+  padding: 2px 7px;
+  color: var(--foreground);
   font-size: 10px;
   font-weight: 600;
+  letter-spacing: -0.02em;
   white-space: nowrap;
   text-overflow: ellipsis;
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.15);
 }
 .mdr-pin-num {
   display: flex;
-  height: 28px;
-  width: 28px;
+  height: 24px;
+  width: 24px;
   align-items: center;
   justify-content: center;
   border-radius: 9999px;
   border: 2px solid #fff;
   background: var(--primary);
   color: #fff;
-  font-size: 12px;
-  font-weight: 800;
-  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.25);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  box-shadow: 0 2px 6px rgba(30, 29, 27, 0.18);
 }

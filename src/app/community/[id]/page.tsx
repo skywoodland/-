@@ -246,7 +246,7 @@ export default function CourseDetailPage() {
       </section>
 
       {/* 하단 고정 바 */}
-      <div className="fixed bottom-0 left-1/2 z-30 flex w-full max-w-[430px] -translate-x-1/2 items-center gap-2 border-t border-gray-100 bg-white px-4 pt-2.5 pb-[max(10px,env(safe-area-inset-bottom))]">
+      <div className="fixed bottom-0 left-1/2 z-30 flex w-full max-w-[430px] -translate-x-1/2 items-center gap-2 border-t border-line bg-background/92 backdrop-blur px-4 pt-2.5 pb-[max(10px,env(safe-area-inset-bottom))]">
         <button
           onClick={(e) => {
             e.stopPropagation();
@@ -277,7 +277,7 @@ export default function CourseDetailPage() {
             saveToMine();
           }}
           disabled={busy || !course.published}
-          className="h-12 flex-1 rounded-xl bg-primary text-[15px] font-bold text-white active:bg-primary-strong disabled:opacity-50"
+          className="h-12 flex-1 rounded-2xl bg-primary text-[15px] font-bold text-white active:bg-primary-strong disabled:opacity-50"
         >
           내 코스로 담기
         </button>
@@ -303,7 +303,7 @@ export default function CourseDetailPage() {
         </ul>
         {course.published && (
           <form
-            className="sticky bottom-0 flex gap-2 border-t border-gray-100 bg-white px-4 py-3"
+            className="sticky bottom-0 flex gap-2 border-t border-line bg-background/92 backdrop-blur px-4 py-3"
             onSubmit={(e) => {
               e.preventDefault();
               submitComment();

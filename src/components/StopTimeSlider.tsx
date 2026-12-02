@@ -126,7 +126,7 @@ export function StopTimeSlider({
           );
         })}
       </div>
-      <div className="flex justify-between text-[10px] text-gray-400 tabular-nums">
+      <div className="font-num flex justify-between text-[10px] text-gray-400">
         <span>{formatMin(lo)}</span>
         <span>
           머무는 시간 {formatDuration(end - start)}

@@ -60,7 +60,7 @@ export function NicknameInput({
           onChange={(e) => onChange(e.target.value)}
           placeholder="닉네임"
           className={cn(
-            "h-12 w-full rounded-xl bg-gray-100 pr-10 pl-4 text-[15px] outline-none focus:ring-2",
+            "h-12 w-full rounded-2xl border border-line bg-surface pr-10 pl-4 text-[15px] outline-none focus:ring-2",
             check.state === "bad" ? "ring-2 ring-red-400" : "focus:ring-primary",
           )}
         />

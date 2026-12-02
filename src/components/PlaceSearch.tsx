@@ -125,7 +125,7 @@ export function PlaceSearch({
             }}
             maxLength={40}
             placeholder={disabled ? "최대 3곳까지 고를 수 있어요" : region.trim() ? `${region.trim()} 근처 장소 검색` : "장소 이름 검색"}
-            className="h-12 w-full rounded-xl bg-gray-100 pr-4 pl-10 text-[15px] outline-none focus:ring-2 focus:ring-primary disabled:text-gray-400"
+            className="h-12 w-full rounded-2xl border border-line bg-surface pr-4 pl-10 text-[15px] outline-none focus:ring-2 focus:ring-primary disabled:text-gray-400"
           />
           {loading && <Loader2 size={16} className="absolute top-1/2 right-3.5 -translate-y-1/2 animate-spin text-gray-400" />}
         </div>
@@ -133,7 +133,7 @@ export function PlaceSearch({
           onClick={() => pick(query)}
           disabled={disabled}
           aria-label="입력한 이름 그대로 추가"
-          className="flex h-12 w-12 items-center justify-center rounded-xl bg-gray-900 text-white disabled:bg-gray-200"
+          className="flex h-12 w-12 items-center justify-center rounded-2xl bg-gray-900 text-white disabled:bg-gray-200"
         >
           <Plus size={20} />
         </button>

@@ -128,7 +128,7 @@ export function ProfileWizard({ profileId, onboarding = false }: { profileId?: s
   if (!app.loggedIn) {
     return (
       <Centered emoji="🔒" title="로그인하고 취향 프로필을 만들어 보세요">
-        <button onClick={() => app.requireLogin(() => {})} className="mt-6 h-12 w-full rounded-xl bg-primary font-bold text-white">
+        <button onClick={() => app.requireLogin(() => {})} className="mt-6 h-12 w-full rounded-2xl bg-primary font-bold text-white active:bg-primary-strong">
           로그인 / 회원가입
         </button>
       </Centered>
@@ -137,7 +137,7 @@ export function ProfileWizard({ profileId, onboarding = false }: { profileId?: s
   if (editing && !profile) {
     return (
       <Centered emoji="🤔" title="프로필을 찾을 수 없어요">
-        <button onClick={() => router.replace("/my-courses")} className="mt-6 h-12 w-full rounded-xl bg-gray-100 font-bold text-gray-700">
+        <button onClick={() => router.replace("/my-courses")} className="mt-6 h-12 w-full rounded-2xl bg-sand font-bold text-gray-700">
           내 코스로 돌아가기
         </button>
       </Centered>
@@ -269,9 +269,9 @@ function Wizard({ profile, onboarding }: { profile: TasteProfile | null; onboard
   const tabStep = d.step === "mid" ? 2 : d.step;
 
   return (
-    <div className="flex min-h-dvh flex-col overflow-x-clip bg-white">
+    <div className="flex min-h-dvh flex-col overflow-x-clip bg-background">
       {/* 헤더 */}
-      <header className="sticky top-0 z-20 bg-white/95 backdrop-blur">
+      <header className="sticky top-0 z-20 bg-background/92 backdrop-blur">
         <div className="flex h-14 items-center px-2">
           {!(onboarding && d.step === 1 && !history.length) ? (
             <button aria-label="뒤로" onClick={back} className="flex h-10 w-10 items-center justify-center rounded-full active:bg-gray-100">
@@ -301,9 +301,9 @@ function Wizard({ profile, onboarding }: { profile: TasteProfile | null; onboard
                 className="flex flex-1 flex-col items-stretch gap-1.5 text-left disabled:cursor-default"
                 aria-current={active ? "step" : undefined}
               >
-                <span className={cn("h-1 rounded-full", active || done ? "bg-primary" : "bg-gray-100")} />
-                <span className={cn("text-[11px] font-semibold", active ? "text-primary" : "text-gray-400")}>
-                  {i + 1}. {t.label}
+                <span className={cn("h-1 rounded-full", active || done ? "bg-primary" : "bg-line")} />
+                <span className={cn("text-[11px] font-semibold tracking-[-0.02em]", active ? "text-primary" : "text-stone/70")}>
+                  <span className="font-num">{String(i + 1).padStart(2, "0")}</span> {t.label}
                 </span>
               </button>
             );
@@ -413,12 +413,12 @@ function Wizard({ profile, onboarding }: { profile: TasteProfile | null; onboard
 
       {/* 하단 버튼 */}
       {(d.step === 1 || d.step === 3 || d.step === 4) && (
-        <div className="fixed bottom-0 left-1/2 z-30 w-full max-w-[430px] -translate-x-1/2 border-t border-gray-100 bg-white px-5 pt-3 pb-[max(14px,env(safe-area-inset-bottom))]">
+        <div className="fixed bottom-0 left-1/2 z-30 w-full max-w-[430px] -translate-x-1/2 border-t border-line bg-background/92 px-5 pt-3 pb-[max(14px,env(safe-area-inset-bottom))] backdrop-blur">
           {d.step === 1 && (
             <button
               disabled={!step1Ready}
               onClick={() => go(swipesDone ? "mid" : 2)}
-              className="h-14 w-full rounded-2xl bg-primary text-[16px] font-bold text-white disabled:bg-gray-200 disabled:text-gray-400"
+              className="h-14 w-full rounded-2xl bg-primary text-[16px] font-bold tracking-[-0.02em] text-white active:bg-primary-strong disabled:bg-line disabled:text-stone"
             >
               {step1Ready
                 ? "다음"
@@ -430,7 +430,7 @@ function Wizard({ profile, onboarding }: { profile: TasteProfile | null; onboard
             </button>
           )}
           {d.step === 3 && (
-            <button onClick={() => go(4)} className="h-14 w-full rounded-2xl bg-primary text-[16px] font-bold text-white">
+            <button onClick={() => go(4)} className="h-14 w-full rounded-2xl bg-primary text-[16px] font-bold tracking-[-0.02em] text-white active:bg-primary-strong">
               다음
             </button>
           )}
@@ -438,7 +438,7 @@ function Wizard({ profile, onboarding }: { profile: TasteProfile | null; onboard
             <button
               disabled={!nameOk || busy}
               onClick={save}
-              className="h-14 w-full rounded-2xl bg-primary text-[16px] font-bold text-white disabled:bg-gray-200 disabled:text-gray-400"
+              className="h-14 w-full rounded-2xl bg-primary text-[16px] font-bold tracking-[-0.02em] text-white active:bg-primary-strong disabled:bg-line disabled:text-stone"
             >
               {busy ? "저장하는 중…" : editing ? "저장하기" : onboarding ? "맘대로 시작하기" : "프로필 만들기"}
             </button>
@@ -450,10 +450,10 @@ function Wizard({ profile, onboarding }: { profile: TasteProfile | null; onboard
         <p className="text-center text-lg font-bold">이 프로필을 삭제할까요?</p>
         <p className="mt-2 text-center text-sm text-gray-500">이 프로필로 만든 코스는 그대로 남아요.</p>
         <div className="mt-5 flex gap-2">
-          <button onClick={() => setConfirmDelete(false)} className="h-12 flex-1 rounded-xl bg-gray-100 font-semibold text-gray-600">
+          <button onClick={() => setConfirmDelete(false)} className="h-12 flex-1 rounded-2xl bg-sand font-semibold text-gray-600">
             취소
           </button>
-          <button disabled={busy} onClick={remove} className="h-12 flex-1 rounded-xl bg-red-500 font-bold text-white disabled:opacity-50">
+          <button disabled={busy} onClick={remove} className="h-12 flex-1 rounded-2xl bg-primary font-bold text-white active:bg-primary-strong disabled:opacity-50">
             삭제
           </button>
         </div>
@@ -465,8 +465,8 @@ function Wizard({ profile, onboarding }: { profile: TasteProfile | null; onboard
 function StepTitle({ title, sub }: { title: string; sub?: string }) {
   return (
     <div>
-      <h2 className="text-[22px] leading-snug font-extrabold">{title}</h2>
-      {sub && <p className="mt-1.5 text-sm text-gray-500">{sub}</p>}
+      <h2 className="text-[23px] leading-snug font-extrabold tracking-[-0.03em]">{title}</h2>
+      {sub && <p className="mt-1.5 text-sm text-stone">{sub}</p>}
     </div>
   );
 }
@@ -480,7 +480,7 @@ function SubChip({ on, onClick, children }: { on: boolean; onClick: () => void; 
       aria-pressed={on}
       className={cn(
         "rounded-full border px-4 py-2 text-sm font-semibold transition active:scale-[0.97]",
-        on ? "border-primary bg-primary text-white" : "border-gray-200 bg-white text-gray-700",
+        on ? "border-primary bg-primary text-white" : "border-line bg-surface text-gray-700",
       )}
     >
       {children}
@@ -561,7 +561,7 @@ function CompanionStep({
               maxLength={20}
               onChange={(e) => onNote(e.target.value)}
               placeholder="예: 회사 동료, 소개팅, 동호회"
-              className="h-11 w-full rounded-xl bg-white px-4 text-[15px] ring-1 ring-gray-200 outline-none focus:ring-2 focus:ring-primary"
+              className="h-11 w-full rounded-2xl bg-surface px-4 text-[15px] ring-1 ring-line outline-none focus:ring-2 focus:ring-primary"
             />
           </label>
         );
@@ -580,7 +580,7 @@ function CompanionStep({
           return (
             <div
               key={c.id}
-              className={cn("overflow-hidden rounded-2xl border-2 transition-colors", on ? "border-primary bg-primary-soft" : "border-gray-100 bg-gray-50")}
+              className={cn("overflow-hidden rounded-2xl border-2 transition-colors", on ? "border-primary bg-primary-soft" : "border-line bg-surface")}
             >
               <button onClick={() => onPick(c.id)} aria-pressed={on} aria-expanded={panel ? on : undefined} className="flex w-full items-center gap-4 p-4 text-left">
                 <span className="text-4xl">{c.emoji}</span>
@@ -621,7 +621,7 @@ function CompanionStep({
                 onClick={() => onAge(on ? undefined : o.id)}
                 aria-pressed={on}
                 className={cn(
-                  "flex flex-col items-center gap-1 rounded-xl border px-1 py-3 text-center text-xs font-semibold break-keep transition active:scale-[0.97]",
+                  "flex flex-col items-center gap-1 rounded-2xl border px-1 py-3 text-center text-xs font-semibold break-keep transition active:scale-[0.98]",
                   o.id === "mixed" && "col-span-2",
                   on ? "border-primary bg-primary-soft text-primary" : "border-gray-200 text-gray-700",
                 )}
@@ -643,12 +643,12 @@ function MidStep({ taste, onMore, onSkip, onRedo }: { taste: TasteDetail; onMore
   return (
     <div className="flex flex-1 flex-col items-center pt-6 text-center">
       <span className="animate-pop-in text-6xl">🎉</span>
-      <h2 className="mt-5 text-[22px] leading-snug font-extrabold">
+      <h2 className="mt-5 text-[23px] leading-snug font-extrabold tracking-[-0.03em]">
         기본 취향 파악 완료!
         <br />더 꼼꼼하게 골라볼까요?
       </h2>
       <p className="mt-2 text-sm text-gray-500">음식·취미·이동 수단까지 알려 주면 코스가 훨씬 정확해져요</p>
-      <ul className="mt-6 w-full space-y-2 rounded-2xl bg-gray-50 p-4 text-left">
+      <ul className="mt-6 w-full space-y-2 rounded-2xl border border-line bg-surface p-4 text-left">
         {SWIPE_CARDS.map((c) => {
           const a = taste.swipes[c.key];
           const side = a === "A" ? c.a : a === "B" ? c.b : null;
@@ -748,7 +748,7 @@ function SingleChoice<T extends string>({
             onClick={() => onChange(on ? undefined : o.id)}
             aria-pressed={on}
             className={cn(
-              "flex flex-col items-center gap-1 rounded-xl border px-1 py-3 text-center text-xs font-semibold break-keep transition active:scale-[0.97]",
+              "flex flex-col items-center gap-1 rounded-2xl border px-1 py-3 text-center text-xs font-semibold break-keep transition active:scale-[0.98]",
               on ? "border-primary bg-primary-soft text-primary" : "border-gray-200 text-gray-700",
             )}
           >
@@ -906,12 +906,12 @@ function IdentityStep({
           value={d.name}
           onChange={(e) => patch({ name: e.target.value })}
           placeholder={placeholder}
-          className="h-12 w-full rounded-xl bg-gray-100 px-4 text-[15px] outline-none focus:ring-2 focus:ring-primary"
+          className="h-12 w-full rounded-2xl border border-line bg-surface px-4 text-[15px] outline-none focus:ring-2 focus:ring-primary"
         />
       </label>
 
       <p className="mt-6 mb-2 text-sm font-semibold">프로필 사진</p>
-      <div className="grid grid-cols-3 gap-1 rounded-xl bg-gray-100 p-1" role="tablist">
+      <div className="grid grid-cols-3 gap-1 rounded-full bg-sand p-1" role="tablist">
         {TABS.map((t) => (
           <button
             key={t.id}
@@ -923,7 +923,7 @@ function IdentityStep({
               if (t.id === "photo" && d.photoUrl) patch({ avatarKind: "photo" });
               if (t.id === "ai" && d.aiSelected) patch({ avatarKind: "ai" });
             }}
-            className={cn("h-10 rounded-lg text-sm font-semibold", tab === t.id ? "bg-white text-foreground shadow-sm" : "text-gray-500")}
+            className={cn("h-10 rounded-full text-sm font-semibold", tab === t.id ? "bg-surface text-foreground shadow-sm" : "text-stone")}
           >
             {t.label}
           </button>
@@ -1000,7 +1000,7 @@ function PhotoTab({ draft: d, patch, toast }: { draft: Draft; patch: (p: Partial
         <input ref={input} type="file" accept="image/*" className="hidden" disabled={busy} onChange={(e) => onFile(e.target.files?.[0])} />
       </label>
       {d.photoUrl && (
-        <div className="mt-3 flex items-center gap-3 rounded-xl bg-gray-50 p-3">
+        <div className="mt-3 flex items-center gap-3 rounded-2xl border border-line bg-surface p-3">
           <ProfileAvatar emoji="" url={d.photoUrl} className="h-12 w-12" />
           <p className="flex-1 text-xs text-gray-500">
             {d.avatarKind === "photo" ? "이 사진을 프로필로 써요" : "올린 사진"}
@@ -1090,7 +1090,7 @@ function AiTab({ draft: d, patch, toast }: { draft: Draft; patch: (p: Partial<Dr
   }
 
   return (
-    <div className="rounded-2xl bg-gradient-to-b from-primary-soft to-white p-4">
+    <div className="rounded-2xl border border-line bg-surface p-4">
       {loading ? (
         <div className="flex flex-col items-center py-4" role="status" aria-live="polite">
           <div className="relative h-28 w-28">
@@ -1109,7 +1109,7 @@ function AiTab({ draft: d, patch, toast }: { draft: Draft; patch: (p: Partial<Dr
           {keywords.length > 0 && (
             <div className="mt-3 flex flex-wrap gap-1.5">
               {keywords.map((k) => (
-                <span key={k.label} className="rounded-full bg-white px-2.5 py-1 text-xs font-medium shadow-sm">
+                <span key={k.label} className="rounded-full bg-sand px-2.5 py-1 text-xs font-medium">
                   {k.emoji} {k.label}
                 </span>
               ))}
@@ -1142,7 +1142,7 @@ function AiTab({ draft: d, patch, toast }: { draft: Draft; patch: (p: Partial<Dr
               <button
                 onClick={generate}
                 disabled={left <= 0}
-                className="mt-4 flex h-12 w-full items-center justify-center gap-1.5 rounded-xl bg-primary font-bold text-white disabled:bg-gray-200 disabled:text-gray-400"
+                className="mt-4 flex h-12 w-full items-center justify-center gap-1.5 rounded-2xl bg-primary font-bold text-white active:bg-primary-strong disabled:bg-line disabled:text-stone"
               >
                 <Sparkles size={18} />
                 {left <= 0 ? "이 프로필은 다 만들었어요" : d.aiResults.length ? "다른 동물로 다시 만들기" : "AI 동물 크루 아바타 만들기"}
@@ -1152,7 +1152,7 @@ function AiTab({ draft: d, patch, toast }: { draft: Draft; patch: (p: Partial<Dr
               </p>
             </>
           ) : (
-            <p className="mt-4 rounded-xl bg-white px-3 py-3 text-center text-xs leading-relaxed text-gray-500">
+            <p className="mt-4 rounded-2xl bg-sand px-3 py-3 text-center text-xs leading-relaxed text-stone">
               AI 아바타는 아직 준비 중이에요.
               {status.reason && <span className="mt-1 block text-gray-400">{status.reason}</span>}
             </p>
