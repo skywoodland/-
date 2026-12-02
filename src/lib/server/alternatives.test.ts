@@ -103,6 +103,8 @@ describe("놀거리·카페 테마 표시", () => {
     expect(placeTheme({ name: "서울숲", categoryName: "여행 > 공원 > 도시근린공원" }, "ACTIVITY")).toBe("공원·산책");
     expect(placeTheme({ name: "메이드파니", categoryName: "가정,생활 > 인테리어장식판매" }, "ACTIVITY")).toBe("소품샵");
     expect(placeTheme({ name: "무언가", categoryName: "여행" }, "ACTIVITY")).toBe("가볼 만한 곳");
+    expect(placeTheme({ name: "빈티지애플스", categoryName: "가정,생활 > 중고판매" }, "ACTIVITY")).toBe("빈티지·패션");
+    expect(placeTheme({ name: "어떤가게", categoryName: "가정,생활 > 중고판매" }, "ACTIVITY")).toBe("구경할 가게");
     expect(placeTheme({ name: "빵굽는집", categoryName: "음식점 > 간식 > 제과,베이커리" }, "CAFE")).toBe("베이커리");
     expect(placeTheme({ name: "어떤카페", categoryName: "음식점 > 카페" }, "CAFE")).toBe("카페");
   });

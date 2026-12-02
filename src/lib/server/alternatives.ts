@@ -59,6 +59,7 @@ const ACTIVITY_THEMES: [string, RegExp][] = [
   ["공방·체험", /공방|체험|클래스|공예|도자기|향수|캔들|원데이/],
   ["서점", /서점|책방|북스|도서/],
   ["팝업·편집숍", /팝업|편집숍|쇼룸|플래그십|스토어/],
+  ["빈티지·패션", /빈티지|구제|의류|패션|옷가게|신발|모자|안경|액세서리|주얼리/],
   ["소품샵", /소품|인테리어|장식|문구|잡화|생활용품|팬시|디자인|기념품|선물/],
   ["영화관", /영화|시네마|CGV|메가박스|롯데시네마/],
   ["공연", /공연|극장|씨어터|시어터|뮤지컬|연극|콘서트/],
@@ -93,6 +94,7 @@ export function placeTheme(k: { name: string; categoryName: string }, slot?: str
   for (const [theme, re] of rules) if (re.test(text)) return theme;
   const short = categoryLabel(shortCategory(k.categoryName, k.name));
   if (slot === "CAFE") return "카페";
+  if (short === "상점") return "구경할 가게";
   return VAGUE.test(short) ? "가볼 만한 곳" : short;
 }
 
