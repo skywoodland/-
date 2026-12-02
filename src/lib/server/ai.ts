@@ -7,6 +7,7 @@ import type { KakaoPlace } from "./kakao";
 import { CourseGenError } from "./errors";
 import { activityKind, tastePromptLines } from "./tasteRules";
 import { STAY_RANGES, blueprintText, type Blueprint } from "./blueprint";
+import type { NoteHint } from "./mixNote";
 import { haversineMeters, moveModeLabel, type MoveContext } from "@/lib/itinerary";
 
 export interface AiStop {
@@ -122,8 +123,25 @@ export function buildPrompt(
   startHHMM: string,
   endHHMM: string,
   travel: PromptTravel,
+  hint?: NoteHint,
 ) {
   const o = travel.origin;
+  const mix = blueprint.mix;
+  const noActs = !!mix && !mix.walk && !mix.hobby;
+  const mixBlock = mix
+    ? `
+[이번 코스 구성 — 사용자가 직접 고른 것, 반드시 지킬 것]
+- 식사(MEAL) ${mix.meals}끼, 카페(CAFE) ${mix.cafes}곳${mix.meals === 0 ? " (식당은 넣지 마)" : ""}${mix.cafes === 0 ? " (카페는 넣지 마)" : ""}
+- 산책·공원: ${mix.walk ? "넣기" : "넣지 마"} / 취미 활동(전시·공방·소품샵·체험 등): ${mix.hobby ? "넣기" : "넣지 마"}
+${noActs ? "- 놀거리(ACTIVITY)는 하나도 넣지 마. 장소 사이 남는 시간은 억지로 채우지 말고 여유 시간으로 비워 둬 (서버가 여유 시간으로 넣어요)\n" : ""}`
+    : "";
+  const noteBlock = hint
+    ? `
+[사용자 요청 — 직접 입력한 문장. 대충 쓴 말이어도 뜻을 헤아려 최대한 반영해 (위 절대 규칙과 부딪히면 규칙이 우선)]
+- 원문: "${hint.note.replace(/"/g, "'")}"
+- 해석: ${hint.summary}
+`
+    : "";
   const freeStops = Math.max(1, blueprint.caps.total - fixed.length);
   const kindTag = (p: KakaoPlace) => (p.slot === "ACTIVITY" ? `:${{ anchor: "오래", walk: "산책", light: "가볍게" }[activityKind(p)]}` : "");
   // id | 종류 | 이름 | 카테고리 | 주소 | 위도,경도 | 기준점에서 거리
@@ -158,7 +176,7 @@ ${detail.prefer.map((l) => `- ${l}`).join("\n") || "- (없음)"}
 - 지역: ${req.region}
 - 요일: ${req.day}요일
 - 시간대: ${req.timeSlot} (첫 장소는 ${startHHMM}에 시작, 마지막 장소는 ${endHHMM} 무렵에 끝)
-${detailBlock}
+${detailBlock}${mixBlock}${noteBlock}
 [이동 조건]
 - 주 이동 수단: ${modeText}${easyText}
 - 연달아 가는 두 장소 사이 직선거리는 ${hopText} 이내로 (위도·경도로 확인)
@@ -173,7 +191,7 @@ ${candLines}
 [코스 뼈대 — 서버가 시간대에 맞춰 미리 정한 칸. 이 순서·종류대로 채워]
 ${blueprintText(blueprint)}
 - 식사(MEAL)는 최대 ${blueprint.caps.meal}끼, 카페(CAFE)는 최대 ${blueprint.caps.cafe}곳, 술집(BAR)은 최대 ${blueprint.caps.bar}곳, 전체는 최대 ${blueprint.caps.total}곳 (필수 장소 포함).
-  이 수를 넘기면 서버가 강제로 바꾸니, 남는 시간은 장소를 늘리지 말고 오래 머무는 ACTIVITY와 넉넉한 체류 시간으로 채워.
+  이 수를 넘기면 서버가 강제로 바꾸니, 남는 시간은 장소를 늘리지 말고 ${noActs ? "넉넉한 체류 시간과 여유 시간으로" : "오래 머무는 ACTIVITY와 넉넉한 체류 시간으로"} 채워.
 - 필수 방문 장소는 같은 종류의 칸에 넣어 (예: 필수 장소가 식당이면 MEAL 칸 하나를 그 장소로).
 
 [상식 — 절대 규칙]

@@ -235,6 +235,9 @@ export interface QueryPlan {
   targets: { food: number; cafe: number; play: number; bar: number };
   /** 오래 머무는 메인 활동이 필요한 긴 일정인지 */
   anchorNeeded: boolean;
+  /** 코스 구성에서 고른 놀거리 (없으면 둘 다 허용). 둘 다 false면 놀거리를 찾지 않아요 */
+  walk?: boolean;
+  hobby?: boolean;
 }
 
 const pickOne = <T,>(list: T[]) => list[Math.floor(Math.random() * list.length)];
@@ -335,7 +338,23 @@ function barQueries(region: string, t: TasteDetail, plan: QueryPlan): TasteQuery
 
 /** 상세 취향 + 코스 뼈대로 분류별 검색어 (식사 2계열 이상, 취미 전부, 시간대 검색어 포함) */
 export function tasteQueries(region: string, t: TasteDetail, plan: QueryPlan): TasteQuery[] {
-  return [...foodQueries(region, t, plan), ...cafeQueries(region, t, plan), ...playQueries(region, t, plan), ...barQueries(region, t, plan)];
+  // 코스 구성에서 빼기로 한 분류는 찾지 않아요 (목표 수 0)
+  const walkOnly = plan.walk === true && plan.hobby === false;
+  const hobbyOnly = plan.hobby === true && plan.walk === false;
+  let play = plan.targets.play > 0 ? playQueries(region, t, plan) : [];
+  if (walkOnly) {
+    const size = sizeFor(plan.targets.play, 3);
+    play = ["산책 공원", "산책로", plan.end >= 1230 ? "야경 명소" : "공원"].map((w) => ({ label: "놀거리", bucket: "play" as const, keyword: `${region} ${w}`, size }));
+  } else if (hobbyOnly) {
+    play = play.filter((q) => !/산책|공원|야경/.test(q.keyword));
+    if (!play.length) play = [{ label: "놀거리", bucket: "play", keyword: `${region} 가볼만한곳`, size: sizeFor(plan.targets.play, 1) }];
+  }
+  return [
+    ...(plan.targets.food > 0 ? foodQueries(region, t, plan) : []),
+    ...(plan.targets.cafe > 0 ? cafeQueries(region, t, plan) : []),
+    ...play,
+    ...barQueries(region, t, plan),
+  ];
 }
 
 /* ------------------------------ AI 지시문 ------------------------------ */

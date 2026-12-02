@@ -278,8 +278,24 @@ export interface GenerateCourseRequest {
   profileId?: string;
   /** 주 이동 수단 (최대 2개). 비어 있으면 프로필의 이동 수단 */
   transportModes?: MoveMode[];
+  /** 코스 구성 (식사·카페 횟수, 산책·취미 넣을지, 직접 입력 요청). 없으면 시간대로 자동 */
+  mix?: CourseMix;
   /** 서버가 DB의 프로필에서 채워 넣는 상세 취향 (화면에서 보내는 값은 쓰지 않아요) */
   taste?: TasteDetail;
+}
+
+/**
+ * 코스 구성 (2026-12-02, 새 코스 만들기 4번)
+ * - meals·cafes: 넣을 횟수 (0이면 넣지 않아요)
+ * - walk·hobby: 산책·취미 활동을 넣을지. 둘 다 꺼져 있으면 놀거리 없이 남는 시간은 여유 시간으로
+ * - note: 직접 입력한 요청 (AI가 해석해서 검색어·코스에 반영)
+ */
+export interface CourseMix {
+  meals: number;
+  cafes: number;
+  walk: boolean;
+  hobby: boolean;
+  note?: string;
 }
 
 export interface GenerateCourseResponse {

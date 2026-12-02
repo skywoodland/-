@@ -341,3 +341,52 @@ describe("케이스 C: 취미 5개 + 뷔페·횟집 제외 + 음식점 체인 �
     expect(stops.some((s) => s.key === buffet.id)).toBe(false);
   });
 });
+
+/* ------------------------------ 케이스 D: 코스 구성 (2026-12-02) ------------------------------ */
+
+describe("케이스 D: 사용자가 고른 코스 구성", () => {
+  it("식사 2끼·카페 1곳·산책·취미 끔: 뼈대에 놀거리가 없고, 검색도 놀거리를 찾지 않아요", () => {
+    const mix = { meals: 2, cafes: 1, walk: false, hobby: false };
+    const bp = buildBlueprint(11 * 60, 20 * 60, emptyTaste(), 0, mix);
+    const n = (t: SlotType) => bp.slots.filter((s) => s.type === t).length;
+    expect(n("MEAL")).toBe(2);
+    expect(n("CAFE")).toBe(1);
+    expect(n("ACTIVITY")).toBe(0);
+    const plan = queryPlanOf(bp);
+    expect(plan.targets.play).toBe(0);
+    expect(tasteQueries("성수동", emptyTaste(), plan).some((q) => q.bucket === "play")).toBe(false);
+  });
+
+  it("놀거리를 끄면 남는 시간은 여유 시간으로 채우고 일정을 일찍 끝내지 않아요", () => {
+    const P = makePool();
+    const mix = { meals: 2, cafes: 1, walk: false, hobby: false };
+    const bp = buildBlueprint(11 * 60, 20 * 60, emptyTaste(), 0, mix);
+    const pool = [...P.meals, ...P.cafes];
+    const g = { ...guardCtx(pool), keepMeals: true };
+    const stops = aiStops(g, [P.meals[0], P.cafes[0], P.meals[2]], 70);
+    const r = applyGuards(stops, bp, 11 * 60, 20 * 60, g);
+    const slots = stops.map((s) => slotTypeOf(placeOf(s)));
+    expect(slots.filter((s) => s === "ACTIVITY").length).toBe(0);
+    expect(slots.filter((s) => s === "MEAL").length).toBe(2);
+    const gaps = stops.reduce((a, s) => a + (s.gapBefore ?? 0), 0);
+    expect(gaps).toBeGreaterThan(30);
+    const times = stopStartTimes(r.startMin, stops);
+    expect(times[stops.length - 1] + stops[stops.length - 1].duration).toBeGreaterThanOrEqual(19 * 60);
+  });
+
+  it("AI가 카페를 빠뜨려도 고른 카페 수만큼 채워요", () => {
+    const P = makePool();
+    const mix = { meals: 1, cafes: 2, walk: true, hobby: true };
+    const bp = buildBlueprint(12 * 60, 19 * 60, emptyTaste(), 0, mix);
+    const g = { ...guardCtx([...P.meals, ...P.cafes, ...P.acts]), keepMeals: true };
+    const stops = aiStops(g, [P.meals[0], P.acts[0], P.acts[2]], 80);
+    applyGuards(stops, bp, 12 * 60, 19 * 60, g);
+    expect(stops.filter((s) => slotTypeOf(placeOf(s)) === "CAFE").length).toBe(2);
+  });
+
+  it("1시간짜리 짧은 코스도 뼈대를 만들어요", () => {
+    const bp = buildBlueprint(12 * 60, 13 * 60, emptyTaste(), 0, { meals: 1, cafes: 0, walk: true, hobby: true });
+    expect(bp.slots.filter((s) => s.type === "MEAL").length).toBe(1);
+    expect(bp.slots.length).toBeGreaterThanOrEqual(1);
+  });
+});

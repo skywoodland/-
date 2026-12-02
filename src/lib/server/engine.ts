@@ -8,7 +8,9 @@ import type { EditorStop, GenerateCourseRequest, MyCourse } from "@/lib/types";
 import { aiProvider, askCourse, buildPrompt } from "./ai";
 import { CourseGenError } from "./errors";
 import { collectPlaces, type KakaoPlace } from "./kakao";
-import { avoidHit, gateReason, hasElders, hasKids, isSeniorAge } from "./tasteRules";
+import { activityKind, avoidHit, gateReason, hasElders, hasKids, isSeniorAge } from "./tasteRules";
+import { interpretNote, type NoteHint } from "./mixNote";
+import type { CourseMix } from "@/lib/types";
 import { placesEnabled } from "./places";
 import { stopStartTimes } from "@/lib/utils";
 import { courseLegs, maxHopMeters, searchRadiusMeters, stayText, type MoveContext, type MoveMode } from "@/lib/itinerary";
@@ -20,6 +22,7 @@ import {
   enforceMealFamilies,
   enforceMealSpacing,
   enforceMealWindows,
+  enforceMixMinimums,
   enforceTimeOfDay,
   fitSchedule,
   placeOf,
@@ -55,6 +58,18 @@ function moveContextOf(req: GenerateCourseRequest): MoveContext {
   };
 }
 
+/** 코스 구성에서 뺀 종류는 후보에서도 빼요 (AI가 고를 수 없게) */
+export function mixAllows(k: Pick<KakaoPlace, "slot" | "name" | "categoryName">, mix?: CourseMix) {
+  if (!mix) return true;
+  if (k.slot === "MEAL") return mix.meals > 0;
+  if (k.slot === "CAFE") return mix.cafes > 0;
+  if (k.slot === "ACTIVITY") return activityKind(k) === "walk" ? mix.walk : mix.hobby;
+  return true;
+}
+
+/** 놀거리를 다 끈 코스는 남는 시간을 여유 시간으로 (구간마다 최대 3시간) */
+const OPEN_GAP = 180;
+
 const hhmm = (min: number) => `${String(Math.floor(min / 60) % 24).padStart(2, "0")}:${String(min % 60).padStart(2, "0")}`;
 
 export async function generateRealCourse(req: GenerateCourseRequest): Promise<{ course: MyCourse; notices: string[] }> {
@@ -77,15 +92,34 @@ export async function generateRealCourse(req: GenerateCourseRequest): Promise<{ 
   const maxHop = maxHopMeters(ctx);
 
   // 0) 코스 뼈대: 시간대 기준 식사·카페·술집 상한과 칸 (필수 장소 수는 아직 모르니 입력 개수로)
-  let blueprint = buildBlueprint(ts.start, ts.end, req.taste, req.mustVisit.length);
+  const mix = req.mix;
+  let blueprint = buildBlueprint(ts.start, ts.end, req.taste, req.mustVisit.length, mix);
+
+  // 직접 입력 요청이 있으면 먼저 해석해서 검색어로 (실패해도 원문으로 진행)
+  let hint: NoteHint | undefined;
+  if (mix?.note) {
+    const tNote = Date.now();
+    hint = await interpretNote(mix.note, req.region);
+    lap(`직접 입력 해석 (검색어 ${hint.keywords.map((k) => k.keyword).join(", ") || "없음"})`, tNote);
+  }
 
   // 1) 카카오 로컬 API로 실제 매장 수집 (제외 규칙은 여기서 1차 차단)
-  const { fixed, candidates, unresolvedMustVisit, center } = await collectPlaces({
+  const collected = await collectPlaces({
     ...req,
     radius: searchRadiusMeters(ctx),
     plan: queryPlanOf(blueprint),
+    minCandidates: Math.max(4, blueprint.slots.length * 2),
+    extraKeywords: hint?.keywords.filter(
+      (k) => !mix || (k.bucket === "food" ? mix.meals > 0 : k.bucket === "cafe" ? mix.cafes > 0 : k.bucket === "play" ? mix.walk || mix.hobby : true),
+    ),
   });
-  if (fixed.length !== req.mustVisit.length) blueprint = buildBlueprint(ts.start, ts.end, req.taste, fixed.length);
+  const { fixed, unresolvedMustVisit, center } = collected;
+  // 코스 구성에서 뺀 종류(식사 0·카페 0·산책·취미 끔)는 후보에서 빼요
+  const candidates = collected.candidates.filter((k) => mixAllows(k, mix));
+  if (!candidates.length) {
+    throw new CourseGenError("KAKAO_TOO_FEW", "고른 코스 구성(식사·카페·산책·취미)에 맞는 장소를 찾지 못했어요. 구성을 하나 이상 켜 주세요", 422);
+  }
+  if (fixed.length !== req.mustVisit.length) blueprint = buildBlueprint(ts.start, ts.end, req.taste, fixed.length, mix);
   // 서울이면 따릉이, 아니면 공유 자전거로 안내 (지역 이름 또는 실제 주소 기준)
   ctx.seoul = ctx.seoul || /^서울/.test((fixed[0] ?? candidates[0])?.address ?? "");
   lap(`카카오 검색 (후보 ${candidates.length}곳)`, t0);
@@ -99,7 +133,7 @@ export async function generateRealCourse(req: GenerateCourseRequest): Promise<{ 
   // 2) AI는 뼈대 칸을 목록의 id로 채워요
   const tAi = Date.now();
   const ai = await askCourse(
-    buildPrompt(req, fixed, candidates, blueprint, hhmm(ts.start), hhmm(ts.end), { ctx, maxHopMeters: maxHop, origin: center }),
+    buildPrompt(req, fixed, candidates, blueprint, hhmm(ts.start), hhmm(ts.end), { ctx, maxHopMeters: maxHop, origin: center }, hint),
     t0 + AI_BUDGET_MS,
   );
   lap("AI 전체", tAi);
@@ -160,7 +194,9 @@ export async function generateRealCourse(req: GenerateCourseRequest): Promise<{ 
 
   if (unknownIds) console.warn(`[generate-course] 목록에 없는 id ${unknownIds}개를 버렸어요`);
   if (repaired) console.warn(`[generate-course] AI 응답 보정 ${repaired}건`);
-  if (stops.filter((s) => !s.fixed).length < 1 || stops.length < 2) {
+  // 1~2시간짜리 짧은 코스나 구성을 줄인 코스는 1곳이어도 괜찮아요
+  const minStops = Math.min(2, Math.max(1, blueprint.slots.length));
+  if (stops.filter((s) => !s.fixed).length < 1 || stops.length < minStops) {
     throw new CourseGenError(
       "AI_EMPTY_SELECTION",
       `AI가 실제 매장 목록에서 고른 장소가 너무 적어요${unknownIds ? ` (목록에 없는 id ${unknownIds}개를 버림)` : ""}. 다시 시도해 주세요`,
@@ -169,7 +205,7 @@ export async function generateRealCourse(req: GenerateCourseRequest): Promise<{ 
   }
 
   // 4) 하드 가드레일 (AI가 어겨도 식사 4끼·카페 3곳·밥→밥·지그재그·어중간한 시각이 나오지 않게)
-  const g: GuardContext = { pool: candidates, used, ctx, maxHop, summaryOf, byId };
+  const g: GuardContext = { pool: candidates, used, ctx, maxHop, summaryOf, byId, keepMeals: !!mix };
   const { startMin, fixes, notices: fitNotices } = applyGuards(stops, blueprint, ts.start, ts.end, g);
   if (fixes) console.warn(`[generate-course] 가드레일 보정 ${fixes}건`);
   notices.push(...fitNotices);
@@ -222,12 +258,15 @@ export function applyGuards(
   g: GuardContext,
 ) {
   let fixes = 0;
+  const fitOpts = blueprint.mix && !blueprint.mix.walk && !blueprint.mix.hobby ? { maxGap: OPEN_GAP } : {};
   // 개수·순서·계열·거리 먼저 (시각과 상관없는 규칙)
   fixes += enforceCategoryQuotas(stops, blueprint.caps, start, g);
+  // 사용자가 정한 식사·카페 횟수보다 적으면 채워요
+  fixes += enforceMixMinimums(stops, blueprint, start, g);
   fixes += enforceMealFamilies(stops, g);
   fixes += enforceHopLimit(stops, g);
   // 시각 규칙은 시간을 맞춘 뒤에 봐야 해요 (맞추기 전 시각으로 보면 멀쩡한 점심을 지워 버려요)
-  let fit = fitSchedule(stops, start, end);
+  let fit = fitSchedule(stops, start, end, fitOpts);
   for (let round = 0; round < 3; round++) {
     const changed =
       enforceMealWindows(stops, fit.startMin, g) +
@@ -236,7 +275,7 @@ export function applyGuards(
       enforceMealSpacing(stops, fit.startMin, g);
     if (!changed) break;
     fixes += changed;
-    fit = fitSchedule(stops, start, end);
+    fit = fitSchedule(stops, start, end, fitOpts);
   }
   return { startMin: fit.startMin, endMin: fit.endMin, notices: fit.notices, fixes };
 }

@@ -15,7 +15,7 @@ import type { AiSummary } from "./ai";
 import type { KakaoPlace } from "./kakao";
 import { toPlace } from "./toPlace";
 import { activityKind, foodFamily, isLateCafe, isMuseum, type ActivityKind } from "./tasteRules";
-import { mealStartOk, mealsFor, stayRange, type Caps } from "./blueprint";
+import { mealStartOk, mealsFor, stayRange, type Blueprint, type Caps } from "./blueprint";
 
 export interface GuardContext {
   /** 아직 코스에 안 들어간 후보 (제외 규칙 통과) */
@@ -27,6 +27,8 @@ export interface GuardContext {
   summaryOf: (k: KakaoPlace) => AiSummary | undefined;
   /** 카카오 id → 원본 (계열 판정용 전체 카테고리) */
   byId: Map<string, KakaoPlace>;
+  /** 사용자가 식사 횟수를 직접 정했어요 → 식사 시각이 어중간해도 다른 종류로 바꾸지 않고, 간격 기준도 2시간 30분으로 */
+  keepMeals?: boolean;
 }
 
 export const placeOf = (s: EditorStop) => s.options[s.selected ?? 0] ?? s.options[0];
@@ -171,6 +173,49 @@ export function enforceCategoryQuotas(stops: EditorStop[], caps: Caps, startMin:
   return fixes;
 }
 
+/* ------------------------------ 고른 횟수 채우기 ------------------------------ */
+
+/**
+ * 사용자가 식사·카페 횟수를 정했는데 AI가 덜 넣었으면, 뼈대의 그 칸 시각 근처에 후보를 넣어요.
+ * 같은 종류(식사·카페)끼리 붙지 않는 자리에만, 전체 상한(caps.total)을 넘지 않게.
+ */
+export function enforceMixMinimums(stops: EditorStop[], bp: Blueprint, startMin: number, g: GuardContext) {
+  if (!bp.mix) return 0;
+  let fixes = 0;
+  for (const type of ["MEAL", "CAFE"] as const) {
+    const want = bp.slots.filter((s) => s.type === type);
+    for (let guard = 0; guard < 3; guard++) {
+      const have = stops.filter((_, i) => slotAt(stops, i) === type).length;
+      if (have >= want.length) break;
+      const slot = want[have] ?? want[want.length - 1];
+      const times = stopStartTimes(startMin, stops);
+      // 그 칸 시각에 가장 가까운 자리 (앞뒤가 같은 종류면 건너뛰기)
+      const spots = Array.from({ length: stops.length + 1 }, (_, i) => i)
+        .filter((i) => slotAt(stops, i - 1) !== type && slotAt(stops, i) !== type)
+        .sort((a, b) => Math.abs((times[a] ?? Infinity) - slot.at) - Math.abs((times[b] ?? Infinity) - slot.at));
+      // 놀거리 칸이 있으면 바꾸고, 자리가 남으면 끼워 넣어요
+      const actIdx = stops
+        .map((_, i) => i)
+        .filter((i) => !stops[i].fixed && slotAt(stops, i) === "ACTIVITY" && slotAt(stops, i - 1) !== type && slotAt(stops, i + 1) !== type)
+        .sort((a, b) => Math.abs(times[a] - slot.at) - Math.abs(times[b] - slot.at))[0];
+      if (actIdx !== undefined && stops.length >= bp.caps.total) {
+        if (replaceAt(g, stops, actIdx, [type])) {
+          fixes++;
+          continue;
+        }
+        break;
+      }
+      const at = spots[0];
+      if (at === undefined) break;
+      const rep = pickReplacement(g, [type], stops[at - 1] && placeOf(stops[at - 1]), stops[at] && placeOf(stops[at]));
+      if (!rep) break;
+      stops.splice(at, 0, newStop(g, rep));
+      fixes++;
+    }
+  }
+  return fixes;
+}
+
 /* ------------------------------ 점심·저녁 같은 계열 금지 ------------------------------ */
 
 export function enforceMealFamilies(stops: EditorStop[], g: GuardContext) {
@@ -207,6 +252,7 @@ export const MEAL_GAP_MIN = 210;
 /** '밥 → 밥' 차단: 식사가 연속이거나 시작 간격이 3시간 30분보다 짧으면 필수 장소가 아닌 쪽을 카페·놀거리로 */
 export function enforceMealSpacing(stops: EditorStop[], startMin: number, g: GuardContext) {
   let fixes = 0;
+  const minGap = g.keepMeals ? 150 : MEAL_GAP_MIN;
   for (let guard = 0; guard < 8; guard++) {
     const times = stopStartTimes(startMin, stops);
     let bad = -1;
@@ -214,7 +260,7 @@ export function enforceMealSpacing(stops: EditorStop[], startMin: number, g: Gua
     let lastMeal = -1;
     for (let i = 0; i < stops.length; i++) {
       if (slotAt(stops, i) !== "MEAL") continue;
-      if (lastMeal >= 0 && (i === lastMeal + 1 || times[i] - times[lastMeal] < MEAL_GAP_MIN)) {
+      if (lastMeal >= 0 && (i === lastMeal + 1 || times[i] - times[lastMeal] < minGap)) {
         bad = i;
         other = lastMeal;
         break;
@@ -303,7 +349,7 @@ export function enforceMealWindows(stops: EditorStop[], startMin: number, g: Gua
       }
       stops.splice(0, stops.length, ...before);
     }
-    if (stops[i].fixed) break; // 필수 장소는 시각만 안내
+    if (stops[i].fixed || g.keepMeals) break; // 필수 장소·직접 정한 식사 횟수는 시각만 안내
     // 3) 다른 종류로 (식사 시간이 아닌데 억지로 넣은 식사)
     const around = [slotAt(stops, i - 1), slotAt(stops, i + 1)];
     const want = (["ACTIVITY", "CAFE"] as SlotType[]).filter((x) => x === "ACTIVITY" || !around.includes(x));
@@ -385,8 +431,15 @@ function mealTargets(stops: EditorStop[], naive: number[], startMin: number, end
  * - 시간이 남으면 장소 사이 여유 시간(최대 30분, 식사 직전 60분)을 넣고, 첫 구간에서 더 남으면 시작을 늦추고, 마지막 구간에서 남으면 일찍 끝내요
  * - 시간이 모자라면 식사를 조금 늦추고(식사 시간대 안에서), 그래도 안 되면 가벼운 장소부터 빼요
  */
-export function fitSchedule(stops: EditorStop[], startMin: number, endMin: number): { startMin: number; endMin: number; notices: string[] } {
+export function fitSchedule(
+  stops: EditorStop[],
+  startMin: number,
+  endMin: number,
+  opts: { maxGap?: number } = {},
+): { startMin: number; endMin: number; notices: string[] } {
   const notices: string[] = [];
+  // 놀거리를 끈 코스는 남는 시간을 장소 사이 여유 시간으로 넉넉히 (최대 3시간)
+  const maxGap = Math.max(MAX_GAP, opts.maxGap ?? MAX_GAP);
   if (!stops.length) return { startMin, endMin, notices };
   const origStart = startMin;
   // 예전에 시간 맞추기로 넣은 여유 시간은 걷어 내고 다시 계산
@@ -457,9 +510,9 @@ export function fitSchedule(stops: EditorStop[], startMin: number, endMin: numbe
     };
     /** 여유 시간 넣기 (lo+1~hi 칸 앞, hi가 식사면 그 앞은 60분까지) */
     const pad = (lo: number, hi: number, slack: number) => {
-      for (let pass = 0; pass < MAX_GAP_BEFORE_MEAL / 10 && slack >= 10; pass++) {
+      for (let pass = 0; pass < Math.max(MAX_GAP_BEFORE_MEAL, maxGap) / 10 && slack >= 10; pass++) {
         for (let i = Math.max(1, lo + 1); i <= Math.min(hi, stops.length - 1) && slack >= 10; i++) {
-          const cap = anchors.has(i) ? MAX_GAP_BEFORE_MEAL : MAX_GAP;
+          const cap = anchors.has(i) ? Math.max(MAX_GAP_BEFORE_MEAL, maxGap) : maxGap;
           if ((stops[i].gapBefore ?? 0) + 10 > cap) continue;
           addGap(i, 10);
           slack -= 10;
@@ -506,7 +559,7 @@ export function fitSchedule(stops: EditorStop[], startMin: number, endMin: numbe
     };
     let slack = endMin - end0();
     slack = flex(flexFrom, stops.length, slack, stopStartTimes(startMin, stops)[flexFrom] ?? startMin);
-    if (slack >= 10) slack = pad(flexFrom, stops.length - 1, Math.min(slack, MAX_GAP * Math.max(0, stops.length - 1 - flexFrom)));
+    if (slack >= 10) slack = pad(flexFrom, stops.length - 1, Math.min(slack, maxGap * Math.max(0, stops.length - 1 - flexFrom)));
     slack = endMin - end0();
     if (slack <= -15) {
       if (dropOne(flexFrom, stops.length)) continue outer;

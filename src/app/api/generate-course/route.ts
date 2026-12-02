@@ -8,6 +8,7 @@ import { currentUser, missingAuthEnv } from "@/lib/server/session";
 import { db } from "@/lib/server/db";
 import { chipLabels, readStoredTaste, tasteChipIds } from "@/lib/taste";
 import { cleanMoveModes } from "@/lib/itinerary";
+import { cleanMix } from "@/lib/courseMix";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -31,6 +32,8 @@ function validate(body: unknown): GenerateCourseRequest | string {
     profileId: str(b.profileId, 40) || undefined,
     // 주 이동 수단 (최대 2개, 알 수 없는 값은 버림). 비어 있으면 프로필 이동 수단을 써요
     transportModes: cleanMoveModes(b.transportModes),
+    // 코스 구성 (식사·카페 횟수, 산책·취미, 직접 입력). 없으면 시간대로 자동
+    mix: cleanMix(b.mix),
   };
   // 지역은 최대 2곳. 예전 화면처럼 region 하나만 보내도 돼요
   if (!req.regions?.length) req.regions = str(b.region, 30) ? [str(b.region, 30)] : [];

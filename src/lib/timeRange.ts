@@ -9,8 +9,8 @@ import { formatMin } from "./utils";
 export const DAY_START = 0; // 오전 12시(자정)
 export const DAY_END = 24 * 60; // 밤 12시
 export const TIME_STEP = 30;
-/** 코스로 짜려면 최소 2시간은 있어야 해요 */
-export const MIN_SPAN = 120;
+/** 코스로 짜려면 최소 1시간은 있어야 해요 (2026-12-02: 2시간 → 1시간) */
+export const MIN_SPAN = 60;
 
 export interface TimeRange {
   label: string;

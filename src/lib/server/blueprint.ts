@@ -7,6 +7,7 @@
  */
 import type { SlotType } from "@/lib/itinerary";
 import type { TasteDetail } from "@/lib/taste";
+import type { CourseMix } from "@/lib/types";
 import { activityKind, hasKids, isSeniorAge, noDrinks, type ActivityKind, type QueryPlan } from "./tasteRules";
 
 export type MealKind = "breakfast" | "brunch" | "lunch" | "dinner";
@@ -35,6 +36,8 @@ export interface Blueprint {
   end: number;
   slots: BlueprintSlot[];
   caps: Caps;
+  /** 사용자가 고른 코스 구성 (있으면 식사·카페 수를 그대로 지키고, 놀거리를 끈 칸은 여유 시간으로) */
+  mix?: CourseMix;
 }
 
 /* ------------------------------ 시간 규칙 ------------------------------ */
@@ -133,12 +136,43 @@ export function wantsBar(t: TasteDetail | undefined, end: number) {
   return t?.swipes.finish !== "B" && end >= 21 * 60;
 }
 
+/**
+ * 사용자가 정한 식사 횟수만큼 식사 칸 (식사 시간대 기준 → 모자라면 시간대와 조금이라도 겹치는 곳 → 그래도 모자라면 다른 식사와 가장 먼 시각)
+ */
+export function pickMeals(start: number, end: number, n: number): { meal: MealKind; at: number }[] {
+  if (n <= 0) return [];
+  const out = mealsFor(start, end, 3);
+  while (out.length > n) out.shift();
+  const kindAt = (t: number): MealKind => (t < 10 * 60 ? "breakfast" : t < 11 * 60 ? "brunch" : t < 16 * 60 ? "lunch" : "dinner");
+  const has = (m: MealKind) => out.some((o) => o.meal === m || (m === "lunch" && o.meal === "brunch"));
+  const latest = Math.max(start, end - 60);
+  for (const m of ["lunch", "dinner", "breakfast"] as const) {
+    if (out.length >= n) break;
+    const w = MEAL_WINDOWS[m];
+    if (has(m) || overlap(start, end, w) <= 0) continue;
+    out.push({ meal: m, at: Math.min(latest, Math.max(start, w[0])) });
+  }
+  for (let guard = 0; out.length < n && guard < 3; guard++) {
+    let best = start;
+    let bestD = -1;
+    for (let t = start; t <= latest; t += 30) {
+      const d = out.length ? Math.min(...out.map((o) => Math.abs(o.at - t))) : Infinity;
+      if (d > bestD) {
+        best = t;
+        bestD = d;
+      }
+    }
+    out.push({ meal: kindAt(best), at: best });
+  }
+  return out.sort((a, b) => a.at - b.at);
+}
+
 /* ------------------------------ 뼈대 만들기 ------------------------------ */
 
 /**
  * @param fixedCount 필수 장소 수 (총 장소 수에 포함, 그래도 AI가 고를 자리는 최소 1곳)
  */
-export function buildBlueprint(start: number, end: number, t?: TasteDetail, fixedCount = 0): Blueprint {
+export function buildBlueprint(start: number, end: number, t?: TasteDetail, fixedCount = 0, mix?: CourseMix): Blueprint {
   const span = Math.max(60, end - start);
   const row = ROWS.find((r) => span <= r.maxSpan)!;
   const slow = t?.swipes.pace === "B" || isSeniorAge(t) || hasKids(t);
@@ -146,19 +180,31 @@ export function buildBlueprint(start: number, end: number, t?: TasteDetail, fixe
   let total = busy ? Math.min(MAX_TOTAL_STOPS, row.total[1] + (span > 300 ? 1 : 0)) : slow ? row.total[0] : row.total[1];
   total = Math.max(total, Math.min(MAX_TOTAL_STOPS + 2, fixedCount + 1));
 
-  const meals = mealsFor(start, end, row.meal);
+  const meals = mix ? pickMeals(start, end, mix.meals) : mealsFor(start, end, row.meal);
   const bar = row.bar > 0 && wantsBar(t, end) ? 1 : 0;
-  // 식사·술집이 칸을 다 먹지 않게 (최소 1칸은 카페·놀거리)
-  while (meals.length + bar >= total && meals.length > 1) meals.shift();
-  const free = total - meals.length - bar;
-  // 카페: 기본 1곳, 8시간 이상 + 놀거리가 3칸 이상 남을 때만 2곳
-  let cafes = free >= 1 ? 1 : 0;
-  if (row.cafe >= 2 && span >= 480 && free - 2 >= 3) cafes = 2;
-  // 짧은 일정에서 식사가 있으면 카페 1 + 놀거리 1이 되게, 식사가 없으면 카페 1 + 놀거리
-  let acts = free - cafes;
-  if (acts < 0) {
-    acts = 0;
-    cafes = free;
+  const allowAct = !mix || mix.walk || mix.hobby;
+  let cafes: number;
+  let acts: number;
+  if (mix) {
+    // 사용자가 고른 횟수 그대로. 놀거리는 남는 칸만큼 (껐으면 0 → 남는 시간은 여유 시간)
+    cafes = mix.cafes;
+    total = Math.max(total, meals.length + bar + cafes);
+    acts = allowAct ? Math.max(0, total - meals.length - bar - cafes) : 0;
+    // 1~2시간짜리 짧은 일정은 놀거리를 한두 칸까지만
+    if (span <= 120) acts = Math.min(acts, meals.length + cafes ? 1 : 2);
+  } else {
+    // 식사·술집이 칸을 다 먹지 않게 (최소 1칸은 카페·놀거리)
+    while (meals.length + bar >= total && meals.length > 1) meals.shift();
+    const free = total - meals.length - bar;
+    // 카페: 기본 1곳, 8시간 이상 + 놀거리가 3칸 이상 남을 때만 2곳
+    cafes = free >= 1 ? 1 : 0;
+    if (row.cafe >= 2 && span >= 480 && free - 2 >= 3) cafes = 2;
+    // 짧은 일정에서 식사가 있으면 카페 1 + 놀거리 1이 되게, 식사가 없으면 카페 1 + 놀거리
+    acts = free - cafes;
+    if (acts < 0) {
+      acts = 0;
+      cafes = free;
+    }
   }
 
   // 고정 칸(식사·술집) 사이의 빈 구간에 카페·놀거리를 나눠 넣어요
@@ -199,6 +245,16 @@ export function buildBlueprint(start: number, end: number, t?: TasteDetail, fixe
         bestPer = per;
       }
     });
+    // 짧은 일정(1~2시간)은 한 칸 40분까지 허용
+    if (best < 0 && span <= 120) {
+      segs.forEach((s, i) => {
+        const per = (s.to - s.from) / (s.n + 1);
+        if (per >= 40 && per > bestPer) {
+          best = i;
+          bestPer = per;
+        }
+      });
+    }
     if (best < 0) break;
     segs[best].n++;
     placed++;
@@ -254,22 +310,36 @@ export function buildBlueprint(start: number, end: number, t?: TasteDetail, fixe
         slots.push({ type: "CAFE", at });
         continue;
       }
-      const activity: BlueprintSlot["activity"] =
+      let activity: BlueprintSlot["activity"] =
         at < 9 * 60 || at >= 20 * 60 ? "walk" : per >= 120 ? "anchor" : span >= 480 && per >= 100 ? "anchor" : "any";
+      // 산책만 / 취미만 골랐으면 그 성격으로
+      if (mix && mix.walk && !mix.hobby) activity = "walk";
+      if (mix && mix.hobby && !mix.walk && activity === "walk") activity = "any";
       slots.push({ type: "ACTIVITY", activity, at });
     }
   });
   slots.sort((a, b) => a.at - b.at);
+  if (mix) {
+    // 고른 카페 수에 못 미치면 놀거리 칸을 카페로 (카페끼리 붙지 않는 칸부터), 놀거리를 껐으면 남은 놀거리 칸은 지워요
+    const isCafe = (i: number) => slots[i]?.type === "CAFE";
+    for (let guard = 0; guard < 6 && slots.filter((s) => s.type === "CAFE").length < cafes; guard++) {
+      const open = slots.map((s, i) => ({ s, i })).filter(({ s }) => s.type === "ACTIVITY");
+      if (!open.length) break;
+      const pick = open.find(({ i }) => !isCafe(i - 1) && !isCafe(i + 1)) ?? open[0];
+      slots[pick.i] = { type: "CAFE", at: pick.s.at };
+    }
+    if (!allowAct) for (let i = slots.length - 1; i >= 0; i--) if (slots[i].type === "ACTIVITY") slots.splice(i, 1);
+  }
 
   const caps: Caps = {
     meal: Math.max(meals.length, 0),
-    cafe: Math.max(1, slots.filter((s) => s.type === "CAFE").length),
+    cafe: mix ? mix.cafes : Math.max(1, slots.filter((s) => s.type === "CAFE").length),
     bar,
     total: Math.max(slots.length, Math.min(MAX_TOTAL_STOPS + 2, fixedCount + 1)),
     minTotal: Math.min(row.total[0], slots.length),
   };
   // 식사 칸이 0이어도 필수 장소로 넣은 식당은 지켜요 (engine에서 fixed는 세되 바꾸지 않음)
-  return { start, end, slots, caps };
+  return { start, end, slots, caps, ...(mix ? { mix } : {}) };
 }
 
 /** 뼈대 → 카카오 검색 계획 (분류별 후보 목표 수: 일정이 길수록 놀거리 비중을 크게) */
@@ -278,10 +348,11 @@ export function queryPlanOf(bp: Blueprint): QueryPlan {
   const meals = n("MEAL");
   const span = bp.end - bp.start;
   const totalTarget = span > 480 ? 36 : 30;
-  const food = meals ? Math.max(6, meals * 4) : 2;
-  const cafe = Math.max(4, n("CAFE") * 3);
+  const mix = bp.mix;
+  const food = meals ? Math.max(6, meals * 4) : mix ? 0 : 2;
+  const cafe = mix && !mix.cafes ? 0 : Math.max(4, n("CAFE") * 3);
   const bar = bp.caps.bar ? 4 : 0;
-  const play = Math.max(8, totalTarget - food - cafe - bar);
+  const play = mix && !mix.walk && !mix.hobby ? 0 : Math.max(8, totalTarget - food - cafe - bar);
   return {
     start: bp.start,
     end: bp.end,
@@ -289,7 +360,8 @@ export function queryPlanOf(bp: Blueprint): QueryPlan {
     breakfast: bp.slots.some((s) => s.meal === "breakfast" || s.meal === "brunch"),
     bar: bp.caps.bar > 0,
     targets: { food, cafe, play, bar },
-    anchorNeeded: span >= 480 || bp.slots.some((s) => s.activity === "anchor"),
+    anchorNeeded: (span >= 480 || bp.slots.some((s) => s.activity === "anchor")) && (!mix || mix.hobby),
+    ...(mix ? { walk: mix.walk, hobby: mix.hobby } : {}),
   };
 }
 

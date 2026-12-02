@@ -119,6 +119,52 @@ export async function keyword(
   return (json.documents ?? []).map(toPlace);
 }
 
+/**
+ * 카테고리로 장소 검색 (좌표 주변의 음식점·카페·관광명소·문화시설 전부).
+ * 키워드 검색은 이름·카테고리에 검색어가 들어간 곳만 나와서, 지역 이름이 건물·회사 이름이면 결과가 0이 될 수 있어요.
+ * 그럴 때 좌표 주변을 통째로 훑는 데 써요. 실패해도 코스 생성을 멈추지 않게 빈 목록을 돌려줘요.
+ */
+export async function category(
+  key: string,
+  code: string,
+  opts: { x: number; y: number; radius: number; page?: number; size?: number },
+): Promise<KakaoPlace[]> {
+  const params = new URLSearchParams({
+    category_group_code: code,
+    x: String(opts.x),
+    y: String(opts.y),
+    radius: String(Math.min(20000, Math.max(100, Math.round(opts.radius)))),
+    size: String(opts.size ?? 15),
+    page: String(opts.page ?? 1),
+    sort: "accuracy",
+  });
+  try {
+    const res = await fetch(`${BASE}/v2/local/search/category.json?${params}`, {
+      headers: { Authorization: `KakaoAK ${key}` },
+      signal: AbortSignal.timeout(8000),
+      cache: "no-store",
+    });
+    if (!res.ok) return [];
+    const json = (await res.json()) as { documents?: KakaoDoc[] };
+    return (json.documents ?? []).map(toPlace);
+  } catch {
+    return [];
+  }
+}
+
+/** 좌표 주변을 훑을 카테고리 (음식점 2쪽, 나머지 1쪽) */
+const AREA_SWEEP: { code: string; bucket: TasteQuery["bucket"]; label: string; pages: number }[] = [
+  { code: "FD6", bucket: "food", label: "음식", pages: 2 },
+  { code: "CE7", bucket: "cafe", label: "카페", pages: 1 },
+  { code: "AT4", bucket: "play", label: "놀거리", pages: 1 },
+  { code: "CT1", bucket: "play", label: "놀거리", pages: 1 },
+];
+
+/** "IBK연금보험 파스타" → "파스타" (검색어 앞에 붙은 지역 이름 떼기) */
+function stripRegion(keywordText: string, region: string) {
+  return keywordText.startsWith(`${region} `) ? keywordText.slice(region.length + 1).trim() : keywordText;
+}
+
 /* --------------------- 취향 카드 → 카테고리별 검색어 --------------------- */
 
 const FOOD_WORDS: Record<string, string> = {
@@ -196,6 +242,10 @@ export async function collectPlaces(input: {
   radius?: number;
   /** 코스 뼈대에서 나온 검색 계획 (분류별 후보 목표 수·시간대) */
   plan?: QueryPlan;
+  /** 이보다 적으면 실패 (짧은 일정·구성 선택으로 필요한 장소가 적을 때 낮춰요) */
+  minCandidates?: number;
+  /** 직접 입력 요청에서 뽑은 검색어 (지역 근처에서 함께 찾아요) */
+  extraKeywords?: { keyword: string; bucket: TasteQuery["bucket"] }[];
 }): Promise<CollectResult> {
   const key = process.env.KAKAO_REST_API_KEY;
   if (!key) throw new CourseGenError("MISSING_KEYS", "KAKAO_REST_API_KEY가 설정되지 않았어요", 500);
@@ -236,7 +286,11 @@ export async function collectPlaces(input: {
   // 2) 분류별 검색 (식사 2계열 이상·취미 전부·시간대 검색어, 검색어마다 결과 수를 나눠서) × 지역 수
   const perRegion = (regions.length > 1 && centers.length > 1 ? regions : [region]).map((r, i) => ({
     near: centers[i] ? { x: centers[i].x, y: centers[i].y, radius } : {},
-    queries: input.taste && input.plan ? tasteQueries(r, input.taste, input.plan) : legacyQueries(r, input.tasteCards, input.timeSlot),
+    queries: [
+      // 직접 입력 요청에서 뽑은 검색어를 먼저 (라운드 로빈에서 앞자리를 차지해요)
+      ...(input.extraKeywords ?? []).map((e): TasteQuery => ({ label: "요청", bucket: e.bucket, keyword: `${r} ${e.keyword}`, size: 6 })),
+      ...(input.taste && input.plan ? tasteQueries(r, input.taste, input.plan) : legacyQueries(r, input.tasteCards, input.timeSlot)),
+    ],
   }));
   const queries = perRegion.flatMap((p) => p.queries);
   const near = perRegion[0].near;
@@ -248,21 +302,59 @@ export async function collectPlaces(input: {
 
   // 3) 제외 규칙(한 곳에서 판정) + 분류별 목표 수만큼 고르게 섞기
   const target = input.plan ? Math.max(30, Object.values(input.plan.targets).reduce((a, b) => a + b, 0)) : TARGET;
-  const seen = new Set(fixed.map((f) => f.id));
+  let seen = new Set(fixed.map((f) => f.id));
+  let allowCafeChains = false;
   let { candidates, excluded } = mergeCandidates(results, { taste: input.taste, plan: input.plan, seen, target });
+
+  // 지역 이름이 건물·회사·가게처럼 '특정 장소'면 'IBK연금보험 맛집' 같은 검색어는 결과가 거의 없어요.
+  // 후보가 모자라면 지역 이름을 떼고 그 장소 좌표 주변에서 다시 찾아요 (같은 검색어 + 카카오 카테고리로 주변 훑기)
+  if (candidates.length < 25 && perRegion.some((p) => p.near.x)) {
+    const regionNames = regions.length > 1 && centers.length > 1 ? regions : [region];
+    const [nearResults, sweepResults] = await Promise.all([
+      Promise.all(
+        perRegion.flatMap((p, i) =>
+          p.near.x
+            ? p.queries.map(async (q) => {
+                const kw = stripRegion(q.keyword, regionNames[i]);
+                return { q: { ...q, keyword: kw }, places: kw ? await keyword(key, kw, { size: Math.min(15, q.size), ...p.near }) : [] };
+              })
+            : [],
+        ),
+      ),
+      Promise.all(
+        perRegion.flatMap((p) =>
+          p.near.x && p.near.y
+            ? AREA_SWEEP.flatMap((c) =>
+                Array.from({ length: c.pages }, async (_, k) => ({
+                  q: { label: c.label, bucket: c.bucket, keyword: c.code, size: 15 } as TasteQuery,
+                  places: await category(key, c.code, { x: p.near.x!, y: p.near.y!, radius: Math.max(radius, 1000), page: k + 1 }),
+                })),
+              )
+            : [],
+        ),
+      ),
+    ]);
+    // 취향 검색어 결과를 먼저, 주변 훑기 결과는 뒤에 (취향에 맞는 곳이 앞에 오게)
+    results.push(...nearResults, ...sweepResults);
+    seen = new Set(fixed.map((f) => f.id));
+    ({ candidates, excluded } = mergeCandidates(results, { taste: input.taste, plan: input.plan, seen, target }));
+    console.info(`[generate-course] 지역 이름 검색이 적어서 좌표 주변에서 다시 찾았어요 → 후보 ${candidates.length}곳`);
+  }
 
   // 체인 아닌 카페가 하나도 없으면(작은 동네) 카페 체인도 허용해요
   if (!candidates.some((c) => c.bucket === "cafe") && results.some((r) => r.places.some((p) => p.bucket === "cafe"))) {
-    const again = mergeCandidates(results, { taste: input.taste, plan: input.plan, seen: new Set(fixed.map((f) => f.id)), target, allowCafeChains: true });
+    allowCafeChains = true;
+    seen = new Set(fixed.map((f) => f.id));
+    const again = mergeCandidates(results, { taste: input.taste, plan: input.plan, seen, target, allowCafeChains });
     candidates = again.candidates;
     excluded = again.excluded;
     console.info("[generate-course] 체인 아닌 카페가 없어 체인 카페도 후보에 넣었어요");
   }
 
-  // 25곳이 안 되면 기본 검색어로 한 번 더 채우기
+  // 25곳이 안 되면 기본 검색어로 한 번 더 채우기 (좌표가 있으면 지역 이름 없이 그 주변에서)
   if (candidates.length < 25) {
     const more = await Promise.all(
-      [`${region} 맛집`, `${region} 카페`, `${region} 가볼만한곳`].map((q) => keyword(key, q, { size: 15, page: 1, ...near })),
+      ["맛집", "카페", "가볼만한곳"].map((q) => keyword(key, near.x ? q : `${region} ${q}`, { size: 15, page: 1, ...near })),
     );
     for (const p of more.flat()) {
       if (candidates.length >= target) break;
@@ -277,10 +369,15 @@ export async function collectPlaces(input: {
     }
   }
 
-  if (candidates.length < MIN_CANDIDATES) {
+  // 1곳짜리 짧은 코스도 있으니, 아주 적을 때만 멈춰요
+  const minNeeded = Math.min(MIN_CANDIDATES, input.minCandidates ?? MIN_CANDIDATES);
+  if (candidates.length < minNeeded) {
+    const missingCenter = regions.filter((_, i) => !regionCenters[i]);
     throw new CourseGenError(
       "KAKAO_TOO_FEW",
-      `'${regions.join("', '")}' 주변에서 찾은 실제 매장이 ${candidates.length}곳뿐이라 코스를 만들 수 없어요. 지역 이름을 더 구체적으로(예: 성수동, 해운대) 입력해 주세요`,
+      missingCenter.length
+        ? `'${missingCenter.join("', '")}'을(를) 카카오맵에서 찾지 못했어요. 지역을 [직접 입력]에서 검색해 목록에서 골라 주세요`
+        : `'${regions.join("', '")}' 주변 ${(radius / 1000).toFixed(1)}km 안에서 조건에 맞는 매장이 ${candidates.length}곳뿐이라 코스를 만들 수 없어요. 이동 수단을 넓히거나(대중교통·자가용) 제외 조건을 줄여 주세요`,
       422,
     );
   }

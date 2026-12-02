@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Bell, Check, CircleCheck, Loader2, Pencil, RefreshCw, RotateCcw, Search, Sparkles, TriangleAlert, X } from "lucide-react";
+import { Bell, CalendarDays, Check, ChevronDown, CircleCheck, Loader2, Minus, Pencil, Plus, RefreshCw, RotateCcw, Search, Sparkles, TriangleAlert, X } from "lucide-react";
 import { api } from "@/lib/api";
 import { TIME_SLOTS } from "@/lib/mock";
 import { exampleTitle, pickRegions } from "@/lib/regions";
@@ -13,17 +13,21 @@ import { TimeRangeSlider } from "@/components/TimeRangeSlider";
 import { chipLabels, chipOf, type TasteDetail } from "@/lib/taste";
 import { MAX_MOVE_MODES, MOVE_MODES, type MoveMode } from "@/lib/itinerary";
 import { ProfileAvatar } from "@/components/ProfileAvatar";
-import type { MyCourse } from "@/lib/types";
+import type { CourseMix, MyCourse } from "@/lib/types";
+import { MIX_NOTE_MAX, clampMix, defaultMix, maxCafes, maxMeals } from "@/lib/courseMix";
+import { DateCalendar } from "@/components/DateCalendar";
 import { useApp } from "@/components/AppProvider";
-import { Modal, SubHeader, Switch } from "@/components/ui";
+import { BottomSheet, Modal, SubHeader, Switch } from "@/components/ui";
 import { cn } from "@/lib/utils";
 
 /** 추천 지역 칩 개수 ([직접 입력]은 따로 항상 보여요) */
 const REGION_CHIPS = 3;
 /** 한 코스에 고를 수 있는 지역 수 */
 const MAX_REGIONS = 2;
-/** 날짜 칩: 오늘부터 2주 */
-const DATE_DAYS = 14;
+/** 날짜 칩: 오늘 포함 7일 (그 뒤는 [달력 보기]) */
+const DATE_DAYS = 7;
+/** 취향 칩은 처음에 이만큼만 보여 주고 [더 보기] */
+const TASTE_PREVIEW = 3;
 const MAX_MUST = 3;
 const DEFAULT_START = 600;
 const DEFAULT_END = 1260;
@@ -71,6 +75,10 @@ interface Draft {
   modes: MoveMode[] | null;
   mustVisit: string[];
   mustInput: string;
+  /** 코스 구성 (직접 바꿨을 때만) */
+  mix?: CourseMix | null;
+  noteOn?: boolean;
+  note?: string;
 }
 
 function readDraft(): Draft | null {
@@ -130,6 +138,13 @@ export default function NewCoursePage() {
   const [modes, setModes] = useState<MoveMode[]>(["walk", "transit"]);
   /** 이번 코스에서 이동 수단을 직접 바꿨는지 (안 바꿨으면 프로필 기본값을 따라가요) */
   const [modesTouched, setModesTouched] = useState(false);
+  /** 코스 구성: 직접 바꾸기 전에는 시간대에 맞춰 자동으로 따라가요 */
+  const [mix, setMix] = useState<CourseMix>(() => defaultMix(DEFAULT_START, DEFAULT_END));
+  const [mixTouched, setMixTouched] = useState(false);
+  const [noteOn, setNoteOn] = useState(false);
+  const [note, setNote] = useState("");
+  const [calendarOpen, setCalendarOpen] = useState(false);
+  const [tasteOpen, setTasteOpen] = useState(false);
   const [modalOpen, setModalOpen] = useState(false);
   const [waitingHere, setWaitingHere] = useState(false);
   const [flash, setFlash] = useState<MissingField | null>(null);
@@ -173,6 +188,12 @@ export default function NewCoursePage() {
       }
       setMustVisit(d.mustVisit ?? []);
       setMustInput(d.mustInput ?? "");
+      if (d.mix) {
+        setMix(clampMix(d.mix, d.startMin ?? DEFAULT_START, d.endMin ?? DEFAULT_END));
+        setMixTouched(true);
+      }
+      setNoteOn(!!d.noteOn);
+      setNote(d.note ?? "");
     } else {
       setRegions(pickRegions(REGION_CHIPS));
       setDate(today);
@@ -204,7 +225,10 @@ export default function NewCoursePage() {
     (!!date && date !== todayIso()) ||
     startMin !== DEFAULT_START ||
     endMin !== DEFAULT_END ||
-    modesTouched;
+    modesTouched ||
+    mixTouched ||
+    noteOn ||
+    !!note.trim();
   useEffect(() => {
     if (!ready) return;
     try {
@@ -223,10 +247,18 @@ export default function NewCoursePage() {
         modes: modesTouched ? modes : null,
         mustVisit,
         mustInput,
+        mix: mixTouched ? mix : null,
+        noteOn,
+        note,
       };
       localStorage.setItem(DRAFT_KEY, JSON.stringify(draft));
     } catch {}
-  }, [ready, dirty, profileId, title, regions, picked, date, startMin, endMin, modes, modesTouched, mustVisit, mustInput]);
+  }, [ready, dirty, profileId, title, regions, picked, date, startMin, endMin, modes, modesTouched, mustVisit, mustInput, mix, mixTouched, noteOn, note]);
+
+  /* ---- 시간대가 바뀌면 코스 구성도 맞춰요 (직접 바꿨으면 최대값 안으로만) ---- */
+  useEffect(() => {
+    setMix((cur) => (mixTouched ? clampMix(cur, startMin, endMin) : defaultMix(startMin, endMin)));
+  }, [startMin, endMin, mixTouched]);
 
   const resetAll = () => {
     try {
@@ -244,6 +276,10 @@ export default function NewCoursePage() {
     setMustInput("");
     setModesTouched(false);
     setModes(defaultModes(profile?.taste));
+    setMixTouched(false);
+    setMix(defaultMix(DEFAULT_START, DEFAULT_END));
+    setNoteOn(false);
+    setNote("");
     setTitleSugs([]);
     setFlash(null);
     app.toast("입력한 내용을 처음으로 되돌렸어요");
@@ -329,8 +365,13 @@ export default function NewCoursePage() {
     return () => clearTimeout(t);
   }, [flash]);
 
+  const mixEmpty = !mix.meals && !mix.cafes && !mix.walk && !mix.hobby;
   const submit = () => {
     if (!profile || !region) return showMissing();
+    if (mixEmpty) {
+      app.toast("식사·카페·산책·취미 활동 중 하나 이상 골라 주세요");
+      return;
+    }
     // 입력칸에 쓰고 [+]를 안 누른 장소도 빠뜨리지 않고 함께 보냅니다
     const typed = mustInput.trim();
     const must = typed && !mustVisit.includes(typed) && mustVisit.length < MAX_MUST ? [...mustVisit, typed] : mustVisit;
@@ -357,6 +398,7 @@ export default function NewCoursePage() {
       timeSlot,
       mustVisit: must,
       transportModes: modes,
+      mix: { ...mix, ...(noteOn && note.trim() ? { note: note.trim() } : {}) },
     });
     pending.current = p;
     p.then(() => {
@@ -428,24 +470,50 @@ export default function NewCoursePage() {
               </button>
             ))}
           </div>
-          {profile && (
-            <div className="mt-3 flex flex-wrap items-center gap-1.5">
-              {profile.tasteCardIds.map((id) => {
+          {profile &&
+            (() => {
+              // 취향은 2~3개만 먼저 보여 주고, [더 보기]를 누르면 전부 + [취향 수정]
+              const chips = profile.tasteCardIds.flatMap((id) => {
                 const t = chipOf(id);
-                return t ? (
-                  <span key={id} className="rounded-full bg-gray-100 px-2.5 py-1 text-xs text-gray-600">
-                    {t.emoji} {t.label}
-                  </span>
-                ) : null;
-              })}
-              <Link
-                href={`/profile/${profile.id}/edit`}
-                className="flex items-center gap-1 rounded-full border border-line px-2.5 py-1 text-xs font-semibold text-stone active:bg-sand"
-              >
-                <Pencil size={11} /> 취향 수정
-              </Link>
-            </div>
-          )}
+                return t ? [{ id, ...t }] : [];
+              });
+              const shown = tasteOpen ? chips : chips.slice(0, TASTE_PREVIEW);
+              const hidden = chips.length - shown.length;
+              return (
+                <div className="mt-3 flex flex-wrap items-center gap-1.5">
+                  {shown.map((t) => (
+                    <span key={t.id} className="rounded-full bg-gray-100 px-2.5 py-1 text-xs text-gray-600">
+                      {t.emoji} {t.label}
+                    </span>
+                  ))}
+                  {!tasteOpen ? (
+                    <button
+                      onClick={() => setTasteOpen(true)}
+                      aria-expanded={false}
+                      className="flex items-center gap-0.5 rounded-full px-2 py-1 text-xs font-semibold text-stone active:bg-sand"
+                    >
+                      {hidden > 0 ? `+${hidden} 더 보기` : "더 보기"} <ChevronDown size={12} />
+                    </button>
+                  ) : (
+                    <>
+                      <Link
+                        href={`/profile/${profile.id}/edit`}
+                        className="flex items-center gap-1 rounded-full border border-line px-2.5 py-1 text-xs font-semibold text-stone active:bg-sand"
+                      >
+                        <Pencil size={11} /> 취향 수정
+                      </Link>
+                      <button
+                        onClick={() => setTasteOpen(false)}
+                        aria-expanded
+                        className="flex items-center gap-0.5 rounded-full px-2 py-1 text-xs font-semibold text-stone active:bg-sand"
+                      >
+                        접기 <ChevronDown size={12} className="rotate-180" />
+                      </button>
+                    </>
+                  )}
+                </div>
+              );
+            })()}
         </Field>
 
         {/* 2. 제목 (선택) */}
@@ -600,6 +668,23 @@ export default function NewCoursePage() {
                 </button>
               );
             })}
+            {/* 일주일 뒤 날짜는 달력으로. 달력에서 고른 날짜는 이 버튼에 보여요 */}
+            {(() => {
+              const later = !!date && !dates.some((d) => d.iso === date);
+              return (
+                <button
+                  onClick={() => setCalendarOpen(true)}
+                  aria-label={later ? `${dateOf(date).getMonth() + 1}월 ${dateOf(date).getDate()}일 ${day}요일, 달력 보기` : "달력 보기"}
+                  className={cn(
+                    "flex h-[60px] shrink-0 flex-col items-center justify-center gap-0.5 rounded-xl border px-3 text-[11px] font-semibold",
+                    later ? "border-primary bg-primary text-white" : "border-line bg-surface text-stone",
+                  )}
+                >
+                  <CalendarDays size={18} />
+                  {later ? `${dateOf(date).getMonth() + 1}/${dateOf(date).getDate()} ${day}` : "달력 보기"}
+                </button>
+              );
+            })()}
           </div>
           {date && (
             <p className="mt-1.5 text-xs text-gray-500">
@@ -637,8 +722,94 @@ export default function NewCoursePage() {
           </div>
         </Field>
 
-        {/* 4. 주 이동 수단 */}
-        <Field step={4} label="주 이동 수단" hint={`최대 ${MAX_MOVE_MODES}개 선택`}>
+        {/* 4. 코스 구성: 체크만 하면 돼요 (식사·카페는 횟수도) */}
+        <Field step={4} label="무엇을 넣을까요?" hint="중복 선택">
+          <div className="flex flex-col gap-2">
+            <MixRow
+              emoji="🍽️"
+              label="식사"
+              on={mix.meals > 0}
+              onToggle={() => {
+                setMixTouched(true);
+                setMix((m) => ({ ...m, meals: m.meals > 0 ? 0 : 1 }));
+              }}
+              count={mix.meals}
+              max={maxMeals(startMin, endMin)}
+              unit="끼"
+              onCount={(n) => {
+                setMixTouched(true);
+                setMix((m) => ({ ...m, meals: n }));
+              }}
+            />
+            <MixRow
+              emoji="☕"
+              label="카페"
+              on={mix.cafes > 0}
+              onToggle={() => {
+                setMixTouched(true);
+                setMix((m) => ({ ...m, cafes: m.cafes > 0 ? 0 : 1 }));
+              }}
+              count={mix.cafes}
+              max={maxCafes(startMin, endMin)}
+              unit="곳"
+              onCount={(n) => {
+                setMixTouched(true);
+                setMix((m) => ({ ...m, cafes: n }));
+              }}
+            />
+            <div className="flex flex-wrap gap-2">
+              <MixToggle
+                emoji="🌳"
+                label="산책"
+                on={mix.walk}
+                onToggle={() => {
+                  setMixTouched(true);
+                  setMix((m) => ({ ...m, walk: !m.walk }));
+                }}
+              />
+              <MixToggle
+                emoji="🎨"
+                label="취미 활동"
+                on={mix.hobby}
+                onToggle={() => {
+                  setMixTouched(true);
+                  setMix((m) => ({ ...m, hobby: !m.hobby }));
+                }}
+              />
+              <MixToggle emoji="✍️" label="직접 입력" on={noteOn} onToggle={() => setNoteOn((v) => !v)} />
+            </div>
+            {noteOn && (
+              <div>
+                <textarea
+                  value={note}
+                  maxLength={MIX_NOTE_MAX}
+                  rows={2}
+                  autoFocus={!note}
+                  onChange={(e) => setNote(e.target.value)}
+                  placeholder="편하게 적어 주세요. 예: 점심은 뜨끈한 국물, 보드게임 카페 꼭 가고 싶어요"
+                  className="w-full resize-none rounded-2xl border border-line bg-surface px-4 py-3 text-[15px] outline-none focus:ring-2 focus:ring-primary"
+                />
+                <p className="mt-1 text-right font-num text-[11px] text-gray-400">
+                  {note.length}/{MIX_NOTE_MAX}
+                </p>
+              </div>
+            )}
+          </div>
+          <p className="mt-2 text-xs text-gray-500">
+            {!mix.meals && !mix.cafes && !mix.walk && !mix.hobby
+              ? "식사·카페·산책·취미 활동 중 하나 이상 골라 주세요"
+              : !mix.walk && !mix.hobby
+                ? "산책·취미 활동은 넣지 않고, 남는 시간은 여유 시간으로 비워 둬요"
+                : noteOn && note.trim()
+                  ? "적어 주신 요청은 AI가 해석해서 장소 찾기와 코스에 반영해요"
+                  : mixTouched
+                    ? "고른 횟수에 맞춰 코스를 짜요"
+                    : "시간대에 맞춰 골라 뒀어요. 바꾸면 그대로 반영해요"}
+          </p>
+        </Field>
+
+        {/* 5. 주 이동 수단 */}
+        <Field step={5} label="주 이동 수단" hint={`최대 ${MAX_MOVE_MODES}개 선택`}>
           <div className="grid grid-cols-3 gap-2">
             {MOVE_MODES.map((o) => {
               const on = modes.includes(o.id);
@@ -665,8 +836,8 @@ export default function NewCoursePage() {
           {profile && safetyNote(profile.taste) && <p className="mt-1 text-xs text-primary">{safetyNote(profile.taste)}</p>}
         </Field>
 
-        {/* 5. 필수 방문 장소 */}
-        <Field step={5} label="꼭 가고 싶은 곳이 있나요?" hint={`선택 · 최대 ${MAX_MUST}곳`}>
+        {/* 6. 필수 방문 장소 */}
+        <Field step={6} label="꼭 가고 싶은 곳이 있나요?" hint={`선택 · 최대 ${MAX_MUST}곳`}>
           <PlaceSearch
             query={mustInput}
             onQueryChange={setMustInput}
@@ -709,6 +880,17 @@ export default function NewCoursePage() {
           {canSubmit ? "코스 만들기" : !profileId ? "취향 프로필을 골라 주세요" : "지역을 골라 주세요"}
         </button>
       </div>
+
+      {/* 일주일 뒤 날짜 고르기 */}
+      <BottomSheet open={calendarOpen} onClose={() => setCalendarOpen(false)} title="날짜 고르기">
+        <DateCalendar
+          value={date}
+          onPick={(iso) => {
+            setDate(iso);
+            setCalendarOpen(false);
+          }}
+        />
+      </BottomSheet>
 
       {/* 생성 중 모달 */}
       <Modal open={modalOpen}>
@@ -866,5 +1048,92 @@ function Field({
       )}
       {children}
     </section>
+  );
+}
+
+/** 코스 구성 한 줄: 체크 + 횟수 [-][+] (식사·카페) */
+function MixRow({
+  emoji,
+  label,
+  on,
+  onToggle,
+  count,
+  max,
+  unit,
+  onCount,
+}: {
+  emoji: string;
+  label: string;
+  on: boolean;
+  onToggle: () => void;
+  count: number;
+  max: number;
+  unit: string;
+  onCount: (n: number) => void;
+}) {
+  return (
+    <div className={cn("flex h-14 items-center rounded-2xl border pr-2", on ? "border-primary bg-primary-soft" : "border-gray-200 bg-surface")}>
+      <button onClick={onToggle} aria-pressed={on} className="flex h-full flex-1 items-center gap-2.5 pl-4 text-left text-[15px] font-semibold">
+        <CheckBox on={on} />
+        <span className="text-lg">{emoji}</span>
+        <span className={on ? "text-primary" : "text-gray-700"}>{label}</span>
+      </button>
+      {on && (
+        <div className="flex items-center gap-1">
+          <button
+            onClick={() => onCount(Math.max(1, count - 1))}
+            disabled={count <= 1}
+            aria-label={`${label} 하나 줄이기`}
+            className="flex h-10 w-10 items-center justify-center rounded-full bg-surface text-foreground active:bg-sand disabled:opacity-30"
+          >
+            <Minus size={16} />
+          </button>
+          <span className="w-10 text-center font-num text-[15px] font-bold text-primary" aria-live="polite">
+            {count}
+            {unit}
+          </span>
+          <button
+            onClick={() => onCount(Math.min(max, count + 1))}
+            disabled={count >= max}
+            aria-label={`${label} 하나 늘리기`}
+            className="flex h-10 w-10 items-center justify-center rounded-full bg-surface text-foreground active:bg-sand disabled:opacity-30"
+          >
+            <Plus size={16} />
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** 코스 구성 체크 버튼 (산책·취미 활동·직접 입력) */
+function MixToggle({ emoji, label, on, onToggle }: { emoji: string; label: string; on: boolean; onToggle: () => void }) {
+  return (
+    <button
+      onClick={onToggle}
+      aria-pressed={on}
+      className={cn(
+        "flex h-11 items-center gap-1.5 rounded-full border pr-4 pl-3 text-sm font-semibold whitespace-nowrap",
+        on ? "border-primary bg-primary-soft text-primary" : "border-gray-200 bg-surface text-gray-700",
+      )}
+    >
+      <CheckBox on={on} small />
+      <span>{emoji}</span>
+      {label}
+    </button>
+  );
+}
+
+function CheckBox({ on, small = false }: { on: boolean; small?: boolean }) {
+  return (
+    <span
+      className={cn(
+        "flex shrink-0 items-center justify-center rounded-md",
+        small ? "h-4 w-4" : "h-5 w-5",
+        on ? "bg-primary text-white" : "border border-line-strong bg-surface",
+      )}
+    >
+      {on && <Check size={small ? 11 : 13} strokeWidth={3} />}
+    </span>
   );
 }

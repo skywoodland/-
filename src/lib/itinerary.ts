@@ -29,7 +29,7 @@ export const MOVE_MODES: { id: MoveMode; emoji: string; label: string }[] = [
   { id: "transit", emoji: "🚌", label: "대중교통" },
   { id: "car", emoji: "🚗", label: "자가용" },
   { id: "taxi", emoji: "🚕", label: "택시" },
-  { id: "bike", emoji: "🚲", label: "자전거·따릉이" },
+  { id: "bike", emoji: "🚲", label: "자전거" },
   { id: "kickboard", emoji: "🛴", label: "전동킥보드" },
 ];
 export const MAX_MOVE_MODES = 2;
@@ -237,7 +237,7 @@ export function planLeg(from: Pick<Place, "x" | "y">, to: Pick<Place, "x" | "y">
         tip = `택시로 약 ${minutes}분이에요${walkMin <= 40 ? ` (걸으면 ${walkMin}분)` : ""}.`;
         break;
       case "bike":
-        tip = `${ctx.seoul ? "따릉이" : "자전거"}로 약 ${minutes}분이에요 (걸으면 ${walkMin}분).`;
+        tip = `자전거로 약 ${minutes}분이에요 (걸으면 ${walkMin}분).`;
         break;
       case "kickboard":
         tip = `전동킥보드로 약 ${minutes}분이에요. 헬멧 착용하고 안전하게 이동하세요!`;
@@ -257,7 +257,7 @@ export function planLegAs(from: Pick<Place, "x" | "y">, to: Pick<Place, "x" | "y
     transit: `대중교통으로 약 ${minutes}분이에요.`,
     car: `차로 약 ${minutes}분이에요. 도착지 주차 가능 여부를 미리 확인해 주세요.`,
     taxi: `택시로 약 ${minutes}분이에요.`,
-    bike: `${ctx.seoul ? "따릉이" : "자전거"}로 약 ${minutes}분이에요.`,
+    bike: `자전거로 약 ${minutes}분이에요.`,
     kickboard: `전동킥보드로 약 ${minutes}분이에요. 헬멧 착용하고 안전하게 이동하세요!`,
   };
   return { distanceMeters: d, estimatedMoveMinutes: minutes, mode, moveTip: tips[mode], chosen: true };
