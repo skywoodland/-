@@ -43,7 +43,7 @@ function validate(b: Record<string, unknown>): AlternativesRequest | string {
       end: num(raw.end) ?? 660,
     });
   }
-  const excludeIds = Array.isArray(b.excludeIds) ? b.excludeIds.map((v) => str(v, 60)).filter(Boolean).slice(0, 80) : [];
+  const excludeIds = Array.isArray(b.excludeIds) ? b.excludeIds.map((v) => str(v, 60)).filter(Boolean).slice(0, 400) : [];
   return { day, stops, excludeIds, profileId: str(b.profileId, 40) || undefined };
 }
 

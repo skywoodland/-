@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { db } from "@/lib/server/db";
 import { toMyCourse } from "@/lib/server/mappers";
 import { jsonError, withUser } from "@/lib/server/session";
-import { readJson, validDay, validStops } from "@/lib/server/validate";
+import { cleanStops, readJson, validDay } from "@/lib/server/validate";
 
 export const runtime = "nodejs";
 type Ctx = { params: Promise<{ id: string }> };
@@ -15,8 +15,12 @@ export const PATCH = withUser<Ctx>(async (user, { params }, req) => {
   const data: { isPinned?: boolean; spots?: object[]; title?: string; startMin?: number; dayOfWeek?: string } = {};
   if (typeof b.pinned === "boolean") data.isPinned = b.pinned;
   if (b.stops !== undefined) {
-    if (!validStops(b.stops)) return jsonError(400, "코스 장소 데이터가 올바르지 않아요");
-    data.spots = b.stops as object[];
+    const stops = cleanStops(b.stops);
+    if (!stops) {
+      console.warn("[course PATCH] 장소 데이터 거절", JSON.stringify(b.stops)?.slice(0, 500));
+      return jsonError(400, "코스 장소 데이터가 올바르지 않아요");
+    }
+    data.spots = stops as unknown as object[];
   }
   if (typeof b.title === "string" && b.title.trim()) data.title = b.title.trim().slice(0, 40);
   if (validDay(b.day)) data.dayOfWeek = b.day;

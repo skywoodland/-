@@ -162,7 +162,12 @@ export interface EditorStop {
   moveMode?: { mode: MoveMode; toId: string };
   /** 고정: [AI로 다시 짜기]를 해도 이 장소는 남겨요 (최대 3곳) */
   locked?: boolean;
+  /** 이 자리에서 이미 보여 줬거나 월드컵에서 떨어진 장소 id — 새 후보를 찾을 때 다시 내놓지 않아요 (최대 SEEN_MAX) */
+  seenIds?: string[];
 }
+
+/** 장소 하나에 기억해 둘 '이미 본 후보' 수 */
+export const SEEN_MAX = 60;
 
 /* ---------------- 게시 꾸미기 (Course.publishMeta) ---------------- */
 

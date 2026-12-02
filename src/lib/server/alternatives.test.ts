@@ -68,3 +68,30 @@ describe("카페 예비안 순서", () => {
     expect(out.length).toBeGreaterThanOrEqual(4);
   });
 });
+
+describe("한식 자리의 새로운 맛", () => {
+  it("1순위가 한식이면 새로운 맛은 고깃집·횟집 같은 한식 갈래 말고 다른 나라 음식부터", () => {
+    const korean = [
+      kp("국밥집2", "음식점 > 한식 > 국밥"),
+      kp("고깃집", "음식점 > 한식 > 육류,고기"),
+      kp("횟집", "음식점 > 한식 > 해물,생선"),
+      kp("갈비집", "음식점 > 한식 > 육류,고기 > 갈비"),
+      kp("곱창집", "음식점 > 한식 > 곱창,막창"),
+      kp("피자집", "음식점 > 양식 > 피자"),
+      kp("초밥집", "음식점 > 일식 > 초밥,롤"),
+    ];
+    const kStop = { place: { id: "kakao-k", name: "백반집", category: "한식", slotType: "MEAL" as const, kind: "food" as const, x: 127.05, y: 37.54 } };
+    const out = orderAlternatives(kStop, korean, { ...emptyTaste(), likeFoods: ["korean"] }, () => 0);
+    expect(out[0].main.tag).toBe("1순위 · 한식");
+    const news = out.filter((o) => o.main.tag.startsWith("새로운 맛")).slice(0, 2).map((o) => foodFamily(o.main.k));
+    expect(news.sort()).toEqual(["양식", "일식"]);
+  });
+});
+
+describe("후보가 적을 때", () => {
+  it("예비(쉬는 날 대신)로 빼 두지 않고 본 후보 5곳을 먼저 채워요", () => {
+    const cafes = Array.from({ length: 6 }, (_, i) => kp(`카페${i}`, "음식점 > 카페 > 커피전문점", "CAFE", "cafe"));
+    const cafeStop = { place: { id: "kakao-y", name: "어떤카페", category: "커피전문점", slotType: "CAFE" as const, kind: "cafe" as const, x: 127.05, y: 37.54 } };
+    expect(orderAlternatives(cafeStop, cafes, emptyTaste(), () => 0)).toHaveLength(5);
+  });
+});

@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { db } from "@/lib/server/db";
 import { toMyCourse } from "@/lib/server/mappers";
 import { jsonError, withUser } from "@/lib/server/session";
-import { readJson, validDay, validStops } from "@/lib/server/validate";
+import { cleanStops, readJson, validDay } from "@/lib/server/validate";
 import { grantInviteReward } from "@/lib/server/rewards";
 
 export const runtime = "nodejs";
@@ -19,12 +19,13 @@ export const POST = withUser(async (user, _ctx, req) => {
   const region = String(c.region ?? "")
     .trim()
     .slice(0, 62);
+  const stops = cleanStops(c.stops);
   if (
     !title ||
     !region ||
     !validDay(c.day) ||
     typeof c.timeSlot !== "string" ||
-    !validStops(c.stops)
+    !stops
   ) {
     return jsonError(400, "코스 데이터가 올바르지 않아요");
   }
@@ -51,7 +52,7 @@ export const POST = withUser(async (user, _ctx, req) => {
         dayOfWeek: c.day as string,
         timeSlot: (c.timeSlot as string).slice(0, 20),
         startMin: Number.isInteger(c.startMin) ? (c.startMin as number) : 600,
-        spots: c.stops as object[],
+        spots: stops as unknown as object[],
         summary: typeof c.summary === "string" ? c.summary.slice(0, 300) : null,
         source,
         notices: Array.isArray(c.notices)

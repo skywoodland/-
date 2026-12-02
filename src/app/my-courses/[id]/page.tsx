@@ -59,7 +59,7 @@ import { RouteArtSection } from "@/components/RouteArtSection";
 import { ADD_CATEGORIES, defaultStay, type AddCategory, type NearbyRequest } from "@/lib/addPlace";
 import { DAYS } from "@/lib/mock";
 import { chipLabels } from "@/lib/taste";
-import { ALT_COUNT, type EditorStop, type GenerateCourseRequest, type GenerateCourseResponse, type MyCourse, type Place } from "@/lib/types";
+import { ALT_COUNT, SEEN_MAX, type EditorStop, type GenerateCourseRequest, type GenerateCourseResponse, type MyCourse, type Place } from "@/lib/types";
 import { PlaceWorldCup, type CupMeta } from "@/components/PlaceWorldCup";
 import { TRAVEL_MIN, categoryLabel, cn, formatDuration, formatMin, stopStartTimes } from "@/lib/utils";
 import {
@@ -309,12 +309,40 @@ function Editor({ course }: { course: MyCourse }) {
     commit({ stops: stops.map((s, j) => (j === i ? { ...s, selected: optionIdx } : s)) }, `${stops[i].options[optionIdx].name}(으)로 바꿨어요`);
   };
 
-  /** 새 후보 받기: 지금 장소만 남기고 예비안을 다시 찾아요 (지금 후보는 제외하고) */
+  /**
+   * 월드컵 결과 반영: 우승한 곳이 코스에 들어가고, 진 후보는 이 자리의 '이미 본 곳'에 넣어 다시는 추천하지 않아요.
+   * 아직 대결하지 않은 후보만 예비안으로 남기고, 남은 후보가 없으면 새 후보를 바로 찾아 둬요 (이미 본 곳은 빼고).
+   * 토스트의 [되돌리기]로 진 후보까지 그대로 되돌릴 수 있어요.
+   */
+  const finishCup = (i: number, k: number, lost: number[]) => {
+    setSwapIdx(null);
+    const s = stops[i];
+    const winner = s.options[k];
+    if (!winner) return;
+    const lostIds = new Set(lost.map((n) => s.options[n]?.id).filter(Boolean) as string[]);
+    lostIds.delete(winner.id);
+    if (k === s.selected && !lostIds.size) return; // 대결 없이 그대로
+    const rest = s.options.filter((o, n) => n !== k && !lostIds.has(o.id));
+    const seenIds = [...new Set([...(s.seenIds ?? []), ...lostIds])].slice(-SEEN_MAX);
+    const next: EditorStop = { ...s, options: [winner, ...rest], selected: 0, seenIds };
+    if (!rest.length && !s.fixed) next.altsPending = true;
+    const changed = k !== s.selected;
+    commit(
+      { stops: stops.map((x, j) => (j === i ? next : x)) },
+      changed ? `${winner.name}(으)로 바꿨어요` : `'${winner.name}' 그대로 둘게요. 진 후보는 다시 추천하지 않아요`,
+    );
+    if (next.altsPending) app.loadAlternatives(course.id);
+  };
+
+  /** 새 후보 받기: 지금 장소만 남기고 예비안을 다시 찾아요 (지금까지 보여 준 후보는 모두 제외하고) */
   const refreshAlternatives = (i: number) => {
     const s = stops[i];
     const cur = placeOf(s);
-    app.updateMyCourse(course.id, { stops: stops.map((x, j) => (j === i ? { ...x, options: [cur], selected: 0, altsPending: true } : x)) });
-    app.loadAlternatives(course.id, undefined, s.options.map((o) => o.id));
+    const seenIds = [...new Set([...(s.seenIds ?? []), ...s.options.map((o) => o.id).filter((id) => id !== cur.id)])].slice(-SEEN_MAX);
+    app.updateMyCourse(course.id, {
+      stops: stops.map((x, j) => (j === i ? { ...x, options: [cur], selected: 0, altsPending: true, seenIds } : x)),
+    });
+    app.loadAlternatives(course.id);
   };
 
   /** 직접 검색한 장소로 바꾸기: 예비안에 있으면 그걸 고르고, 없으면 예비안에 넣어서 골라요 */
@@ -1168,7 +1196,7 @@ function Editor({ course }: { course: MyCourse }) {
             day={course.day}
             altStatus={altStatus}
             onRetry={() => refreshAlternatives(swapIdx)}
-            onPick={(k) => (k === stops[swapIdx].selected ? setSwapIdx(null) : swapTo(swapIdx, k))}
+            onPick={(k, lost) => finishCup(swapIdx, k, lost)}
             onPickPlace={(place) => swapToPlace(swapIdx, place)}
             onMore={() => refreshAlternatives(swapIdx)}
             profileId={course.profileId}
@@ -1618,7 +1646,8 @@ function SwapList({
   day: string;
   altStatus?: "loading" | "done" | "error";
   onRetry: () => void;
-  onPick: (optionIdx: number) => void;
+  /** 월드컵 결과: 우승 후보 + 진 후보들 */
+  onPick: (optionIdx: number, lost: number[]) => void;
   /** 직접 검색해서 고른 장소로 바꾸기 */
   onPickPlace: (p: Place) => void;
   /** 지금 예비안을 버리고 새 후보 받기 */

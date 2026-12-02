@@ -37,6 +37,14 @@ const FAMILY_WORD: Record<string, string> = {
 };
 /** 새 계열을 고를 때 먼저 볼 순서 (흔한 것부터, 매번 조금씩 섞어요) */
 const NEW_FAMILIES = ["양식", "일식", "한식", "중식", "아시안", "고기", "분식", "해산물", "퓨전", "치킨", "패스트푸드"];
+/** 주변이 한식 위주여도 따로 찾아 볼 다른 나라 음식 */
+const FOREIGN_FAMILIES = ["양식", "일식", "중식", "아시안"];
+/**
+ * 사람이 느끼는 '큰 갈래'. 고깃집·횟집·국밥집은 계열 이름은 달라도 모두 한식으로 느껴져서,
+ * '새로운 맛'은 갈래가 다른 곳부터 골라요.
+ */
+const BROAD: Record<string, string> = { 한식: "한식", 고기: "한식", 해산물: "한식", 치킨: "간편식", 패스트푸드: "간편식" };
+const broadOf = (kind: string) => BROAD[kind] ?? (NEW_FAMILIES.includes(kind) ? kind : "한식");
 
 type Stop = AlternativesRequest["stops"][number];
 type AltPick = { k: KakaoPlace; tag: string };
@@ -70,14 +78,24 @@ async function searchNear(key: string, stop: Stop, taste?: TasteDetail): Promise
   const pet = taste?.pet === "required" ? "애견동반 " : "";
   const jobs: Promise<KakaoPlace[]>[] = [keyword(key, `${pet}${place.category}`, near)];
   if (place.slotType === "MEAL") {
-    for (const like of (taste?.likeFoods ?? []).slice(0, 2)) {
-      const fam = LIKE_FAMILY[like];
-      if (fam) jobs.push(keyword(key, `${pet}${FAMILY_WORD[fam] ?? fam}`, near));
-    }
-    // 주변 음식점 전체 (여러 계열이 섞이게 2쪽)
-    jobs.push(category(key, "FD6", { ...at, radius: NEAR_RADIUS, page: 1 }), category(key, "FD6", { ...at, radius: NEAR_RADIUS, page: 2 }));
+    const likes = (taste?.likeFoods ?? []).slice(0, 2).map((l) => LIKE_FAMILY[l]).filter(Boolean);
+    for (const fam of likes) jobs.push(keyword(key, `${pet}${FAMILY_WORD[fam] ?? fam}`, near));
+    // 다른 나라 음식도 일부러 찾아요 (주변이 한식 위주면 '새로운 맛'도 결국 한식만 나오던 문제)
+    for (const fam of FOREIGN_FAMILIES.filter((f) => !likes.includes(f))) jobs.push(keyword(key, `${pet}${FAMILY_WORD[fam] ?? fam}`, near));
+    // 주변 음식점 전체 (여러 계열이 섞이게 3쪽)
+    for (const page of [1, 2, 3]) jobs.push(category(key, "FD6", { ...at, radius: NEAR_RADIUS, page }));
   } else if (place.slotType === "CAFE" || place.kind === "cafe") {
-    jobs.push(category(key, "CE7", { ...at, radius: NEAR_RADIUS }), keyword(key, "디저트카페", near), keyword(key, "베이커리", near));
+    // 카페는 체인을 늘 빼서 남는 곳이 적어요 → 넓게, 여러 쪽 (후보가 1~2곳밖에 안 나오던 문제)
+    const wide = { ...at, radius: 2000 };
+    jobs.push(
+      ...[1, 2, 3].map((page) => category(key, "CE7", { ...wide, page })),
+      keyword(key, `${pet}카페`, { ...near, radius: 2000 }),
+      keyword(key, `${pet}카페`, { ...near, radius: 2000, page: 2 }),
+      keyword(key, "디저트카페", near),
+      keyword(key, "베이커리카페", near),
+      keyword(key, "로스터리카페", near),
+      keyword(key, "브런치카페", near),
+    );
   } else if (place.slotType === "BAR") {
     jobs.push(keyword(key, "술집", near), keyword(key, "와인바", near), keyword(key, "이자카야", near));
   } else {
@@ -109,12 +127,14 @@ export function orderAlternatives(
   const left = [...pool].sort((a, b) => dist(a) - dist(b));
   const curKey = kindKey({ name: stop.place.name, categoryName: stop.place.category }, slot);
   const takenKinds = new Set<string>();
+  const takenBroad = new Set<string>();
   const out: { main: AltPick; backup?: AltPick }[] = [];
 
-  /** 조건에 맞는 가까운 곳 2개(본안+예비)를 빼 와요 */
+  /** 조건에 맞는 가까운 곳을 빼 와요. 후보가 넉넉할 때만 예비(쉬는 날 대신 쓸 곳)도 하나 더 */
   const take = (test: (k: KakaoPlace) => boolean, tag: (k: KakaoPlace) => string) => {
     const hit: KakaoPlace[] = [];
-    for (let i = 0; i < left.length && hit.length < 2; i++) {
+    const want = left.length > (ALT_COUNT - out.length) * 2 ? 2 : 1;
+    for (let i = 0; i < left.length && hit.length < want; i++) {
       if (test(left[i])) {
         hit.push(left[i]);
         left.splice(i, 1);
@@ -123,15 +143,22 @@ export function orderAlternatives(
     }
     if (!hit.length) return false;
     takenKinds.add(kindKey(hit[0], slot));
+    if (slot === "MEAL") takenBroad.add(broadOf(kindKey(hit[0], slot)));
     out.push({ main: { k: hit[0], tag: tag(hit[0]) }, ...(hit[1] ? { backup: { k: hit[1], tag: tag(hit[1]) } } : {}) });
     return true;
   };
-  /** 아직 안 나온 새 종류 하나 (흔한 순서를 살짝 섞어서, 그 종류 중 가장 가까운 곳) */
+  /**
+   * 아직 안 나온 새 종류 하나 (흔한 순서를 살짝 섞어서, 그 종류 중 가장 가까운 곳).
+   * 식사는 큰 갈래(한식·양식·일식…)가 아직 안 나온 계열을 먼저 골라요.
+   */
   const takeNew = (avoid: Set<string>, label: (kind: string) => string) => {
-    const kinds = [...new Set(left.map((k) => kindKey(k, slot)))].filter((x) => !avoid.has(x) && !takenKinds.has(x));
+    let kinds = [...new Set(left.map((k) => kindKey(k, slot)))].filter((x) => !avoid.has(x) && !takenKinds.has(x));
     if (!kinds.length) return false;
     let order = kinds;
     if (slot === "MEAL") {
+      const avoidBroad = new Set([...avoid].map(broadOf).concat([...takenBroad]));
+      const fresh = kinds.filter((x) => !avoidBroad.has(broadOf(x)));
+      if (fresh.length) kinds = fresh;
       const common = shuffle(NEW_FAMILIES.slice(0, 5)).concat(NEW_FAMILIES.slice(5));
       order = [...kinds].sort((a, b) => (common.indexOf(a) + 1 || 99) - (common.indexOf(b) + 1 || 99));
     } else {
@@ -145,6 +172,8 @@ export function orderAlternatives(
     const likes = (taste?.likeFoods ?? []).map((l) => LIKE_FAMILY[l]).filter(Boolean).slice(0, 2);
     // 1·2순위 (좋아하는 음식이 없으면 지금 가게와 같은 계열을 1순위처럼)
     const ranks = likes.length ? likes : [curKey];
+    // 지금 가게의 갈래도 '이미 나온 것'으로 쳐요 (한식 자리에서 새로운 맛이 또 한식이지 않게)
+    takenBroad.add(broadOf(curKey));
     ranks.forEach((fam, i) => {
       const ok = take((k) => kindKey(k, slot) === fam, () => (likes.length ? `${i + 1}순위 · ${fam}` : `비슷한 맛 · ${fam}`));
       if (!ok) takeNew(new Set(ranks), (f) => `새로운 맛 · ${f}`);
@@ -253,12 +282,19 @@ export async function findAlternatives(
     const { status } = await fillHours(all);
     const byId = new Map(all.map((p) => [p.id, p]));
     plans.forEach(({ stop, ordered }, i) => {
+      const open = (p: Place | undefined): p is Place => !!p && !isOffDay(p, status.get(p.id), req.day, stop.start, stop.end);
+      const spare: Place[] = [];
       result[i].places = ordered.flatMap((o) => {
         const main = byId.get(`kakao-${o.main.k.id}`)!;
-        if (!isOffDay(main, status.get(main.id), req.day, stop.start, stop.end)) return [main];
         const b = o.backup && byId.get(`kakao-${o.backup.k.id}`);
-        return b && !isOffDay(b, status.get(b.id), req.day, stop.start, stop.end) ? [b] : [];
+        if (open(main)) {
+          if (open(b)) spare.push(b);
+          return [main];
+        }
+        return open(b) ? [b] : [];
       });
+      // 쉬는 곳을 빼서 모자라면 남은 예비로 채워요
+      while (result[i].places.length < ALT_COUNT && spare.length) result[i].places.push(spare.shift()!);
     });
   }
 

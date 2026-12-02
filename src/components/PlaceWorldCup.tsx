@@ -20,7 +20,8 @@ function blurbOf(p: Place) {
   return cands.find((t) => t && !generic.test(t))?.trim() || categoryLabel(p.category);
 }
 
-type State = { champ: number; queue: number[]; round: number };
+/** out = 대결에서 진 후보 (정하면 다시는 추천하지 않아요) */
+type State = { champ: number; queue: number[]; round: number; out: number[] };
 
 /**
  * 장소 바꾸기 월드컵: 지금 장소 vs 예비안 하나씩. 고른 쪽이 남고, 다음 후보가 도전해요.
@@ -44,13 +45,13 @@ export function PlaceWorldCup({
   failed?: boolean;
   metaOf: (k: number) => CupMeta;
   onRetry: () => void;
-  /** 최종 우승한 장소로 정하기 */
-  onChoose: (k: number) => void;
+  /** 우승한 장소로 정하기. lost = 대결에서 진 후보 (다시 추천하지 않아요), 아직 대결 안 한 후보는 그대로 남아요 */
+  onChoose: (k: number, lost: number[]) => void;
   /** 새 후보 받기 (지금 예비안은 버리고 다시 찾아요) */
   onMore?: () => void;
 }) {
   const challengers = useMemo(() => options.map((_, k) => k).filter((k) => k !== selected), [options, selected]);
-  const fresh = (): State => ({ champ: selected, queue: challengers, round: 1 });
+  const fresh = (): State => ({ champ: selected, queue: challengers, round: 1, out: [] });
   const [st, setSt] = useState<State>(fresh);
   const [history, setHistory] = useState<State[]>([]);
   /** 방금 진 쪽 (사라지는 애니메이션용) */
@@ -74,7 +75,12 @@ export function PlaceWorldCup({
     setLeaving(side === "left" ? "right" : "left");
     setTimeout(() => {
       setHistory((h) => [...h, st]);
-      setSt((s) => ({ champ: side === "left" ? s.champ : s.queue[0], queue: s.queue.slice(1), round: s.round + 1 }));
+      setSt((s) => ({
+        champ: side === "left" ? s.champ : s.queue[0],
+        queue: s.queue.slice(1),
+        round: s.round + 1,
+        out: [...s.out, side === "left" ? s.queue[0] : s.champ],
+      }));
       setLeaving(null);
     }, 220);
   };
@@ -132,14 +138,15 @@ export function PlaceWorldCup({
         </div>
         <div className="mt-5 flex flex-col gap-2">
           {changed ? (
-            <button onClick={() => onChoose(st.champ)} className="h-13 rounded-2xl bg-primary py-3.5 text-[15px] font-bold text-white active:bg-primary-strong">
+            <button onClick={() => onChoose(st.champ, st.out)} className="h-13 rounded-2xl bg-primary py-3.5 text-[15px] font-bold text-white active:bg-primary-strong">
               {winner.name}(으)로 바꾸기
             </button>
           ) : (
-            <button onClick={() => onChoose(selected)} className="h-13 rounded-2xl bg-primary py-3.5 text-[15px] font-bold text-white active:bg-primary-strong">
+            <button onClick={() => onChoose(selected, st.out)} className="h-13 rounded-2xl bg-primary py-3.5 text-[15px] font-bold text-white active:bg-primary-strong">
               그대로 두기
             </button>
           )}
+          <p className="text-center text-[11.5px] text-stone">진 후보는 다시 추천하지 않고, 다음엔 새 후보로 대결해요</p>
           <div className="flex gap-2">
             <button onClick={restart} className="flex h-11 flex-1 items-center justify-center gap-1 rounded-2xl bg-sand text-[13px] font-semibold text-gray-600">
               <RotateCcw size={14} /> 처음부터 다시
@@ -196,7 +203,7 @@ export function PlaceWorldCup({
           <Undo2 size={13} /> 되돌리기
         </button>
         {st.champ !== selected && (
-          <button onClick={() => onChoose(st.champ)} className="rounded-full px-2 py-1.5 text-primary">
+          <button onClick={() => onChoose(st.champ, st.out)} className="rounded-full px-2 py-1.5 text-primary">
             여기서 정하기
           </button>
         )}

@@ -152,6 +152,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [saveStatus, setSaveStatus] = useState<Record<string, "saving" | "saved" | "error">>({});
   const [altStatus, setAltStatus] = useState<Record<string, "loading" | "done" | "error">>({});
   const altInflight = useRef(new Set<string>());
+  const altAgain = useRef(new Set<string>());
 
   /** action(예: 되돌리기)이 있는 토스트는 새로 뜨면 이전 action 토스트를 대신하고, 버튼을 누르면 바로 닫혀요 */
   const toast = useCallback<AppState["toast"]>((message, action) => {
@@ -272,7 +273,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
    * 받는 사이 순서·시간을 바꿔도 되도록, 응답이 오면 그때의 최신 코스에 장소 key로 합쳐요.
    */
   const loadAlternatives = async (courseId: string, given?: MyCourse, extraExclude: string[] = []) => {
-    if (altInflight.current.has(courseId)) return;
+    if (altInflight.current.has(courseId)) {
+      // 찾는 중에 또 부르면 (다른 장소의 새 후보 등) 끝난 뒤 한 번 더 찾아요
+      altAgain.current.add(courseId);
+      return;
+    }
     const course = given ?? coursesRef.current.find((c) => c.id === courseId);
     if (!course) return;
     const times = stopStartTimes(course.startMin, course.stops);
@@ -287,7 +292,14 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       const body: AlternativesRequest = {
         profileId: course.profileId,
         day: course.day,
-        excludeIds: [...course.stops.flatMap((s) => s.options.map((o) => o.id)), ...extraExclude].slice(0, 80),
+        // 지금 코스의 모든 후보 + 이미 보여 줬거나 월드컵에서 떨어진 곳은 다시 내놓지 않아요
+        excludeIds: [
+          ...new Set([
+            ...course.stops.flatMap((s) => s.options.map((o) => o.id)),
+            ...course.stops.flatMap((s) => s.seenIds ?? []),
+            ...extraExclude,
+          ]),
+        ].slice(0, 400),
         stops: pending.map(({ s, i }) => {
           const p = s.options[s.selected];
           return {
@@ -317,6 +329,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       setAltStatus((m) => ({ ...m, [courseId]: "error" }));
     } finally {
       altInflight.current.delete(courseId);
+      if (altAgain.current.delete(courseId)) loadAlternatives(courseId);
     }
   };
 
