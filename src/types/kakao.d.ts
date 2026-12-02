@@ -16,9 +16,15 @@ declare namespace kakao.maps {
     setZoomable(zoomable: boolean): void;
     setDraggable(draggable: boolean): void;
     relayout(): void;
+    panTo(latlng: LatLng): void;
+    addControl(control: ZoomControl, position: number): void;
   }
+  class ZoomControl {
+    constructor();
+  }
+  const ControlPosition: { RIGHT: number; TOPRIGHT: number; BOTTOMRIGHT: number };
   class CustomOverlay {
-    constructor(options: { position: LatLng; content: HTMLElement | string; yAnchor?: number; xAnchor?: number; zIndex?: number; map?: Map });
+    constructor(options: { position: LatLng; content: HTMLElement | string; yAnchor?: number; xAnchor?: number; zIndex?: number; clickable?: boolean; map?: Map });
     setMap(map: Map | null): void;
   }
   class Polyline {

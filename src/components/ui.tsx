@@ -64,7 +64,18 @@ export function Modal({
 
 /* ---------------- Header ---------------- */
 
-export function SubHeader({ title, right }: { title?: string; right?: React.ReactNode }) {
+export function SubHeader({
+  title,
+  right,
+  onTitleClick,
+  titleLabel,
+}: {
+  title?: string;
+  right?: React.ReactNode;
+  /** 있으면 제목을 눌러 바꿀 수 있어요 */
+  onTitleClick?: () => void;
+  titleLabel?: string;
+}) {
   const router = useRouter();
   return (
     <header className="sticky top-0 z-20 flex h-14 items-center gap-1 border-b border-line/70 bg-background/90 px-2 backdrop-blur">
@@ -75,7 +86,15 @@ export function SubHeader({ title, right }: { title?: string; right?: React.Reac
       >
         <ChevronLeft size={26} strokeWidth={1.8} />
       </button>
-      <h1 className="flex-1 truncate text-[17px] font-bold">{title}</h1>
+      <h1 className="min-w-0 flex-1 truncate text-[17px] font-bold">
+        {onTitleClick ? (
+          <button onClick={onTitleClick} aria-label={titleLabel} className="max-w-full truncate rounded-lg px-1 text-left active:bg-sand">
+            {title}
+          </button>
+        ) : (
+          title
+        )}
+      </h1>
       {right}
     </header>
   );
@@ -158,9 +177,15 @@ function MapGround() {
 export function RouteMap({
   points,
   className,
+  onPinClick,
+  selected,
 }: {
   points: { emoji: string; name: string; x?: number; y?: number }[];
+  /** 높이를 정하면 기본 높이(h-44) 대신 써요 */
   className?: string;
+  /** 핀을 누르면 그 장소 순서(0부터) */
+  onPinClick?: (i: number) => void;
+  selected?: number | null;
 }) {
   const n = points.length;
   const hasGeo = n > 1 && points.every((p) => typeof p.x === "number" && typeof p.y === "number");
@@ -170,7 +195,7 @@ export function RouteMap({
     return { x, y };
   });
   return (
-    <div className={cn("relative h-44 overflow-hidden", className)} style={{ background: MAP.ground }}>
+    <div className={cn("relative overflow-hidden", className ?? "h-44")} style={{ background: MAP.ground }}>
       <svg viewBox="0 0 100 100" preserveAspectRatio="none" className="absolute inset-0 h-full w-full" aria-hidden>
         <MapGround />
         <path
@@ -184,20 +209,37 @@ export function RouteMap({
         />
       </svg>
       {coords.map((c, i) => (
-        <div
+        <button
           key={i}
-          className="absolute flex -translate-x-1/2 -translate-y-full flex-col items-center"
+          type="button"
+          tabIndex={onPinClick ? 0 : -1}
+          aria-label={`${i + 1}번 ${points[i].name}`}
+          onClick={() => onPinClick?.(i)}
+          className={cn(
+            "absolute flex -translate-x-1/2 -translate-y-full flex-col items-center p-1",
+            !onPinClick && "pointer-events-none",
+          )}
           style={{ left: `${c.x}%`, top: `${c.y}%` }}
         >
-          <span className="mb-1 max-w-20 truncate rounded-full border border-line bg-white/95 px-2 py-0.5 text-[10px] font-semibold">
+          <span
+            className={cn(
+              "mb-1 max-w-20 truncate rounded-full border bg-white/95 px-2 py-0.5 text-[10px] font-semibold",
+              selected === i ? "border-foreground" : "border-line",
+            )}
+          >
             {points[i].name}
           </span>
-          <span className="font-num flex h-6 w-6 items-center justify-center rounded-full border-2 border-white bg-primary text-[11px] font-bold text-white shadow-md">
+          <span
+            className={cn(
+              "font-num flex h-6 w-6 items-center justify-center rounded-full border-2 border-white text-[11px] font-bold text-white shadow-md transition-transform",
+              selected === i ? "scale-125 bg-foreground" : "bg-primary",
+            )}
+          >
             {i + 1}
           </span>
-        </div>
+        </button>
       ))}
-      <span className="absolute right-2 bottom-2 rounded-full border border-line bg-white/85 px-2 py-0.5 text-[10px] text-stone">
+      <span className="absolute bottom-2 left-2 rounded-full border border-line bg-white/85 px-2 py-0.5 text-[10px] text-stone">
         동선 미리보기
       </span>
     </div>

@@ -323,3 +323,17 @@
   font-variant-numeric: tabular-nums;
   box-shadow: 0 2px 6px rgba(30, 29, 27, 0.18);
 }
+/* 누를 수 있는 핀 (지도에서 핀을 누르면 그 장소로) */
+.mdr-pin.is-clickable {
+  pointer-events: auto;
+  cursor: pointer;
+  padding: 4px;
+  margin: -4px;
+}
+.mdr-pin.is-selected .mdr-pin-num {
+  transform: scale(1.25);
+  background: var(--foreground);
+}
+.mdr-pin.is-selected .mdr-pin-label {
+  border-color: var(--foreground);
+}

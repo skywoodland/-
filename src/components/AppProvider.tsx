@@ -76,6 +76,8 @@ interface AppState {
   saveCourse: (c: MyCourse) => Promise<MyCourse>;
   /** 화면은 바로 바꾸고, DB 저장은 잠깐 모았다가 한 번에 (연속 ±30분 클릭 대비) */
   updateMyCourse: (id: string, patch: Partial<MyCourse>) => void;
+  /** 코스별 저장 상태 (화면의 '저장 중…/저장됨' 표시용, 없으면 바뀐 것 없음) */
+  saveStatus: Record<string, "saving" | "saved" | "error">;
   /** 코스별 예비안 찾기 상태 (없으면 아직 시작 전) */
   altStatus: Record<string, "loading" | "done" | "error">;
   /** 아직 예비안이 없는 장소들의 B~E를 백그라운드로 찾아 붙이기 */
@@ -145,13 +147,24 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [generation, setGeneration] = useState<Generation>({ status: "idle", notify: true });
   const [toasts, setToasts] = useState<Toast[]>([]);
   const genRun = useRef(0);
+  const [saveStatus, setSaveStatus] = useState<Record<string, "saving" | "saved" | "error">>({});
   const [altStatus, setAltStatus] = useState<Record<string, "loading" | "done" | "error">>({});
   const altInflight = useRef(new Set<string>());
 
+  /** action(예: 되돌리기)이 있는 토스트는 새로 뜨면 이전 action 토스트를 대신하고, 버튼을 누르면 바로 닫혀요 */
   const toast = useCallback<AppState["toast"]>((message, action) => {
     const id = Date.now() + Math.random();
-    setToasts((t) => [...t, { id, message, action }]);
-    setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), Math.max(2800, message.length * 70));
+    const close = () => setToasts((t) => t.filter((x) => x.id !== id));
+    const act = action && {
+      label: action.label,
+      onClick: () => {
+        close();
+        action.onClick();
+      },
+    };
+    // 되돌리기 토스트는 마지막 것 하나만 (여러 개 쌓이면 무엇을 되돌리는지 헷갈려요)
+    setToasts((t) => [...(act ? t.filter((x) => !x.action) : t), { id, message, action: act }]);
+    setTimeout(close, Math.max(act ? 5000 : 2800, message.length * 70));
   }, []);
 
   const refreshMe = useCallback(async () => {
@@ -195,7 +208,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       delete saveTimers.current[id];
       try {
         await api(`/api/courses/${id}`, "PATCH", entry.patch);
+        // 보내는 사이 또 바뀌었으면 계속 '저장 중'
+        if (!saveTimers.current[id]) setSaveStatus((m) => ({ ...m, [id]: "saved" }));
       } catch (e) {
+        setSaveStatus((m) => ({ ...m, [id]: "error" }));
         handleErr(e, "코스를 저장하지 못했어요");
       }
     },
@@ -245,6 +261,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     const prev = saveTimers.current[id];
     if (prev) clearTimeout(prev.timer);
     const merged = { ...prev?.patch, ...persist };
+    setSaveStatus((m) => (m[id] === "saving" ? m : { ...m, [id]: "saving" }));
     saveTimers.current[id] = { patch: merged, timer: setTimeout(() => flushCourse(id), SAVE_DELAY_MS) };
   };
 
@@ -369,6 +386,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     myCourses,
     saveCourse,
     updateMyCourse,
+    saveStatus,
     altStatus,
     loadAlternatives,
     deleteCourse: async (id) => {

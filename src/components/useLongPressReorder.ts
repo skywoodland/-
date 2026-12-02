@@ -162,7 +162,8 @@ export function useLongPressReorder({ keys, onMove, onEnd }: Options) {
       if (e.button !== 0) return;
       const t = e.target as HTMLElement;
       const isHandle = !!t.closest("[data-drag-handle]");
-      if (!isHandle && t.closest("button, a, input")) return; // ±30분·바꾸기 버튼은 그대로
+      // 바꾸기·삭제 같은 버튼은 그대로 (카드 본문 버튼처럼 data-longpress가 붙은 곳은 길게 누르기 허용)
+      if (!isHandle && t.closest("button:not([data-longpress]), a, input")) return;
       const s = st.current;
       s.startX = e.clientX;
       s.startY = s.lastY = e.clientY;

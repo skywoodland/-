@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef } from "react";
+import { useRef, useState } from "react";
 import { cn, formatDuration, formatMin } from "@/lib/utils";
 
 /**
@@ -18,6 +18,7 @@ export function StopTimeSlider({
   step = 10,
   minSpan = 30,
   onChange,
+  onStart,
   onCommit,
 }: {
   start: number;
@@ -31,11 +32,15 @@ export function StopTimeSlider({
   step?: number;
   minSpan?: number;
   onChange: (start: number, end: number) => void;
+  /** 드래그를 시작할 때 (되돌리기용으로 지금 상태를 기억) */
+  onStart?: () => void;
   /** 손을 뗐을 때 (저장·토스트용) */
   onCommit?: () => void;
 }) {
   const track = useRef<HTMLDivElement>(null);
   const dragging = useRef<"start" | "end" | null>(null);
+  // 드래그 중인 손잡이: 위에 시각 말풍선을 띄워요 (손가락에 가려도 보이게)
+  const [active, setActive] = useState<"start" | "end" | null>(null);
   // 드래그하는 동안에는 눈금 범위를 고정해서 손잡이 아래 시간이 흔들리지 않게
   const frozen = useRef<{ min: number; max: number } | null>(null);
   const lo = frozen.current?.min ?? min;
@@ -59,6 +64,8 @@ export function StopTimeSlider({
     const v = valueAt(e.clientX);
     const which = Math.abs(v - start) <= Math.abs(v - end) || v < start ? "start" : "end";
     dragging.current = which;
+    setActive(which);
+    onStart?.();
     track.current!.setPointerCapture(e.pointerId);
     move(which, v);
   };
@@ -69,6 +76,7 @@ export function StopTimeSlider({
     if (!dragging.current) return;
     dragging.current = null;
     frozen.current = null;
+    setActive(null);
     onCommit?.();
   };
 
@@ -90,7 +98,7 @@ export function StopTimeSlider({
         onPointerMove={onPointerMove}
         onPointerUp={onPointerUp}
         onPointerCancel={onPointerUp}
-        className="relative h-9 cursor-pointer touch-none select-none"
+        className="relative h-11 cursor-pointer touch-none select-none"
       >
         <div className="absolute top-1/2 right-0 left-0 h-1.5 -translate-y-1/2 rounded-full bg-gray-200" />
         {gap > 0 && free !== undefined && (
@@ -122,11 +130,18 @@ export function StopTimeSlider({
                 "focus-visible:ring-4 focus-visible:ring-primary-soft",
               )}
               style={{ left: `${pct(v)}%` }}
-            />
+            >
+              {active === which && (
+                <span className="font-num pointer-events-none absolute bottom-[calc(100%+8px)] left-1/2 -translate-x-1/2 rounded-lg bg-foreground px-2 py-1 text-[13px] font-semibold whitespace-nowrap text-white shadow-md">
+                  {formatMin(v)}
+                  <span className="absolute top-full left-1/2 -translate-x-1/2 border-x-[5px] border-t-[5px] border-x-transparent border-t-foreground" />
+                </span>
+              )}
+            </div>
           );
         })}
       </div>
-      <div className="font-num flex justify-between text-[10px] text-gray-400">
+      <div className="font-num flex justify-between text-[11px] text-stone">
         <span>{formatMin(lo)}</span>
         <span>
           머무는 시간 {formatDuration(end - start)}
