@@ -21,7 +21,7 @@ import { fillHours, isOffDay, toPlace } from "./engine";
 import { shortCategory } from "./toPlace";
 import { category, isNotDestination, keyword, type KakaoPlace } from "./kakao";
 import { placesEnabled } from "./places";
-import { activityKind, foodFamily, gateReason } from "./tasteRules";
+import { activityKind, foodFamily, gateReason, hasKids } from "./tasteRules";
 
 /** 지금 장소 근처 (동선이 크게 바뀌지 않게) */
 const NEAR_RADIUS = 1500;
@@ -222,6 +222,8 @@ export async function findAlternatives(
       seen.add(k.id);
       if (stop.place.kind && k.bucket !== stop.place.kind) return false; // 식사는 식사로, 카페는 카페로
       if (stop.place.slotType && k.slot !== stop.place.slotType) return false; // 술집은 술집으로
+      // 키즈카페는 아이와 함께일 때만
+      if (!hasKids(taste) && /키즈/.test(`${k.categoryName} ${k.name}`)) return false;
       return !gateReason(k, taste);
     });
     const ordered = orderAlternatives(stop, pool, taste);
