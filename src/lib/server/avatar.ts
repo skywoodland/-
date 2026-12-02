@@ -36,16 +36,21 @@ export interface ImageOpts {
 /** 키가 있는 AI로 차례대로 시도 (앞의 AI가 실패하면 다음 AI) */
 export async function generateAvatarImage(prompt: string, opts: ImageOpts = {}): Promise<Img> {
   const providers = avatarProviders();
-  let last: unknown = null;
+  const fallback = `${opts.label ?? "AI 아바타"}를 만들지 못했어요`;
+  const errors: AvatarError[] = [];
   for (const p of providers) {
     try {
       return p === "gemini" ? await geminiImage(prompt, opts) : await openaiImage(prompt, opts);
     } catch (e) {
       console.error(`[generate-avatar] ${p} 실패`, e instanceof Error ? e.message : e);
-      last = e;
+      errors.push(e instanceof AvatarError ? e : new AvatarError(fallback));
     }
   }
-  throw last instanceof AvatarError ? last : new AvatarError(`${opts.label ?? "AI 아바타"}를 만들지 못했어요`);
+  const last = errors[errors.length - 1];
+  if (!last) throw new AvatarError(fallback);
+  // 마지막 AI 오류만 보이면 앞 AI가 왜 실패했는지 알 수 없어서, 서로 다르면 함께 보여 줘요
+  const msgs = [...new Set(errors.map((e) => e.message))];
+  throw msgs.length > 1 ? new AvatarError(msgs.join(" / "), last.status) : last;
 }
 
 /* ------------------------------ Gemini ------------------------------ */
@@ -139,15 +144,41 @@ async function geminiImage(prompt: string, opts: ImageOpts = {}): Promise<Img> {
 
 /* ------------------------------ OpenAI ------------------------------ */
 
+/** 기본 그림 모델. gpt-image-1(2026-10-23)·gpt-image-1-mini(2026-12-01)은 OpenAI에서 종료됐어요 */
+const OPENAI_IMAGE_DEFAULT = "gpt-image-2";
+let openaiImageModel: string | null = null;
+
+/** 기본 모델이 없어졌으면 내 키로 쓸 수 있는 모델 목록에서 가장 새 gpt-image 모델을 찾아요 */
+async function findOpenaiImageModel(base: string, exclude: string[]): Promise<string | null> {
+  try {
+    const res = await fetch(`${base}/v1/models`, {
+      headers: { Authorization: `Bearer ${process.env.OPENAI_API_KEY}` },
+      signal: AbortSignal.timeout(8000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as { data?: { id: string }[] };
+    const ids = (json.data ?? []).map((m) => m.id).filter((id) => /^gpt-image-\d/.test(id) && !exclude.includes(id));
+    const ver = (id: string) => Number(id.match(/^gpt-image-(\d+(?:\.\d+)?)/)?.[1] ?? 0);
+    // 새 버전 먼저, 같은 버전이면 날짜 붙은 스냅숏보다 짧은 기본 이름 먼저
+    ids.sort((a, b) => ver(b) - ver(a) || a.length - b.length);
+    return ids[0] ?? null;
+  } catch {
+    return null;
+  }
+}
+
 async function openaiImage(prompt: string, opts: ImageOpts = {}): Promise<Img> {
   const label = opts.label ?? "AI 아바타";
   const portrait = opts.aspect === "4:5";
   const base = process.env.OPENAI_BASE_URL || "https://api.openai.com";
-  const preferred = process.env.OPENAI_IMAGE_MODEL || "gpt-image-1-mini";
-  const models = [...new Set([preferred, "gpt-image-1"])];
+  const queue = [...new Set([openaiImageModel, process.env.OPENAI_IMAGE_MODEL, OPENAI_IMAGE_DEFAULT].filter((m): m is string => !!m))];
+  const tried: string[] = [];
+  let searched = false;
   let lastErr: AvatarError | null = null;
 
-  for (const model of models) {
+  while (queue.length) {
+    const model = queue.shift()!;
+    tried.push(model);
     const isGpt = model.startsWith("gpt-image");
     const body = isGpt
       ? { model, prompt, n: 1, size: portrait ? "1024x1536" : "1024x1024", quality: process.env.OPENAI_IMAGE_QUALITY || "low", output_format: "webp", output_compression: 80 }
@@ -167,6 +198,7 @@ async function openaiImage(prompt: string, opts: ImageOpts = {}): Promise<Img> {
     if (res.ok) {
       const json = (await res.json()) as { data?: { b64_json?: string; url?: string }[] };
       const d = json.data?.[0];
+      openaiImageModel = model;
       if (d?.b64_json) return { bytes: Buffer.from(d.b64_json, "base64"), contentType: isGpt ? "image/webp" : "image/png" };
       if (d?.url) {
         const img = await fetch(d.url, { signal: AbortSignal.timeout(15000) });
@@ -189,6 +221,13 @@ async function openaiImage(prompt: string, opts: ImageOpts = {}): Promise<Img> {
     // 모델 이름 문제면 다음 모델로
     lastErr = new AvatarError(`${label}를 만들지 못했어요 (OpenAI ${res.status}: ${msg})`);
     if (!(res.status === 404 || /model/i.test(msg))) throw lastErr;
+    if (model === openaiImageModel) openaiImageModel = null;
+    // 정해 둔 모델이 모두 없으면 한 번만 모델 목록에서 찾아요
+    if (!queue.length && !searched) {
+      searched = true;
+      const next = await findOpenaiImageModel(base, tried);
+      if (next) queue.push(next);
+    }
   }
   throw lastErr ?? new AvatarError(`${label}를 만들지 못했어요`);
 }
