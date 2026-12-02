@@ -23,6 +23,7 @@ import {
   Sparkles,
   TrainFront,
   Trash2,
+  MessageCircle,
   TriangleAlert,
   X,
   type LucideIcon,
@@ -33,6 +34,7 @@ import { useLongPressReorder } from "@/components/useLongPressReorder";
 import { BottomSheet, MockPhoto, Modal, SubHeader } from "@/components/ui";
 import { StopTimeSlider } from "@/components/StopTimeSlider";
 import { api } from "@/lib/api";
+import { loadKakaoShare, sendCourseToKakao, type ShareInfo } from "@/lib/kakaoShare";
 import { CourseMap } from "@/components/CourseMap";
 import { RouteArtSection } from "@/components/RouteArtSection";
 import type { EditorStop, MyCourse, Place } from "@/lib/types";
@@ -118,6 +120,26 @@ function Editor({ course }: { course: MyCourse }) {
 
   const [removeIdx, setRemoveIdx] = useState<number | null>(null);
   const [deleteOpen, setDeleteOpen] = useState(false);
+
+  /* ---- 카카오톡 공유: SDK와 공유 정보를 미리 받아 두면 누르자마자 카톡이 열려요 (늦게 열면 PC 브라우저가 창을 막아요) ---- */
+  const [shareInfo, setShareInfo] = useState<ShareInfo | null>(null);
+  const [sharing, setSharing] = useState(false);
+  useEffect(() => {
+    loadKakaoShare().catch(() => {});
+    api<ShareInfo>(`/api/courses/${course.id}/share`, "POST").then(setShareInfo).catch(() => {});
+  }, [course.id]);
+  const shareToKakao = async () => {
+    setSharing(true);
+    try {
+      const info = shareInfo ?? (await api<ShareInfo>(`/api/courses/${course.id}/share`, "POST"));
+      setShareInfo(info);
+      sendCourseToKakao(await loadKakaoShare(), info);
+    } catch (e) {
+      app.toast(e instanceof Error ? e.message : "카카오톡으로 공유하지 못했어요");
+    } finally {
+      setSharing(false);
+    }
+  };
   const router = useRouter();
 
   /** 슬라이더로 i번째 장소의 도착·떠나는 시각을 바꿔요. 첫 장소는 코스 출발 시각, 나머지는 앞에 여유 시간으로 */
@@ -280,6 +302,14 @@ function Editor({ course }: { course: MyCourse }) {
             <p className="mt-0.5 text-[15px] leading-[25px] font-semibold">{formatDuration(endMin - course.startMin)}</p>
           </div>
         </div>
+        {/* 카카오톡 공유 (받은 사람은 로그인 없이 코스와 지도를 볼 수 있어요) */}
+        <button
+          onClick={shareToKakao}
+          disabled={sharing}
+          className="mt-4 flex h-12 w-full items-center justify-center gap-2 rounded-2xl bg-[#FEE500] text-[15px] font-bold text-[#191919] transition active:scale-[0.99] disabled:opacity-60"
+        >
+          <MessageCircle size={19} fill="currentColor" /> 카카오톡으로 공유하기
+        </button>
         <p className="mt-3 text-[11.5px] leading-relaxed text-stone">
           카드를 <b className="font-semibold text-gray-700">길게 눌러 끌면</b> 순서가 바뀌어요. 카드 아래 막대를 드래그해 시간을 바꾸고, 장소 사이에{" "}
           <b className="font-semibold text-gray-700">여유 시간</b>을 넣어 쉬어 갈 수 있어요.

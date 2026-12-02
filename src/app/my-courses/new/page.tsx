@@ -2,7 +2,8 @@
 
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { Bell, Loader2, RefreshCw, TriangleAlert, X } from "lucide-react";
+import { Bell, Loader2, RefreshCw, Sparkles, TriangleAlert, X } from "lucide-react";
+import { api } from "@/lib/api";
 import { DAYS, TIME_SLOTS } from "@/lib/mock";
 import { TITLE_TEMPLATE_COUNT, exampleTitle, pickRegions } from "@/lib/regions";
 import { rangeLabel } from "@/lib/timeRange";
@@ -57,6 +58,31 @@ export default function NewCoursePage() {
   const canSubmit = !!profileId && title.trim().length > 0 && region.length > 0;
   const timeSlot = rangeLabel(startMin, endMin);
   const titleExample = exampleTitle(region, titleSeed);
+
+  /* ---- AI 제목 추천: 프로필·지역·시간대가 정해지면 0.7초 뒤 한 번, [✨ AI 제목 추천]을 누르면 새로 3개 ---- */
+  const [titleSugs, setTitleSugs] = useState<string[]>([]);
+  const [sugLoading, setSugLoading] = useState(false);
+  const sugReq = useRef(0);
+  const sugKey = profileId && region ? `${profileId}|${region}|${timeSlot}` : "";
+  const suggestTitles = async (exclude: string[] = []) => {
+    if (!sugKey) return;
+    const req = ++sugReq.current;
+    setSugLoading(true);
+    try {
+      const r = await api<{ titles: string[] }>("/api/suggest-titles", "POST", { region, timeSlot, profileId, exclude });
+      if (req === sugReq.current) setTitleSugs(r.titles);
+    } catch {
+      if (req === sugReq.current) setTitleSugs([]);
+    } finally {
+      if (req === sugReq.current) setSugLoading(false);
+    }
+  };
+  useEffect(() => {
+    if (!sugKey) return;
+    const t = setTimeout(() => suggestTitles(), 700);
+    return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sugKey]);
 
   const shuffleRegions = () => {
     const next = pickRegions(REGION_CHIPS);
@@ -175,7 +201,19 @@ export default function NewCoursePage() {
         </Field>
 
         {/* 2. 제목 */}
-        <Field step={2} label="코스 제목">
+        <Field
+          step={2}
+          label="코스 제목"
+          action={
+            <button
+              onClick={() => suggestTitles(titleSugs)}
+              disabled={!sugKey || sugLoading}
+              className="flex items-center gap-1 rounded-full bg-primary-soft px-2.5 py-1 text-xs font-bold text-primary transition active:scale-95 disabled:opacity-40"
+            >
+              {sugLoading ? <Loader2 size={12} className="animate-spin" /> : <Sparkles size={12} />} AI 제목 추천
+            </button>
+          }
+        >
           <input
             value={title}
             maxLength={30}
@@ -183,6 +221,36 @@ export default function NewCoursePage() {
             placeholder={`예: ${titleExample}`}
             className="h-12 w-full rounded-2xl border border-line bg-surface px-4 text-[15px] outline-none focus:ring-2 focus:ring-primary"
           />
+          {/* 추천 제목 칩: 누르면 입력칸이 그 제목으로 바뀌고, 그 뒤에도 직접 고칠 수 있어요 */}
+          {sugLoading && !titleSugs.length ? (
+            <div className="mt-2 flex flex-wrap gap-2" aria-label="제목을 추천하는 중">
+              {[110, 140, 120].map((w) => (
+                <span key={w} className="h-8 animate-pulse rounded-full bg-gray-100" style={{ width: w }} />
+              ))}
+            </div>
+          ) : titleSugs.length ? (
+            <div className={cn("mt-2 flex flex-wrap gap-2 transition-opacity", sugLoading && "opacity-50")}>
+              {titleSugs.map((t) => {
+                const on = title.trim() === t;
+                return (
+                  <button
+                    key={t}
+                    onClick={() => setTitle(t)}
+                    aria-pressed={on}
+                    className={cn(
+                      "flex items-center gap-1 rounded-full border px-3 py-1.5 text-[13px] font-semibold transition active:scale-[0.97]",
+                      on ? "border-primary bg-primary text-white" : "border-line bg-surface text-gray-700",
+                    )}
+                  >
+                    <Sparkles size={11} className={on ? "text-white" : "text-primary"} />
+                    {t}
+                  </button>
+                );
+              })}
+            </div>
+          ) : (
+            !sugKey && <p className="mt-2 text-xs text-gray-400">프로필과 지역을 고르면 AI가 제목 3개를 추천해 드려요</p>
+          )}
         </Field>
 
         {/* 3. 지역/요일/시간대 */}
@@ -400,13 +468,27 @@ export default function NewCoursePage() {
   );
 }
 
-function Field({ step, label, hint, children }: { step: number; label: string; hint?: string; children: React.ReactNode }) {
+function Field({
+  step,
+  label,
+  hint,
+  action,
+  children,
+}: {
+  step: number;
+  label: string;
+  hint?: string;
+  /** 제목 줄 오른쪽 버튼 */
+  action?: React.ReactNode;
+  children: React.ReactNode;
+}) {
   return (
     <section>
       <div className="mb-3 flex items-baseline gap-2">
         <span className="flex h-5 w-5 items-center justify-center rounded-full bg-primary text-[11px] font-bold text-white">{step}</span>
         <h2 className="text-[16px] font-bold">{label}</h2>
         {hint && <span className="text-xs text-gray-400">{hint}</span>}
+        {action && <span className="ml-auto self-center">{action}</span>}
       </div>
       {children}
     </section>

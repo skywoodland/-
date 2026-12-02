@@ -588,3 +588,80 @@ export async function askCourse(prompt: string, deadline: number): Promise<AiCou
   }
   throw new CourseGenError("AI_API", "AI 호출에 실패했어요", 502);
 }
+
+/* ------------------------------ 짧은 JSON 답 (제목 추천 등) ------------------------------ */
+
+const QUICK: Record<AiProviderName, (system: string, prompt: string, deadline: number) => Promise<string>> = {
+  openai: async (system, prompt, deadline) => {
+    const model = process.env.OPENAI_MODEL || "gpt-4.1-mini";
+    const reasoning = /^(o\d|gpt-5)/.test(model);
+    const res = await post(`${process.env.OPENAI_BASE_URL || "https://api.openai.com"}/v1/chat/completions`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${process.env.OPENAI_API_KEY}` },
+      body: JSON.stringify({
+        model,
+        ...(reasoning ? { reasoning_effort: "low" } : { temperature: 0.9 }),
+        messages: [
+          { role: "system", content: system },
+          { role: "user", content: prompt },
+        ],
+        response_format: { type: "json_object" },
+      }),
+    }, "OpenAI API", deadline);
+    if (!res.ok) throw new Error(`OpenAI ${res.status}: ${await apiErrorText(res)}`);
+    return (await res.json())?.choices?.[0]?.message?.content ?? "";
+  },
+  gemini: async (system, prompt, deadline) => {
+    const model = geminiResolvedModel || process.env.GEMINI_MODEL || GEMINI_DEFAULT_MODEL;
+    const thinkingConfig = geminiNoThinking.has(model) ? undefined : geminiThinking(model);
+    const base = process.env.GEMINI_BASE_URL || "https://generativelanguage.googleapis.com";
+    const res = await post(`${base}/v1beta/models/${model}:generateContent`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "x-goog-api-key": process.env.GEMINI_API_KEY! },
+      body: JSON.stringify({
+        systemInstruction: { parts: [{ text: system }] },
+        contents: [{ role: "user", parts: [{ text: prompt }] }],
+        generationConfig: { temperature: 0.9, responseMimeType: "application/json", ...(thinkingConfig ? { thinkingConfig } : {}) },
+      }),
+    }, "Gemini API", deadline);
+    if (!res.ok) throw new Error(`Gemini ${res.status}: ${await apiErrorText(res)}`);
+    const json = await res.json();
+    return json?.candidates?.[0]?.content?.parts?.map((p: { text?: string }) => p.text ?? "").join("") ?? "";
+  },
+  groq: async (system, prompt, deadline) => {
+    const res = await post(`${process.env.GROQ_BASE_URL || "https://api.groq.com"}/openai/v1/chat/completions`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${process.env.GROQ_API_KEY}` },
+      body: JSON.stringify({
+        model: groqResolvedModel || process.env.GROQ_MODEL || GROQ_DEFAULT_MODEL,
+        temperature: 0.9,
+        messages: [
+          { role: "system", content: system },
+          { role: "user", content: prompt },
+        ],
+        response_format: { type: "json_object" },
+      }),
+    }, "Groq API", deadline);
+    if (!res.ok) throw new Error(`Groq ${res.status}: ${await apiErrorText(res)}`);
+    return (await res.json())?.choices?.[0]?.message?.content ?? "";
+  },
+};
+
+/**
+ * 가볍게 JSON 하나를 받아요 (코스 생성과 같은 AI 순서, 전체 timeoutMs 안에서). 모두 실패하면 throw.
+ * 프롬프트에 'JSON'이라는 말이 들어 있어야 해요 (OpenAI·Groq JSON 모드 조건).
+ */
+export async function askQuickJson<T>(system: string, prompt: string, timeoutMs = 9000): Promise<T> {
+  const deadline = Date.now() + timeoutMs;
+  let last: unknown = new Error("AI 키가 없어요");
+  for (const p of aiProviders()) {
+    try {
+      const text = await QUICK[p](system, prompt, deadline);
+      return JSON.parse(text.trim().replace(/^```(?:json)?\s*/i, "").replace(/```$/, "")) as T;
+    } catch (e) {
+      console.warn(`[quick-ai] ${p} 실패:`, e instanceof Error ? e.message : e);
+      last = e;
+    }
+  }
+  throw last;
+}

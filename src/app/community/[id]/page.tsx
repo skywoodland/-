@@ -39,7 +39,9 @@ export default function CourseDetailPage() {
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
-    api<{ course: CourseDetail }>(`/api/community/${id}`)
+    // 카카오톡 공유 링크로 들어왔으면 서명(?s=)을 함께 보내서 로그인 없이 볼 수 있게
+    const s = new URLSearchParams(window.location.search).get("s");
+    api<{ course: CourseDetail }>(`/api/community/${id}${s ? `?s=${encodeURIComponent(s)}` : ""}`)
       .then((d) => setCourse(d.course))
       .catch((e) => setError(e.message));
     // 로그인 상태가 바뀌면 좋아요 여부 등을 다시 받아요
