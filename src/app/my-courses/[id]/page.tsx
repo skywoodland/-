@@ -2,7 +2,8 @@
 
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { useParams } from "next/navigation";
+import { useParams, useRouter } from "next/navigation";
+import { DeleteCourseModal } from "@/components/DeleteCourseModal";
 import {
   Bike,
   Bus,
@@ -33,6 +34,7 @@ import { BottomSheet, MockPhoto, Modal, SubHeader } from "@/components/ui";
 import { StopTimeSlider } from "@/components/StopTimeSlider";
 import { api } from "@/lib/api";
 import { CourseMap } from "@/components/CourseMap";
+import { RouteArtSection } from "@/components/RouteArtSection";
 import type { EditorStop, MyCourse, Place } from "@/lib/types";
 import { TRAVEL_MIN, cn, formatDuration, formatMin, stopStartTimes } from "@/lib/utils";
 import { timeSlotText } from "@/lib/timeRange";
@@ -115,6 +117,8 @@ function Editor({ course }: { course: MyCourse }) {
   }, [course.id, hasPending, altStatus]);
 
   const [removeIdx, setRemoveIdx] = useState<number | null>(null);
+  const [deleteOpen, setDeleteOpen] = useState(false);
+  const router = useRouter();
 
   /** 슬라이더로 i번째 장소의 도착·떠나는 시각을 바꿔요. 첫 장소는 코스 출발 시각, 나머지는 앞에 여유 시간으로 */
   const setStopTime = (i: number, start: number, end: number) => {
@@ -203,7 +207,23 @@ function Editor({ course }: { course: MyCourse }) {
 
   return (
     <div className="pb-28">
-      <SubHeader title={course.title} />
+      <SubHeader
+        title={course.title}
+        right={
+          <button
+            aria-label="코스 삭제"
+            onClick={() => setDeleteOpen(true)}
+            className="flex h-10 items-center gap-1 rounded-full px-3 text-sm font-semibold text-gray-500 active:bg-gray-100"
+          >
+            <Trash2 size={18} /> 삭제
+          </button>
+        }
+      />
+      <DeleteCourseModal
+        courseId={deleteOpen ? course.id : null}
+        onClose={() => setDeleteOpen(false)}
+        onDeleted={() => router.replace("/my-courses")}
+      />
 
       <CourseMap
         points={stops.map((s) => {
@@ -249,6 +269,9 @@ function Editor({ course }: { course: MyCourse }) {
           카드를 <b>길게 눌러 끌면</b> 순서가 바뀌어요. 카드 아래 막대를 드래그해 시간을 바꾸고, 장소 사이에 <b>여유 시간</b>을 넣어 쉬어 갈 수 있어요.
         </p>
       </section>
+
+      {/* 다녀와서 인증하면 그림 지도 (인증 전에는 안내만) */}
+      <RouteArtSection courseId={course.id} className="mt-4 px-4" />
 
       <ol ref={listRef} className="relative mt-4 flex flex-col px-4">
         {stops.map((s, i) => {

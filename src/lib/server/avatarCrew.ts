@@ -203,3 +203,6 @@ export function planCrew(t: TasteDetail, excludeAnimals: string[]): CrewPlan {
   const title = `${vibe} ${main.ko}${crewWord ? ` ${crewWord}` : ""}`.replace(/\s+/g, " ").trim();
   return { prompt, animal: main.ko, title };
 }
+
+/** 프로필 AI 아바타의 동물 이름(한국어) → 그림 프롬프트용 영어 이름 (그림 지도의 동물 친구로 써요) */
+export const animalEnglish = (ko?: string) => (ko ? ALL_ANIMALS.find((a) => a.ko === ko)?.en : undefined);

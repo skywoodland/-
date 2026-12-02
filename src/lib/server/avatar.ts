@@ -26,19 +26,26 @@ export class AvatarError extends Error {
 
 type Img = { bytes: Uint8Array; contentType: string };
 
+/** 그림 옵션: 비율(기본 1:1), 스타일 참고 그림(Gemini만), 오류 문구에 쓸 이름(기본 "AI 아바타") */
+export interface ImageOpts {
+  aspect?: "1:1" | "4:5";
+  reference?: { bytes: Uint8Array; mimeType: string };
+  label?: string;
+}
+
 /** 키가 있는 AI로 차례대로 시도 (앞의 AI가 실패하면 다음 AI) */
-export async function generateAvatarImage(prompt: string): Promise<Img> {
+export async function generateAvatarImage(prompt: string, opts: ImageOpts = {}): Promise<Img> {
   const providers = avatarProviders();
   let last: unknown = null;
   for (const p of providers) {
     try {
-      return p === "gemini" ? await geminiImage(prompt) : await openaiImage(prompt);
+      return p === "gemini" ? await geminiImage(prompt, opts) : await openaiImage(prompt, opts);
     } catch (e) {
       console.error(`[generate-avatar] ${p} 실패`, e instanceof Error ? e.message : e);
       last = e;
     }
   }
-  throw last instanceof AvatarError ? last : new AvatarError("AI 아바타를 만들지 못했어요");
+  throw last instanceof AvatarError ? last : new AvatarError(`${opts.label ?? "AI 아바타"}를 만들지 못했어요`);
 }
 
 /* ------------------------------ Gemini ------------------------------ */
@@ -67,7 +74,13 @@ async function findGeminiImageModel(base: string, exclude: string[]): Promise<st
   }
 }
 
-async function geminiImage(prompt: string): Promise<Img> {
+async function geminiImage(prompt: string, opts: ImageOpts = {}): Promise<Img> {
+  const label = opts.label ?? "AI 아바타";
+  // 참고 그림이 있으면 글 앞에 함께 보내요 (스타일만 따라 그리도록 프롬프트에서 안내)
+  const parts: Record<string, unknown>[] = [
+    ...(opts.reference ? [{ inlineData: { mimeType: opts.reference.mimeType, data: Buffer.from(opts.reference.bytes).toString("base64") } }] : []),
+    { text: prompt },
+  ];
   const base = process.env.GEMINI_BASE_URL || "https://generativelanguage.googleapis.com";
   let model = geminiImageModel || process.env.GEMINI_IMAGE_MODEL || GEMINI_IMAGE_DEFAULT;
   const tried: string[] = [];
@@ -79,8 +92,8 @@ async function geminiImage(prompt: string): Promise<Img> {
         method: "POST",
         headers: { "Content-Type": "application/json", "x-goog-api-key": process.env.GEMINI_API_KEY! },
         body: JSON.stringify({
-          contents: [{ role: "user", parts: [{ text: prompt }] }],
-          generationConfig: { responseModalities: ["IMAGE"], imageConfig: { aspectRatio: "1:1" } },
+          contents: [{ role: "user", parts }],
+          generationConfig: { responseModalities: ["IMAGE"], imageConfig: { aspectRatio: opts.aspect ?? "1:1" } },
         }),
         signal: AbortSignal.timeout(55000),
       });
@@ -93,7 +106,7 @@ async function geminiImage(prompt: string): Promise<Img> {
       const json = (await res.json()) as { candidates?: { content?: { parts?: Part[] } }[] };
       const part = json.candidates?.[0]?.content?.parts?.find((p) => p.inlineData?.data || p.inline_data?.data);
       const data = part?.inlineData?.data ?? part?.inline_data?.data;
-      if (!data) throw new AvatarError("이 취향 조합으로는 그림을 만들지 못했어요. 다시 시도해 주세요", 502);
+      if (!data) throw new AvatarError(`${opts.label ? "이 코스로는" : "이 취향 조합으로는"} 그림을 만들지 못했어요. 다시 시도해 주세요`, 502);
       geminiImageModel = model;
       return { bytes: Buffer.from(data, "base64"), contentType: part?.inlineData?.mimeType ?? part?.inline_data?.mime_type ?? "image/png" };
     }
@@ -119,14 +132,16 @@ async function geminiImage(prompt: string): Promise<Img> {
         429,
       );
     }
-    throw new AvatarError(`AI 아바타를 만들지 못했어요 (Gemini ${res.status}: ${msg})`);
+    throw new AvatarError(`${label}를 만들지 못했어요 (Gemini ${res.status}: ${msg})`);
   }
   throw new AvatarError("Gemini에서 그림을 만드는 모델을 찾지 못했어요. GEMINI_IMAGE_MODEL을 지정해 주세요", 500);
 }
 
 /* ------------------------------ OpenAI ------------------------------ */
 
-async function openaiImage(prompt: string): Promise<Img> {
+async function openaiImage(prompt: string, opts: ImageOpts = {}): Promise<Img> {
+  const label = opts.label ?? "AI 아바타";
+  const portrait = opts.aspect === "4:5";
   const base = process.env.OPENAI_BASE_URL || "https://api.openai.com";
   const preferred = process.env.OPENAI_IMAGE_MODEL || "gpt-image-1-mini";
   const models = [...new Set([preferred, "gpt-image-1"])];
@@ -135,7 +150,7 @@ async function openaiImage(prompt: string): Promise<Img> {
   for (const model of models) {
     const isGpt = model.startsWith("gpt-image");
     const body = isGpt
-      ? { model, prompt, n: 1, size: "1024x1024", quality: process.env.OPENAI_IMAGE_QUALITY || "low", output_format: "webp", output_compression: 80 }
+      ? { model, prompt, n: 1, size: portrait ? "1024x1536" : "1024x1024", quality: process.env.OPENAI_IMAGE_QUALITY || "low", output_format: "webp", output_compression: 80 }
       : { model, prompt, n: 1, size: "1024x1024", response_format: "b64_json" };
     let res: Response;
     try {
@@ -170,10 +185,10 @@ async function openaiImage(prompt: string): Promise<Img> {
       throw new AvatarError("OpenAI 이미지 모델은 조직 인증(Verify Organization)이 필요해요. OpenAI 설정 > Organization > General에서 인증해 주세요", 500);
     }
     if (res.status === 429) throw new AvatarError("OpenAI 사용량 한도(또는 잔액)가 부족해요. 결제·한도를 확인해 주세요", 429);
-    if (res.status === 400 && /safety|moderation/i.test(msg)) throw new AvatarError("이 취향 조합으로는 그림을 만들지 못했어요. 다시 시도해 주세요", 400);
+    if (res.status === 400 && /safety|moderation/i.test(msg)) throw new AvatarError(`${opts.label ? "이 코스로는" : "이 취향 조합으로는"} 그림을 만들지 못했어요. 다시 시도해 주세요`, 400);
     // 모델 이름 문제면 다음 모델로
-    lastErr = new AvatarError(`AI 아바타를 만들지 못했어요 (OpenAI ${res.status}: ${msg})`);
+    lastErr = new AvatarError(`${label}를 만들지 못했어요 (OpenAI ${res.status}: ${msg})`);
     if (!(res.status === 404 || /model/i.test(msg))) throw lastErr;
   }
-  throw lastErr ?? new AvatarError("AI 아바타를 만들지 못했어요");
+  throw lastErr ?? new AvatarError(`${label}를 만들지 못했어요`);
 }

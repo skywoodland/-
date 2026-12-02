@@ -12,6 +12,7 @@ import type { CommunityComment, CourseDetail } from "@/lib/types";
 import { useApp } from "@/components/AppProvider";
 import { BottomSheet, MockPhoto, SubHeader, VerifiedMark } from "@/components/ui";
 import { CourseMap } from "@/components/CourseMap";
+import { RouteArtSection } from "@/components/RouteArtSection";
 import { TagPin } from "@/components/PhotoTags";
 import { TRAVEL_MIN, cn, formatCount, formatMin } from "@/lib/utils";
 import { timeSlotText } from "@/lib/timeRange";
@@ -159,6 +160,9 @@ export default function CourseDetailPage() {
             🏅 작성자가 모든 장소를 실제로 방문해 사진으로 인증했어요
           </p>
         )}
+
+        {/* 인증 코스 그림 지도 (주인은 만들기, 다른 사람은 보기) */}
+        <RouteArtSection courseId={course.id} className="mt-4" />
 
         {/* 게시자 취향 카드 */}
         <div className="mt-5 rounded-2xl bg-gray-50 p-4">

@@ -3,9 +3,10 @@
 import { useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { ArrowUpDown, Loader2, Pencil, Pin, Plus } from "lucide-react";
+import { ArrowUpDown, Loader2, Pencil, Pin, Plus, Trash2 } from "lucide-react";
 import { useApp } from "@/components/AppProvider";
-import { BottomSheet, Modal, RouteThumb } from "@/components/ui";
+import { BottomSheet, RouteThumb } from "@/components/ui";
+import { DeleteCourseModal } from "@/components/DeleteCourseModal";
 import { ReorderSheet } from "@/components/ProfileSheets";
 import { ProfileAvatar } from "@/components/ProfileAvatar";
 import { chipLabels } from "@/lib/taste";
@@ -18,26 +19,10 @@ export default function MyCoursesPage() {
   const [actionOpen, setActionOpen] = useState(false);
   const [reorderOpen, setReorderOpen] = useState(false);
   const [deleteId, setDeleteId] = useState<string | null>(null);
-  const [deleting, setDeleting] = useState(false);
   const press = useLongPress((id) => {
     navigator.vibrate?.(15);
     setDeleteId(id);
   });
-  const deleteTarget = app.myCourses.find((c) => c.id === deleteId);
-
-  const confirmDelete = async () => {
-    if (!deleteTarget) return;
-    setDeleting(true);
-    try {
-      await app.deleteCourse(deleteTarget.id);
-      app.toast(`'${deleteTarget.title}' 코스를 삭제했어요`);
-      setDeleteId(null);
-    } catch (e) {
-      fail(e, "코스를 삭제하지 못했어요");
-    } finally {
-      setDeleting(false);
-    }
-  };
 
   const selectedProfile = app.profiles.find((p) => p.id === selected) ?? null;
   const courses = [...app.myCourses].sort((a, b) => Number(b.pinned) - Number(a.pinned));
@@ -185,6 +170,13 @@ export default function MyCoursesPage() {
                 >
                   <Pin size={15} fill={c.pinned ? "currentColor" : "none"} />
                 </button>
+                <button
+                  aria-label={`${c.title} 삭제`}
+                  onClick={() => setDeleteId(c.id)}
+                  className="absolute top-2 right-11 flex h-8 w-8 items-center justify-center rounded-full bg-white/85 text-gray-500 shadow active:bg-white"
+                >
+                  <Trash2 size={15} />
+                </button>
               </li>
             ))}
           </ul>
@@ -231,34 +223,8 @@ export default function MyCoursesPage() {
         )}
       </BottomSheet>
 
-      {/* 코스 길게 누르기 → 삭제 확인 */}
-      <Modal open={!!deleteTarget} onClose={() => !deleting && setDeleteId(null)}>
-        {deleteTarget && (
-          <>
-            <p className="text-center text-lg font-bold">이 코스를 삭제할까요?</p>
-            <p className="mt-2 text-center text-sm break-keep text-gray-500">
-              &apos;{deleteTarget.title}&apos;
-              {deleteTarget.published ? " · 커뮤니티 게시글과 인증 사진도 함께 사라져요" : ""}
-            </p>
-            <div className="mt-5 flex gap-2">
-              <button
-                onClick={() => setDeleteId(null)}
-                disabled={deleting}
-                className="h-12 flex-1 rounded-xl bg-gray-100 font-semibold text-gray-600"
-              >
-                취소
-              </button>
-              <button
-                onClick={confirmDelete}
-                disabled={deleting}
-                className="h-12 flex-1 rounded-xl bg-red-500 font-bold text-white disabled:opacity-50"
-              >
-                {deleting ? "삭제 중…" : "삭제하기"}
-              </button>
-            </div>
-          </>
-        )}
-      </Modal>
+      {/* 🗑️ 버튼·카드 길게 누르기 → 삭제 확인 */}
+      <DeleteCourseModal courseId={deleteId} onClose={() => setDeleteId(null)} />
 
       <ReorderSheet
         open={reorderOpen}

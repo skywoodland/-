@@ -114,7 +114,8 @@ function PublishForm({ course }: { course: MyCourse }) {
         app.toast(`🏅 인증 완료! 발자국 ${r.reward}개를 받았어요`);
         app.refreshMe();
       } else app.toast(r.rewardNote ?? (r.course.verified ? "인증 내용을 저장했어요" : "커뮤니티에 게시했어요"));
-      router.replace(`/community/${course.id}`);
+      // 모든 장소 인증을 마쳤으면 그림 지도 스타일 고르기 창을 바로 띄워요
+      router.replace(`/community/${course.id}${r.course.verified ? "?art=1" : ""}`);
     } catch (e) {
       app.toast(e instanceof Error ? e.message : "게시하지 못했어요");
       setBusy(false);
