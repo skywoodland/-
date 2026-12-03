@@ -32,7 +32,7 @@ export const officialCourseId = (slug: string) => `${OFFICIAL_PREFIX}${slug}`;
 const norm = (s: string) => s.replace(/\s+/g, "").toLowerCase();
 
 /** 코스를 만드는 규칙이 바뀌면 올려요 (정의가 그대로여도 모든 운영 코스를 다시 만들어요) */
-const BUILD_RULES = "meal-window-2026-12-03b";
+const BUILD_RULES = "meal-window-2026-12-03b+no-utility-names";
 
 function defHash(d: OfficialCourseDef) {
   return createHash("sha1").update(JSON.stringify({ r: BUILD_RULES, d })).digest("hex").slice(0, 12);
