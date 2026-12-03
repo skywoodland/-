@@ -236,7 +236,7 @@ export const OFFICIAL_COURSES: OfficialCourseDef[] = [
     modes: ["walk"],
     stops: [
       { q: "소문난성수감자탕", duration: 60, what: "뼈가 수북한 감자탕", why: "성수 골목에서 오래 사랑받은 든든한 점심", tip: "점심 피크엔 웨이팅이 있어요", cost: 13000 },
-      { q: "대림창고", duration: 50, what: "정미소 창고를 고친 갤러리 카페", why: "성수 창고 카페 붐을 연 곳이라 한 번쯤 꼭", tip: "전시가 바뀌니 벽 작품도 구경해 보세요", cost: 9000 },
+      { q: ["성수동대림창고갤러리", "대림창고 갤러리", "대림창고"], match: "대림창고", avoid: "다이닝|바$", duration: 50, what: "정미소 창고를 고친 갤러리 카페", why: "성수 창고 카페 붐을 연 곳이라 한 번쯤 꼭", tip: "전시가 바뀌니 벽 작품도 구경해 보세요", cost: 9000 },
       { q: ["어니언 성수", "어니언"], match: "어니언", duration: 50, what: "빵이 맛있는 공장형 카페", why: "빈티지한 공간에서 빵 한 조각 나누기 좋아요", tip: "인기 빵은 오후에 일찍 품절돼요", cost: 9000 },
       { q: "서울숲", duration: 80, gap: 10, what: "숲길과 사슴 우리가 있는 큰 공원", why: "카페 투어 뒤 바람 쐬기 좋은 마무리", tip: "은행나무숲 길이 가장 예뻐요" },
     ],
@@ -788,7 +788,7 @@ export const OFFICIAL_COURSES: OfficialCourseDef[] = [
     stops: [
       { q: "오죽헌", strict: true, duration: 70, what: "율곡 이이가 태어난 집", why: "검은 대나무 숲이 있는 강릉 대표 고택", tip: "오죽 숲길은 천천히 걸어 보세요", cost: 3000 },
       { q: "동화가든", strict: true, slot: "MEAL", duration: 60, what: "짬뽕순두부", why: "초당마을을 대표하는 순두부 맛집", tip: "웨이팅이 길어 원격 줄서기를 이용하세요", cost: 13000 },
-      { q: "툇마루", strict: true, slot: "CAFE", duration: 50, what: "흑임자 라떼 카페", why: "초당마을에서 가장 유명한 라떼", tip: "줄이 길면 포장해서 경포호를 걸어도 좋아요", cost: 7000 },
+      { q: "툇마루", strict: true, avoid: "중앙시장", slot: "CAFE", duration: 50, what: "흑임자 라떼 카페", why: "초당마을에서 가장 유명한 라떼", tip: "줄이 길면 포장해서 경포호를 걸어도 좋아요", cost: 7000 },
       { q: "경포대", strict: true, duration: 40, what: "경포호를 내려다보는 누각", why: "호수와 바다를 함께 보는 옛 정자", tip: "경포호 둘레길을 이어 걸어도 좋아요" },
       { q: "경포해변", strict: true, duration: 70, what: "강릉 대표 해변", why: "하루의 마무리는 동해 바다", tip: "해변 앞 솔밭에서 쉬어 가세요" },
     ],
@@ -806,9 +806,9 @@ export const OFFICIAL_COURSES: OfficialCourseDef[] = [
     start: "12:00",
     modes: ["walk", "taxi"],
     stops: [
-      { q: "강릉중앙시장", strict: true, slot: "MEAL", duration: 70, what: "닭강정·감자전·장칼국수가 있는 시장", why: "강릉 먹거리를 한곳에서 맛보기", tip: "2층 먹거리 장터도 둘러보세요", cost: 15000 },
-      { q: "월화거리", strict: true, duration: 40, what: "옛 철길을 고친 산책길", why: "시장 바로 옆, 소화시키기 좋은 길", tip: "밤에는 조명이 켜져 더 예뻐요" },
-      { q: ["안목해변", "강릉커피거리"], strict: true, duration: 120, gap: 10, what: "바다 앞 카페가 줄지은 해변", why: "바다를 보며 커피 한 잔, 강릉의 상징 같은 풍경", tip: "2층 이상 카페 창가가 바다 뷰 명당이에요" },
+      { q: ["강릉중앙시장", "강릉중앙성남시장"], strict: true, slot: "MEAL", duration: 70, what: "닭강정·감자전·장칼국수가 있는 시장", why: "강릉 먹거리를 한곳에서 맛보기", tip: "2층 먹거리 장터도 둘러보세요", cost: 15000 },
+      { q: ["월화거리", "강릉 월화거리"], match: "월화거리", avoid: "점$", duration: 40, what: "옛 철길을 고친 산책길", why: "시장 바로 옆, 소화시키기 좋은 길", tip: "밤에는 조명이 켜져 더 예뻐요" },
+      { q: ["안목해변", "강릉커피거리", "안목커피거리"], avoid: "점$", duration: 120, gap: 10, what: "바다 앞 카페가 줄지은 해변", why: "바다를 보며 커피 한 잔, 강릉의 상징 같은 풍경", tip: "2층 이상 카페 창가가 바다 뷰 명당이에요" },
     ],
   },
 
@@ -996,8 +996,8 @@ export const OFFICIAL_COURSES: OfficialCourseDef[] = [
     start: "13:00",
     modes: ["car"],
     stops: [
-      { q: ["애월한담해안산책로", "한담해안산책로"], match: "한담해안산책로", duration: 60, what: "바위 해안을 따라 걷는 산책길", why: "에메랄드빛 바다를 바로 옆에서 걷는 길", tip: "곽지 쪽으로 걸어가면 해변이 나와요" },
-      { q: ["봄날 애월", "봄날카페"], match: "봄날", strict: true, slot: "CAFE", duration: 60, what: "바다 앞 카페", why: "애월 바다를 보며 쉬어 가는 카페", tip: "바다 쪽 야외 자리가 명당이에요", cost: 8000 },
+      { q: ["애월한담해안산책로", "한담해안산책로", "한담해변"], match: "한담", duration: 60, what: "바위 해안을 따라 걷는 산책길", why: "에메랄드빛 바다를 바로 옆에서 걷는 길", tip: "곽지 쪽으로 걸어가면 해변이 나와요" },
+      { q: ["봄날카페", "봄날 애월", "봄날"], match: "봄날", strict: true, avoid: "통신|게스트|펜션|민박", slot: "CAFE", duration: 60, what: "바다 앞 카페", why: "애월 바다를 보며 쉬어 가는 카페", tip: "바다 쪽 야외 자리가 명당이에요", cost: 8000 },
       { q: "곽지해수욕장", strict: true, duration: 50, what: "맑은 물의 해변", why: "용천수가 솟는 독특한 해변", tip: "해변 노천탕은 여름에만 열어요" },
       { q: "새별오름", strict: true, duration: 70, gap: 10, what: "억새 언덕 오름", why: "정상에서 보는 제주 서쪽 노을", tip: "해 지기 1시간 전에 오르기 시작하세요" },
     ],
@@ -1030,7 +1030,7 @@ export const OFFICIAL_COURSES: OfficialCourseDef[] = [
     region: "제주 서귀포",
     radius: 5000,
     title: "서귀포 폭포와 올레시장 저녁",
-    summary: "이중섭미술관 → 정방폭포 → 천지연폭포 → 매일올레시장 → 새연교",
+    summary: "이중섭거리 → 정방폭포 → 천지연폭포 → 매일올레시장 → 새연교",
     intro: "서귀포 시내 안에서 걸어서 즐기는 코스. 저녁은 올레시장에서 골라 먹고 새연교 야경으로 마무리해요.",
     hashtags: ["제주", "서귀포", "천지연폭포", "올레시장"],
     audience: ["family", "couple", "friends"],
@@ -1038,7 +1038,7 @@ export const OFFICIAL_COURSES: OfficialCourseDef[] = [
     start: "14:00",
     modes: ["walk", "taxi"],
     stops: [
-      { q: "이중섭미술관", strict: true, duration: 50, what: "화가 이중섭의 작품과 옛집", why: "가난했지만 행복했던 서귀포 시절 이야기", tip: "옆 이중섭 거주지와 거리도 함께 둘러보세요", cost: 1500 },
+      { q: ["이중섭거리", "이중섭거주지"], match: "이중섭", duration: 50, what: "화가 이중섭이 살던 골목과 옛집", why: "가난했지만 행복했던 서귀포 시절 이야기가 남은 거리", tip: "이중섭미술관은 공사로 쉴 때가 있어 미리 확인하세요" },
       { q: "정방폭포", strict: true, duration: 50, what: "바다로 바로 떨어지는 폭포", why: "폭포 물줄기가 바다에 닿는 드문 풍경", tip: "바위가 미끄러우니 조심하세요", cost: 2000 },
       { q: "천지연폭포", strict: true, duration: 50, what: "숲길 끝의 폭포", why: "평평한 산책로라 누구나 걷기 쉬워요", tip: "밤에도 조명을 켜고 열어요", cost: 2000 },
       { q: ["서귀포매일올레시장", "매일올레시장"], match: "올레시장", slot: "MEAL", duration: 70, what: "흑돼지·회·간식 시장", why: "여러 가지를 골라 먹는 저녁", tip: "회는 포장해서 숙소에서 먹어도 좋아요", cost: 20000 },

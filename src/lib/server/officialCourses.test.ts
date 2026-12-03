@@ -45,6 +45,13 @@ describe("장소 이름 맞추기", () => {
   it("strict면 이름 중간에만 들어간 곳은 고르지 않는다", () => {
     expect(pickMatch([kp("서울집시 서순라길점")], "서순라길", true)).toBeNull();
   });
+  it("장소 뒤에 붙은 화장실·입구·인수처·온천, 휴관 중인 곳은 고르지 않는다", () => {
+    expect(pickMatch([kp("도산공원 개방화장실")], "도산공원", true)).toBeNull();
+    expect(pickMatch([kp("봉은사 입구"), kp("봉은사 템플스테이")], "봉은사")?.name).toBe("봉은사 템플스테이");
+    expect(pickMatch([kp("태종대온천")], "태종대", true)).toBeNull();
+    expect(pickMatch([kp("이중섭미술관 (휴관중)")], "이중섭미술관", true)).toBeNull();
+    expect(pickMatch([kp("교보문고 광화문점 인수처"), kp("교보문고 광화문점")], "교보문고")?.name).toBe("교보문고 광화문점");
+  });
 });
 
 describe("운영 코스 정의", () => {

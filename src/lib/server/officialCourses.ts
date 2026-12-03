@@ -144,11 +144,15 @@ async function resolveStop(key: string, s: OfficialStopDef, center: { x: number;
  * 같은 단계에서는 지점('…점')이 아닌 곳, 이름이 짧은 곳 먼저. strict면 앞의 두 단계만.
  * 이름이 똑같은 곳은 분류가 빌딩·거리여도 써요 (세운상가처럼)
  */
+const UTILITY_RE = /화장실|입구|정류장|정류소|인수처|상인회|주차장|매표소|연도실|관리사무소|안내소|사무실|출구|온천|물품보관/;
+
 export function pickMatch(found: KakaoPlace[], must: string, strict = false): KakaoPlace | null {
   const rank = (p: KakaoPlace) => {
     const n = norm(p.name);
     if (n === must) return 0;
     if (isNotDestination(p)) return 9;
+    // '도산공원 개방화장실'·'봉은사 입구'·'교보문고 인수처'처럼 장소 이름 뒤에 붙은 시설은 빼요
+    if (UTILITY_RE.test(n.replace(must, "")) || /\(휴관|\(폐업|임시휴업/.test(p.name)) return 9;
     if (n.startsWith(must)) return 1;
     if (!strict && n.includes(must)) return 2;
     return 9;
