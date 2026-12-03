@@ -7,6 +7,8 @@
  * - 사진은 인증 사진 대신 카카오맵 대표 사진을 써요.
  * - 장소는 `q`로 지역 중심 근처를 정확도 순으로 찾고, 이름에 `match`(없으면 q, 띄어쓰기 무시)가 들어간 첫 곳을 써요.
  *   `q`를 여러 개 주면 앞에서부터 찾아요. 못 찾은 장소는 빼고, 3곳 미만이면 그 코스는 올리지 않아요.
+ * - 식사 규칙 (2026-12-03): 점심은 11:30~14:00, 저녁은 17:00~19:00 사이에 '시작'해요. 코스 하나에 식사 최대 3번, 카페 최대 2번.
+ *   실제 이동 시간 때문에 벗어나면 서버가 앞 장소 머무는 시간·쉬는 시간·시작 시각을 조정해 맞춰요 (`alignOfficialMeals`).
  */
 import type { MoveMode, SlotType } from "./itinerary";
 import type { AudienceId } from "./types";
@@ -104,19 +106,21 @@ export const OFFICIAL_COURSES: OfficialCourseDef[] = [
   {
     slug: "yeonnam-forest-afternoon",
     region: "연남동",
-    title: "연남동 숲길 따라 느긋한 오후",
-    summary: "태국 국수로 점심, 연트럴파크 산책, 로스터리 커피로 마무리",
-    intro: "연남동은 걷는 맛이에요. 큰길 대신 숲길과 골목으로만 이었어요.",
-    hashtags: ["연남동", "연트럴파크", "산책", "커피"],
+    radius: 3000,
+    title: "책거리에서 연트럴파크까지, 연남동 산책",
+    summary: "경의선 책거리 → 동남아 국수 점심 → 연트럴파크 숲길 → 로스터리 커피",
+    intro: "홍대입구역에서 시작해 옛 철길을 따라 북쪽으로 걸어 올라가는 코스예요. 큰길 대신 숲길과 골목으로만 이었어요.",
+    hashtags: ["연남동", "연트럴파크", "경의선책거리", "산책"],
     audience: ["couple", "friends", "solo"],
     day: "일",
-    start: "12:00",
+    start: "11:30",
     modes: ["walk"],
     stops: [
-      { q: ["툭툭누들타이", "툭툭누들타이 연남", "툭툭 누들 타이"], match: "툭툭", duration: 70, what: "현지 맛 그대로의 태국 음식점", why: "연남동에서 오래 사랑받은 태국 음식점이라 실패가 적어요", tip: "웨이팅이 있으면 이름 올려 두고 숲길을 잠깐 걸어도 돼요", cost: 18000 },
-      { q: ["동진시장", "연남동 동진시장"], match: "동진시장", duration: 30, what: "작은 가게와 플리마켓이 모인 옛 시장", why: "연남동 골목 감성이 가장 진하게 남은 곳", tip: "주말에 문 연 가게가 많아요" },
-      { q: "경의선숲길 연남동", match: "경의선숲길", duration: 60, what: "연트럴파크 잔디 산책", why: "배부를 때 걷기 딱 좋은 평평한 숲길", tip: "주말엔 플리마켓이 열리기도 해요" },
-      { q: ["커피리브레 연남", "커피리브레", "커피 리브레"], match: "리브레", duration: 50, what: "스페셜티 커피 로스터리", why: "한국 스페셜티 커피를 이끈 로스터리 중 한 곳", tip: "좌석이 적어서 테이크아웃해 숲길 벤치에서 마셔도 좋아요", cost: 6000 },
+      { q: ["경의선책거리", "경의선 책거리"], duration: 30, what: "옛 기차역 모양 부스에 책방이 모인 거리", why: "홍대입구역에서 바로 시작하는 조용한 책 산책길", tip: "부스는 월요일에 쉬는 곳이 많아요" },
+      // 앞에서부터 찾고, 못 찾으면 다음 가게 (검색어마다 그 이름 그대로인 곳만)
+      { q: ["소이연남", "툭툭누들타이", "향미"], strict: true, slot: "MEAL", duration: 70, what: "연남동 인기 아시아 음식점", why: "연남동 점심으로 오래 사랑받은 집이라 실패가 적어요", tip: "웨이팅이 있으면 이름 올려 두고 숲길을 잠깐 걸어도 돼요", cost: 15000 },
+      { q: ["경의선숲길 연남동", "경의선숲길"], match: "경의선숲길", duration: 60, what: "연트럴파크 잔디 산책", why: "배부를 때 걷기 딱 좋은 평평한 숲길", tip: "주말엔 숲길 옆 골목에 플리마켓이 열리기도 해요" },
+      { q: ["커피리브레 연남", "커피리브레", "얼스어스"], strict: true, avoid: "원두|납품", slot: "CAFE", duration: 50, what: "스페셜티 커피 카페", why: "산책 끝에 쉬어 가기 좋은 연남동 대표 카페", tip: "좌석이 적으면 테이크아웃해 숲길 벤치에서 마셔도 좋아요", cost: 6000 },
     ],
   },
 
@@ -130,7 +134,7 @@ export const OFFICIAL_COURSES: OfficialCourseDef[] = [
     hashtags: ["망원동", "망원시장", "한강", "노을"],
     audience: ["friends", "couple", "solo"],
     day: "토",
-    start: "14:00",
+    start: "13:30",
     modes: ["walk", "bike"],
     stops: [
       { q: "망원시장", slot: "MEAL", duration: 70, what: "고로케·닭강정·칼국수가 있는 동네 시장", why: "여러 가지를 조금씩 맛보기 좋은 서울 대표 동네 시장", tip: "작은 가게는 현금이 편해요", cost: 15000 },
@@ -288,12 +292,12 @@ export const OFFICIAL_COURSES: OfficialCourseDef[] = [
     hashtags: ["신림", "샤로수길", "낙성대", "저녁"],
     audience: ["friends", "couple", "solo"],
     day: "금",
-    start: "14:00",
+    start: "14:30",
     modes: ["walk", "transit"],
     stops: [
       { q: ["서울대학교미술관", "서울대학교 미술관"], match: "미술관", duration: 60, what: "대학 미술관 전시", why: "사람이 적어 천천히 보기 좋아요", tip: "전시 일정과 휴관일을 먼저 확인해 주세요", cost: 3000 },
       { q: "낙성대공원", duration: 50, what: "강감찬 장군 생가 터 공원", why: "오래된 나무 아래 조용히 걷기 좋은 곳", tip: "안국사 쪽까지 한 바퀴 돌아보세요" },
-      { q: "샤로수길", duration: 120, gap: 10, what: "작은 식당과 술집이 모인 골목", why: "세계 음식부터 동네 술집까지 골라 먹는 재미", tip: "골목이 길어서 한 바퀴 먼저 돌고 고르는 걸 추천", cost: 25000 },
+      { q: "샤로수길", slot: "MEAL", duration: 120, gap: 10, what: "작은 식당과 술집이 모인 골목", why: "세계 음식부터 동네 술집까지 골라 먹는 재미", tip: "골목이 길어서 한 바퀴 먼저 돌고 고르는 걸 추천", cost: 25000 },
     ],
   },
 
@@ -345,13 +349,13 @@ export const OFFICIAL_COURSES: OfficialCourseDef[] = [
     hashtags: ["익선동", "창덕궁", "한옥", "서순라길"],
     audience: ["couple", "parents", "friends"],
     day: "토",
-    start: "11:00",
+    start: "10:00",
     modes: ["walk"],
     stops: [
       { q: "창덕궁", duration: 90, what: "유네스코 세계유산 궁궐", why: "서울 궁궐 중 자연과 가장 잘 어울리는 곳", tip: "후원은 예약 관람이라 미리 예매하세요", cost: 3000 },
-      { q: ["익선동 한옥마을", "익선동 한옥거리"], match: "익선", duration: 60, what: "좁은 한옥 골목", why: "한옥 골목 사이 작은 가게들을 구경하는 재미", tip: "골목이 좁아서 오후엔 붐벼요" },
-      { q: "서순라길", strict: true, avoid: "점$", duration: 40, what: "종묘 돌담을 따라 걷는 길", why: "북적이는 익선동과 달리 조용한 돌담길", tip: "돌담 옆 공방·주얼리 가게도 구경해 보세요" },
-      { q: "부촌육회", duration: 60, what: "광장시장 육회 노포", why: "종로 하루의 마무리는 육회 한 접시", tip: "육회비빔밥도 인기예요", cost: 20000 },
+      { q: ["익선동 한옥마을", "익선동 한옥거리"], match: "익선", duration: 50, what: "좁은 한옥 골목", why: "한옥 골목 사이 작은 가게들을 구경하는 재미", tip: "골목이 좁아서 오후엔 붐벼요" },
+      { q: "서순라길", strict: true, avoid: "점$", duration: 30, what: "종묘 돌담을 따라 걷는 길", why: "북적이는 익선동과 달리 조용한 돌담길", tip: "돌담 옆 공방·주얼리 가게도 구경해 보세요" },
+      { q: "부촌육회", duration: 60, what: "광장시장 육회 노포", why: "궁궐과 골목을 걷고 난 뒤 육회 한 접시로 점심", tip: "육회비빔밥도 인기예요. 점심 피크가 지난 1시 넘어서가 덜 붐벼요", cost: 20000 },
     ],
   },
 
@@ -365,13 +369,13 @@ export const OFFICIAL_COURSES: OfficialCourseDef[] = [
     hashtags: ["서촌", "통인시장", "윤동주", "인왕산"],
     audience: ["couple", "solo", "parents"],
     day: "토",
-    start: "11:30",
+    start: "12:40",
     modes: ["walk", "transit"],
     stops: [
       { q: "통인시장", slot: "MEAL", duration: 60, what: "엽전 도시락과 기름떡볶이", why: "엽전으로 반찬을 골라 담는 재미가 있는 시장", tip: "도시락 카페는 오후 일찍 닫을 수 있어요", cost: 10000 },
       { q: "대오서점", duration: 30, what: "서울에서 가장 오래된 헌책방", why: "작은 한옥 마당이 있는 서촌의 상징 같은 곳", tip: "입장료에 음료가 포함돼 있어요", cost: 5000 },
-      { q: "수성동계곡", duration: 50, what: "인왕산 아래 작은 계곡", why: "겸재 정선의 그림 속 바로 그 장소", tip: "비 온 다음 날 물소리가 가장 좋아요" },
-      { q: "윤동주문학관", duration: 40, what: "물탱크를 고친 작은 문학관", why: "시인의 우물을 닮은 전시실이 인상적인 곳", tip: "뒤편 시인의 언덕에서 서울 풍경을 보세요" },
+      { q: "수성동계곡", duration: 80, what: "인왕산 아래 작은 계곡과 자락길", why: "겸재 정선의 그림 속 바로 그 장소", tip: "계곡 위 인왕산 자락길을 조금 걸어 올라가 보세요. 비 온 다음 날 물소리가 가장 좋아요" },
+      { q: "윤동주문학관", duration: 50, what: "물탱크를 고친 작은 문학관", why: "시인의 우물을 닮은 전시실이 인상적인 곳", tip: "뒤편 시인의 언덕에서 서울 풍경을 보세요" },
       { q: "토속촌삼계탕", match: "토속촌", duration: 60, what: "진한 국물의 삼계탕 노포", why: "많이 걸은 날의 든든한 저녁", tip: "식사 시간엔 줄이 길어요", cost: 20000 },
     ],
   },
@@ -381,7 +385,7 @@ export const OFFICIAL_COURSES: OfficialCourseDef[] = [
     slug: "bukchon-palace-museum",
     region: "북촌",
     title: "경복궁·미술관·북촌 한옥마을 하루",
-    summary: "경복궁 → 국립현대미술관 → 북촌 한옥마을 → 삼청동 수제비",
+    summary: "경복궁 → 삼청동 수제비 점심 → 국립현대미술관 → 북촌 한옥마을",
     intro: "궁궐과 미술관, 한옥마을을 걸어서 잇는 서울 대표 코스예요. 북촌은 사람이 사는 동네라 조용히 다녀 주세요.",
     hashtags: ["북촌", "경복궁", "국립현대미술관", "한옥"],
     audience: ["parents", "couple", "friends"],
@@ -390,9 +394,9 @@ export const OFFICIAL_COURSES: OfficialCourseDef[] = [
     modes: ["walk"],
     stops: [
       { q: "경복궁", duration: 100, what: "조선의 정궁", why: "서울 하루의 시작으로 가장 상징적인 곳", tip: "화요일 휴궁이고, 한복을 입으면 입장료가 무료예요", cost: 3000 },
+      { q: "삼청동수제비", duration: 50, what: "얇게 뜬 수제비", why: "궁궐을 한 바퀴 걷고 난 뒤 따뜻한 국물 점심", tip: "감자전도 함께 시켜 보세요. 12시 반 전후가 가장 붐벼요", cost: 11000 },
       { q: ["국립현대미술관 서울", "국립현대미술관 서울관"], match: "국립현대미술관", duration: 90, what: "현대미술 전시", why: "경복궁 바로 옆, 건물과 마당까지 볼거리", tip: "상설 전시만 봐도 충분히 좋아요", cost: 2000 },
       { q: "북촌한옥마을", duration: 60, what: "한옥이 모인 언덕 골목", why: "언덕 위에서 내려다보는 한옥 지붕 풍경", tip: "주민 생활 공간이라 저녁 5시 이후엔 출입을 줄여 주세요" },
-      { q: "삼청동수제비", duration: 50, what: "얇게 뜬 수제비", why: "많이 걸은 날 따뜻한 국물로 마무리", tip: "감자전도 함께 시켜 보세요", cost: 11000 },
     ],
   },
 
@@ -460,11 +464,11 @@ export const OFFICIAL_COURSES: OfficialCourseDef[] = [
     center: [126.9750, 37.5280],
     title: "국립중앙박물관 & 삼각지 저녁",
     summary: "국립중앙박물관 → 용산가족공원 → 삼각지 몽탄",
-    intro: "무료로 하루 종일 볼 수 있는 국립중앙박물관에서 시작해요. 저녁은 용리단길 근처 인기 고깃집으로.",
+    intro: "무료로 볼 수 있는 국립중앙박물관에서 오후를 보내고, 저녁은 용리단길 근처 인기 고깃집으로.",
     hashtags: ["용산", "국립중앙박물관", "용리단길", "삼각지"],
     audience: ["parents", "couple", "friends"],
     day: "토",
-    start: "11:00",
+    start: "13:30",
     modes: ["walk", "transit"],
     stops: [
       { q: "국립중앙박물관", duration: 150, what: "우리나라 대표 박물관", why: "상설 전시가 무료이고, '사유의 방'만 봐도 충분히 감동", tip: "2층 '사유의 방' 반가사유상은 꼭 보세요" },
