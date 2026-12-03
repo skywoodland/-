@@ -34,7 +34,7 @@ export const officialCourseId = (slug: string) => `${OFFICIAL_PREFIX}${slug}`;
 const norm = (s: string) => s.replace(/\s+/g, "").toLowerCase();
 
 /** 코스를 만드는 규칙이 바뀌면 올려요 (정의가 그대로여도 모든 운영 코스를 다시 만들어요) */
-const BUILD_RULES = "meal-window-2026-12-03b+no-utility-names+substitutes";
+const BUILD_RULES = "meal-window-2026-12-03b+no-utility-names+substitutes2";
 
 function defHash(d: OfficialCourseDef) {
   return createHash("sha1").update(JSON.stringify({ r: BUILD_RULES, d })).digest("hex").slice(0, 12);
@@ -188,6 +188,8 @@ function subOk(p: KakaoPlace, slot: SlotType, taken: Set<string>) {
   if (slot === "CAFE") return p.slot === "CAFE" && !isCafeChain(p);
   if (slot === "MEAL") return p.slot === "MEAL" && !isFoodChain(p);
   if (slot === "BAR") return p.slot === "BAR" && !isFoodChain(p);
+  // '등기소길' 같은 짧은 길 이름은 가 볼 곳이 아니라 빼요
+  if (/^[가-힣]{1,4}길$/.test(p.name.trim()) || /도로|교차로/.test(p.categoryName)) return false;
   return p.bucket === "play" && !/숙박|호텔|모텔|펜션|게스트하우스|골프|찜질|노래방|PC방|당구/.test(`${p.name} ${p.categoryName}`);
 }
 
