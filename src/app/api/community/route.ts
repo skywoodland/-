@@ -46,7 +46,7 @@ export async function GET(req: Request) {
         skip,
         take: PAGE + 1,
       }),
-      prisma.course.groupBy({ by: ["region"], where: { isPublic: true }, _count: { _all: true }, orderBy: { _count: { region: "desc" } }, take: 15 }),
+      prisma.course.groupBy({ by: ["region"], where: { isPublic: true }, _count: { _all: true }, orderBy: { _count: { region: "desc" } }, take: 80 }),
       viewerId(),
     ]);
     const page = rows.slice(0, PAGE);
