@@ -2,7 +2,7 @@
 
 import { Suspense, useCallback, useEffect, useMemo, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
-import { Building2, ChevronDown, Loader2, MapPin, Plus } from "lucide-react";
+import { Building2, ChevronDown, Globe, Loader2, MapPin, Plus } from "lucide-react";
 import { useApp } from "@/components/AppProvider";
 import { CommunityTabs } from "@/components/CommunityTabs";
 import { HScroll } from "@/components/DesktopScroll";
@@ -39,7 +39,7 @@ function OfficeCommunity() {
   const router = useRouter();
   const search = useSearchParams();
   const wp = useWorkplace();
-  const { ready, center, radius, setCenter, setRadius } = useOfficeCenter(wp.workplace, wp.loading);
+  const { ready, center, radius, all, setCenter, setRadius } = useOfficeCenter(wp.workplace, wp.loading);
   const [view, setView] = useState<View>("feed");
   const [centerOpen, setCenterOpen] = useState(false);
   const [workplaceOpen, setWorkplaceOpen] = useState(false);
@@ -74,8 +74,14 @@ function OfficeCommunity() {
             onClick={() => setCenterOpen(true)}
             className="flex min-w-0 items-center gap-1 rounded-full border border-line bg-surface py-1.5 pr-2.5 pl-3 text-sm font-semibold"
           >
-            {center?.source === "workplace" ? <Building2 size={15} className="shrink-0 text-primary" /> : <MapPin size={15} className="shrink-0 text-primary" />}
-            <span className="truncate">{center ? center.name : "어디 근처?"}</span>
+            {center?.source === "workplace" ? (
+              <Building2 size={15} className="shrink-0 text-primary" />
+            ) : all ? (
+              <Globe size={15} className="shrink-0 text-primary" />
+            ) : (
+              <MapPin size={15} className="shrink-0 text-primary" />
+            )}
+            <span className="truncate">{center ? center.name : all ? "전체" : "어디 근처?"}</span>
             {center && <span className="shrink-0 text-xs font-medium text-stone">· {radiusLabel(radius)}</span>}
             <ChevronDown size={15} className="shrink-0 text-gray-500" />
           </button>
@@ -105,9 +111,9 @@ function OfficeCommunity() {
       {wp.notReady ? (
         <Empty emoji="🛠️" title="직장인 점심 커뮤니티를 준비하고 있어요" body="조금만 기다려 주세요. 곧 열려요!" />
       ) : !ready ? null : view === "feed" ? (
-        <Feed key={`${center?.x},${center?.y},${radius}`} center={center} radius={radius} onPickCenter={() => setCenterOpen(true)} onWrite={write} />
+        <Feed key={`${center?.x},${center?.y},${radius}`} center={center} all={all} radius={radius} onPickCenter={() => setCenterOpen(true)} onWrite={write} />
       ) : (
-        <Places key={`${center?.x},${center?.y},${radius}`} center={center} radius={radius} onPickCenter={() => setCenterOpen(true)} onWrite={write} />
+        <Places key={`${center?.x},${center?.y},${radius}`} center={center} all={all} radius={radius} onPickCenter={() => setCenterOpen(true)} onWrite={write} />
       )}
 
       {/* 추천 남기기 (탭바 위) */}
@@ -127,6 +133,7 @@ function OfficeCommunity() {
         onClose={() => setCenterOpen(false)}
         center={center}
         radius={radius}
+        all={all}
         workplace={wp.workplace}
         onPick={setCenter}
         onRadius={setRadius}
@@ -144,11 +151,13 @@ function OfficeCommunity() {
 
 function Feed({
   center,
+  all,
   radius,
   onPickCenter,
   onWrite,
 }: {
   center: ReturnType<typeof useOfficeCenter>["center"];
+  all: boolean;
   radius: number;
   onPickCenter: () => void;
   onWrite: () => void;
@@ -252,7 +261,7 @@ function Feed({
         })}
       </HScroll>
       <div className="flex items-center justify-between px-5 pt-3">
-        <p className="text-[12px] text-stone">{center ? `${center.name} ${radiusLabel(radius)} 안` : "전국 최신 추천"}</p>
+        <p className="text-[12px] text-stone">{center ? `${center.name} ${radiusLabel(radius)} 안` : "전체 지역"}</p>
         <div className="flex gap-3 text-[12px] font-semibold">
           {(
             [
@@ -276,13 +285,13 @@ function Feed({
       )}
       {posts && (
         <ul className="flex flex-col gap-4 px-4 pt-3 pb-28">
-          {!center && (
+          {!center && !all && (
             <li>
               <button onClick={onPickCenter} className="flex w-full items-center gap-3 rounded-2xl border border-dashed border-line-strong px-4 py-3 text-left">
                 <span className="text-2xl">🏢</span>
                 <span className="flex-1">
                   <span className="block text-[14px] font-bold">우리 회사 근처를 볼까요?</span>
-                  <span className="block text-[12px] text-stone">내 직장·내 위치·동네를 고르면 걸어갈 수 있는 곳만 모아 보여 줘요</span>
+                  <span className="block text-[12px] text-stone">내 직장·내 위치·검색으로 고르면 걸어갈 수 있는 곳만 모아 보여 줘요</span>
                 </span>
               </button>
             </li>
@@ -296,7 +305,7 @@ function Feed({
             <li>
               <Empty
                 emoji="🍱"
-                title={tag || kind !== "all" ? "조건에 맞는 추천이 아직 없어요" : "아직 이 근처 추천이 없어요"}
+                title={tag || kind !== "all" ? "조건에 맞는 추천이 아직 없어요" : center ? "아직 이 근처 추천이 없어요" : "아직 추천이 없어요"}
                 body={tag || kind !== "all" ? "필터를 바꿔 보세요" : "자주 가는 점심 맛집을 첫 번째로 알려 주세요!"}
                 action={tag || kind !== "all" ? undefined : { label: "첫 추천 남기기", onClick: onWrite }}
               />
@@ -319,11 +328,13 @@ function Feed({
 
 function Places({
   center,
+  all,
   radius,
   onPickCenter,
   onWrite,
 }: {
   center: ReturnType<typeof useOfficeCenter>["center"];
+  all: boolean;
   radius: number;
   onPickCenter: () => void;
   onWrite: () => void;
@@ -334,7 +345,7 @@ function Places({
   const [cat, setCat] = useState<OfficeCategory | "all">("all");
 
   useEffect(() => {
-    if (!center) return;
+    if (!center && !all) return;
     let alive = true;
     api<{ places: OfficePlaceDto[]; pending: number }>(`/api/office/places?${centerQuery(center, radius)}`)
       .then((d) => {
@@ -346,7 +357,7 @@ function Places({
     return () => {
       alive = false;
     };
-  }, [center, radius]);
+  }, [center, all, radius]);
 
   const groups = useMemo(() => {
     const m = new Map<OfficeCategory, OfficePlaceDto[]>();
@@ -354,7 +365,7 @@ function Places({
     return OFFICE_CATEGORIES.filter((c) => m.has(c)).map((c) => ({ cat: c, list: m.get(c)! }));
   }, [places]);
 
-  if (!center)
+  if (!center && !all)
     return (
       <Empty
         emoji="🗺️"
@@ -374,7 +385,7 @@ function Places({
     return (
       <Empty
         emoji="🌱"
-        title="이 근처는 아직 데이터가 모이는 중이에요"
+        title={center ? "이 근처는 아직 데이터가 모이는 중이에요" : "아직 데이터가 모이는 중이에요"}
         body={
           pending
             ? `추천이 1개뿐인 곳이 ${pending}곳 있어요. 2명 이상 추천한 곳부터 여기에 정리돼요`
@@ -394,7 +405,7 @@ function Places({
         ))}
       </HScroll>
       <p className="px-5 pt-3 text-[12px] text-stone">
-        {center.name} {radiusLabel(radius)} 안 · 직장인 2명 이상이 추천한 곳
+        {center ? `${center.name} ${radiusLabel(radius)} 안` : "전체 지역"} · 직장인 2명 이상이 추천한 곳
       </p>
       <div className="flex flex-col gap-6 px-4 pt-3 pb-28">
         {shown.map((g) => (

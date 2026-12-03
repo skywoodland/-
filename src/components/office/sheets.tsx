@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
-import { Building2, Check, Flag, Loader2, LocateFixed, MapPin, Pencil, Search, Trash2 } from "lucide-react";
+import { Building2, Check, Flag, Globe, Loader2, LocateFixed, MapPin, Pencil, Search, Trash2 } from "lucide-react";
 import { BottomSheet } from "@/components/ui";
 import { PlaceSearch } from "@/components/PlaceSearch";
 import { useApp } from "@/components/AppProvider";
@@ -20,9 +20,6 @@ import {
 import type { PlaceSuggestion } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
-/** 직장인이 많은 동네 (고르기 전 빠른 칩) */
-const OFFICE_AREAS = ["강남역", "여의도역", "판교역", "광화문역", "을지로입구역", "성수역", "삼성역", "역삼역", "시청역", "구로디지털단지역", "마곡나루역", "가산디지털단지역"];
-
 type Area = { name: string; address: string; x: number; y: number };
 
 /* ---------------- 어디 근처를 볼까요? ---------------- */
@@ -32,6 +29,7 @@ export function CenterSheet({
   onClose,
   center,
   radius,
+  all,
   workplace,
   onPick,
   onRadius,
@@ -40,9 +38,12 @@ export function CenterSheet({
   open: boolean;
   onClose: () => void;
   center: OfficeCenter | null;
+  /** [전체 보기]를 고른 상태 */
+  all: boolean;
   radius: OfficeRadius;
   workplace: WorkplaceDto | null;
-  onPick: (c: OfficeCenter) => void;
+  /** null이면 전체 보기 */
+  onPick: (c: OfficeCenter | null) => void;
   onRadius: (r: OfficeRadius) => void;
   onSetupWorkplace: () => void;
 }) {
@@ -51,7 +52,6 @@ export function CenterSheet({
   const [areas, setAreas] = useState<Area[]>([]);
   const [searching, setSearching] = useState(false);
   const [locating, setLocating] = useState(false);
-  const [busyArea, setBusyArea] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
 
   useEffect(() => {
@@ -83,7 +83,7 @@ export function CenterSheet({
     return () => clearTimeout(t);
   }, [q]);
 
-  const pick = (c: OfficeCenter) => {
+  const pick = (c: OfficeCenter | null) => {
     onPick(c);
     onClose();
   };
@@ -102,26 +102,12 @@ export function CenterSheet({
       }
     });
 
-  const pickQuick = async (name: string) => {
-    setBusyArea(name);
-    try {
-      const d = await api<{ areas: Area[] }>(`/api/office/areas?q=${encodeURIComponent(name)}`);
-      const a = d.areas[0];
-      if (a) pick({ source: "area", name: a.name, x: a.x, y: a.y });
-      else setErr(`'${name}'을(를) 찾지 못했어요`);
-    } catch {
-      setErr("동네를 찾지 못했어요. 잠시 뒤 다시 시도해 주세요");
-    } finally {
-      setBusyArea(null);
-    }
-  };
-
   const isOn = (src: OfficeCenter["source"]) => center?.source === src;
 
   return (
     <BottomSheet open={open} onClose={onClose} title="어디 근처를 볼까요?">
       <div className="px-5 pb-6">
-        <div className="grid grid-cols-2 gap-2">
+        <div className="grid grid-cols-3 gap-2">
           {workplace ? (
             <button
               onClick={() => pick({ source: "workplace", name: workplace.areaName, x: workplace.x, y: workplace.y })}
@@ -138,12 +124,12 @@ export function CenterSheet({
           ) : (
             <button
               onClick={() => app.requireLogin(onSetupWorkplace)}
-              className="flex h-14 flex-col items-start justify-center rounded-2xl border border-dashed border-line-strong px-3 text-left"
+              className="flex h-14 min-w-0 flex-col items-start justify-center rounded-2xl border border-dashed border-line-strong px-3 text-left"
             >
-              <span className="flex items-center gap-1 text-[13px] font-bold">
-                <Building2 size={15} className="text-primary" /> 내 직장 등록
+              <span className="flex items-center gap-1 text-[13px] font-bold whitespace-nowrap">
+                <Building2 size={15} className="shrink-0 text-primary" /> 내 직장
               </span>
-              <span className="text-[11px] text-stone">{app.loggedIn ? "회사 근처를 바로 봐요" : "로그인 후 쓸 수 있어요"}</span>
+              <span className="w-full truncate text-[11px] text-stone">{app.loggedIn ? "등록하기" : "로그인 후 사용"}</span>
             </button>
           )}
           <button
@@ -158,8 +144,21 @@ export function CenterSheet({
               {locating ? <Loader2 size={15} className="animate-spin" /> : <LocateFixed size={15} className="text-primary" />} 내 위치
             </span>
             <span className="w-full truncate text-[11px] text-stone">
-              {locating ? "위치 찾는 중…" : isOn("here") ? `${center!.name} 근처` : app.loggedIn ? "지금 있는 곳 근처" : "로그인 후 쓸 수 있어요"}
+              {locating ? "위치 찾는 중…" : isOn("here") ? `${center!.name} 근처` : app.loggedIn ? "지금 있는 곳 근처" : "로그인 후 사용"}
             </span>
+          </button>
+          <button
+            onClick={() => pick(null)}
+            aria-pressed={all}
+            className={cn(
+              "flex h-14 min-w-0 flex-col items-start justify-center rounded-2xl border px-3 text-left",
+              all ? "border-primary bg-primary-soft" : "border-line bg-sand",
+            )}
+          >
+            <span className="flex items-center gap-1 text-[13px] font-bold">
+              <Globe size={15} className="text-primary" /> 전체 보기
+            </span>
+            <span className="w-full truncate text-[11px] text-stone">거리 상관없이</span>
           </button>
         </div>
         {err && <p className="mt-2 text-xs text-primary-strong">{err}</p>}
@@ -191,29 +190,9 @@ export function CenterSheet({
               </li>
             ))}
           </ul>
-        ) : (
-          <>
-            <p className="mt-4 mb-2 text-[11px] font-medium text-gray-400">직장인이 많은 동네</p>
-            <div className="flex flex-wrap gap-1.5">
-              {OFFICE_AREAS.map((n) => (
-                <button
-                  key={n}
-                  onClick={() => pickQuick(n)}
-                  disabled={!!busyArea}
-                  className={cn(
-                    "flex h-9 items-center gap-1 rounded-full border px-3 text-[13px] font-semibold",
-                    center?.name === n ? "border-primary bg-primary text-white" : "border-line bg-surface text-gray-600",
-                  )}
-                >
-                  {busyArea === n && <Loader2 size={12} className="animate-spin" />}
-                  {n}
-                </button>
-              ))}
-            </div>
-          </>
-        )}
+        ) : null}
 
-        <p className="mt-5 mb-2 text-[11px] font-medium text-gray-400">얼마나 가까운 곳까지 볼까요?</p>
+        <p className="mt-5 mb-2 text-[11px] font-medium text-gray-400">{all ? "얼마나 가까운 곳까지 볼까요? (위치를 고르면 적용돼요)" : "얼마나 가까운 곳까지 볼까요?"}</p>
         <div className="grid grid-cols-3 gap-1 rounded-full bg-sand p-1">
           {OFFICE_RADII.map((r) => (
             <button
