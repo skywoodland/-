@@ -358,7 +358,7 @@ export async function buildCourse(key: string, d: OfficialCourseDef) {
 }
 
 /** 운영 계정 (닉네임 '맘대로'는 일반 사용자가 쓸 수 없는 예약어) */
-async function officialUserId() {
+export async function officialUserId() {
   const prisma = db();
   const found = await prisma.user.findUnique({
     where: { authProvider_authProviderId: { authProvider: SYSTEM_PROVIDER, authProviderId: SYSTEM_ID } },

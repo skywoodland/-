@@ -230,7 +230,7 @@ export interface OfficeMeta {
   situations?: OfficeSituation[];
 }
 
-const oneLine = (v: unknown, max: number) => (typeof v === "string" ? v.replace(/s+/g, " ").trim().slice(0, max) : "");
+const oneLine = (v: unknown, max: number) => (typeof v === "string" ? v.replace(/\s+/g, " ").trim().slice(0, max) : "");
 
 /** "#점심 맛집!" → "점심맛집" (한글·영어·숫자·_ 만, 15자) */
 export function cleanOfficeHashtag(v: string) {
@@ -305,6 +305,8 @@ export interface OfficePostDto {
   likedByMe: boolean;
   mine: boolean;
   author: { nickname: string; label: string };
+  /** 운영팀이 고른 글 ('맘대로 에디터', src/lib/officialOffice.ts) */
+  official?: boolean;
   createdAt: string;
   /** 기준 위치에서 거리(m) */
   distance?: number;

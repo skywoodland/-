@@ -235,6 +235,10 @@
 - **글 상세** `/community/office/post/[id]` (로그인 없이 구경): 사진 넘기기(눌러 크게) → 제목·가게·별점 → 소개글 → 상황·해시태그 → 칩 → 추천 메뉴 → 글쓴이(직장 표시) → 가게 정보(지도·카카오맵·[이 가게 추천 모아 보기]). 머리 [공유](`navigator.share` → 링크 복사)·[⋯](고치기·지우기 / 신고). 하단 고정 바 [👍 나도 추천]·[💬 댓글]·[🔖 저장하기]
   - 댓글(`OfficeComment`, 300자, 1분에 5개까지)은 아래에서 올라오는 창, 저장(`OfficeSave`)은 [내 계정] > **저장한 점심**(`/community/office/saved`)에 모여요. 나도 추천·댓글·저장은 로그인
 - **모아보기**: 기준 위치 반경 안에서 **추천 2명 이상**인 곳만 분류(한식·일식·중식·양식·아시안·분식·간편·카페·기타)별로. 카드에 많이 받은 칩 3개 + **AI 요약 두 줄**. 집계는 `OfficePlace`에 글 쓰기·고치기·지우기·나도 추천 때 `after()`로 다시 세고, 요약은 처음·새 글 3개·새 글이 있고 6시간 뒤에만 AI(같은 순서 OpenAI → Gemini → Groq)로 다시 써요(요청당 4곳). AI가 안 되면 칩으로 만든 문장. 가게 상세는 칩별 막대 + 요약 + 추천 글
+- **운영팀 점심 추천 글 '맘대로 에디터'** (2026-12-03): 서울 업무지구(광화문·종각 · 시청·서소문 · 을지로 · 여의도 · 강남역 · 역삼·선릉 · 성수 · 공덕·마포 · 서울역·남대문)의 식당·카페 추천 글. 정의는 `src/lib/officialOffice.ts` 한 곳(업무지구·중심 좌표·검색어·match·칩·제목·소개글·메뉴(가격 없이)·상황·해시태그)
+  - 서버(`src/lib/server/officialOffice.ts`)가 카카오 키워드 검색으로 이름이 match와 같거나 그 말로 시작하는 식당·카페를 찾아 `official-{slug}` 글로 저장. 피드 API(`GET /api/office/posts`)가 응답 뒤(`after`) 서버마다 6시간에 한 번 확인하고, 글 내용·가게 이름이 정의와 같으면 다시 하지 않아요. 끄기 `OFFICIAL_LUNCH=off`
+  - 코스와 달리 **못 찾은 가게는 다른 가게로 바꾸지 않고 올리지 않아요** (글 내용이 그 가게 이야기라서). 목록에서 빼면 숨겨요, 신고로 숨겨진 글은 다시 보이게 하지 않아요
+  - 글쓴이는 운영 코스와 같은 시스템 계정. 화면에는 커버 오른쪽 위 [● 맘대로 에디터], 글쓴이 줄은 "맘대로 에디터 · ○○ 점심 · 맘대로 운영팀이 직접 골랐어요" (`OfficePostDto.official`). 모아보기 집계에는 추천 1명으로 들어가요
 - DB: `prisma/supabase-upgrade-11.sql` (Workplace·OfficePost·OfficePostLike·OfficeReport·OfficePlace). 실행 전에는 "준비 중" 안내만 (`officeGuard`)
   - `prisma/supabase-upgrade-12.sql` (OfficePost.meta·OfficeComment·OfficeSave). 실행 전 DB에서도 멈추지 않게 `meta`는 Prisma 기본 조회에서 빼고(`db.ts` omit) `readOfficeMetas`·`writeOfficeMeta`로만, 댓글·저장 수는 `officeSocialReady`가 표를 확인한 뒤에만 세요. 그 전에는 꾸미기·댓글·저장만 빠지고 "준비 중" 안내
 

@@ -23,6 +23,7 @@ import {
   verifyOfficePlace,
   writeOfficeMeta,
 } from "@/lib/server/office";
+import { ensureOfficialLunch } from "@/lib/server/officialOffice";
 import { isOwnUploadUrl } from "@/lib/server/s3";
 import { dbErrorText, jsonError, withUser } from "@/lib/server/session";
 import { viewerIdOf } from "@/lib/server/viewer";
@@ -46,6 +47,8 @@ export async function GET(req: Request) {
   const sort = q.get("sort") === "popular" ? "popular" : q.get("sort") === "near" && center ? "near" : "latest";
   const skip = Math.max(0, Number(q.get("cursor")) || 0);
   const placeId = (q.get("placeId") ?? "").replace(/^kakao-/, "").slice(0, 20);
+  // 운영팀 에디터 점심 글을 응답 뒤에 확인 (서버마다 6시간에 한 번)
+  after(() => ensureOfficialLunch());
 
   try {
     return await officeGuard(async () => {

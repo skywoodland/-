@@ -14,6 +14,7 @@ import {
   type OfficePostDto,
 } from "@/lib/office";
 import { markBroken, photoSrc, usePlacePhoto } from "@/lib/placePhoto";
+import { OfficialMark } from "@/components/ui";
 import { cn, formatCount } from "@/lib/utils";
 
 /** 가게 사진: 카카오맵 대표 사진 → 없으면 분류 이모지 */
@@ -103,6 +104,7 @@ export function PostCard({
         <span className="absolute top-2.5 left-2.5 rounded-full border border-line bg-white/92 px-2.5 py-1 text-[11px] font-medium text-stone">
           {p.kind === "cafe" ? "☕" : "🍚"} {badge}
         </span>
+        {post.official && <OfficialMark className="absolute top-2.5 right-2.5" />}
         {post.photos.length > 1 && (
           <span className="font-num absolute right-2.5 bottom-2.5 flex items-center gap-1 rounded-full bg-black/45 px-2 py-0.5 text-[11px] font-medium text-white">
             <Images size={12} /> {post.photos.length}

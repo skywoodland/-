@@ -22,6 +22,7 @@ import {
   type OfficePlaceDto,
   type OfficePostDto,
 } from "@/lib/office";
+import { OFFICIAL_LUNCH_AUTHOR, officialLunchLabel, officialLunchOf } from "@/lib/officialOffice";
 import { askQuickJson, aiProviders } from "./ai";
 import { db } from "./db";
 import { NextResponse } from "next/server";
@@ -135,6 +136,7 @@ export function toPostDto(r: PostRow, viewerId: string | null, x: Partial<PostEx
   const kind = asKind(r.placeKind);
   const tags = r.tags.filter((t) => chipOfOffice(kind, t));
   const meta = x.metas?.get(r.id) ?? {};
+  const editor = officialLunchOf(r.id);
   return {
     id: r.id,
     title: meta.title || autoOfficeTitle(kind, tags, r.placeName),
@@ -149,7 +151,10 @@ export function toPostDto(r: PostRow, viewerId: string | null, x: Partial<PostEx
     saves: x.saves?.get(r.id) ?? 0,
     savedByMe: !!x.saved?.has(r.id),
     mine: !!viewerId && r.userId === viewerId,
-    author: { nickname: r.user.nickname ?? "직장인", label: authorLabel(r.user.workplace) },
+    author: editor
+      ? { nickname: OFFICIAL_LUNCH_AUTHOR, label: officialLunchLabel(editor) }
+      : { nickname: r.user.nickname ?? "직장인", label: authorLabel(r.user.workplace) },
+    ...(editor ? { official: true } : {}),
     createdAt: r.createdAt.toISOString(),
     ...(center ? { distance: haversineMeters(center, { x: r.lng, y: r.lat }) } : {}),
   };

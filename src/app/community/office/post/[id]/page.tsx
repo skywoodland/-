@@ -5,7 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Bookmark, ChevronRight, ExternalLink, Loader2, MessageCircle, MoreHorizontal, Send, Share2, ThumbsUp, Trash2 } from "lucide-react";
 import { useApp } from "@/components/AppProvider";
-import { BottomSheet, SubHeader } from "@/components/ui";
+import { BottomSheet, OfficialMark, SubHeader } from "@/components/ui";
 import { CourseMap } from "@/components/CourseMap";
 import { PostCover, Stars, TagPill } from "@/components/office/cards";
 import { PostMenuSheet } from "@/components/office/sheets";
@@ -240,12 +240,18 @@ export default function OfficePostPage({ params }: { params: Promise<{ id: strin
       {/* 글쓴이 */}
       <section className="px-4 pt-6">
         <div className="flex items-center gap-3 rounded-2xl bg-gray-50 p-4">
-          <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-sage text-[15px] font-bold text-sage-ink" aria-hidden>
-            {post.author.nickname.slice(0, 1)}
+          <span
+            className={cn(
+              "flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-[15px] font-bold",
+              post.official ? "bg-ink text-white" : "bg-sage text-sage-ink",
+            )}
+            aria-hidden
+          >
+            {post.official ? "맘" : post.author.nickname.slice(0, 1)}
           </span>
           <div className="min-w-0">
-            <p className="truncate text-sm font-bold">
-              {post.author.nickname}
+            <p className="flex items-center gap-1.5 truncate text-sm font-bold">
+              {post.official ? <OfficialMark /> : post.author.nickname}
               {post.mine && <span className="ml-1 text-[11px] font-medium text-primary">· 내 글</span>}
             </p>
             <p className="truncate text-xs text-stone">{post.author.label}</p>
