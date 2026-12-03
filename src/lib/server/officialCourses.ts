@@ -1,0 +1,247 @@
+/**
+ * 운영팀 코스('맘대로 에디터', src/lib/officialCourses.ts)를 커뮤니티에 올리고 최신으로 맞춰요. 서버 전용.
+ *
+ * - 커뮤니티 목록 API가 응답 뒤(after)에 `ensureOfficialCourses()`를 불러요. 서버 하나당 6시간에 한 번만 확인해요.
+ * - 코스마다 정의 내용의 해시를 Course.notices에 남겨서, 정의가 그대로면 카카오를 다시 부르지 않아요.
+ * - 장소는 카카오 키워드 검색으로 찾은 실제 매장, 커버는 카카오맵 대표 사진.
+ * - 목록에서 빠진 운영 코스는 비공개로 돌려요 (좋아요·댓글은 남아요).
+ */
+import { createHash } from "node:crypto";
+import { OFFICIAL_COURSES, OFFICIAL_SOURCE, type OfficialCourseDef, type OfficialStopDef } from "@/lib/officialCourses";
+import { planLeg, type MoveContext } from "@/lib/itinerary";
+import { REGION_COORDS } from "@/lib/regions";
+import type { EditorStop, Place } from "@/lib/types";
+import { stopStartTimes } from "@/lib/utils";
+import { rangeLabel } from "@/lib/timeRange";
+import { db, writePublishMeta } from "./db";
+import { isNotDestination, keyword, type KakaoPlace } from "./kakao";
+import { placePhotos } from "./placePhoto";
+import { toPlace } from "./toPlace";
+
+const OFFICIAL_PREFIX = "official-";
+const OFFICIAL_NICKNAME = "맘대로";
+const SYSTEM_PROVIDER = "system";
+const SYSTEM_ID = "mamdaero-official";
+const MIN_STOPS = 3;
+const RECHECK_MS = 6 * 60 * 60 * 1000;
+const RETRY_MS = 5 * 60 * 1000;
+
+export const officialCourseId = (slug: string) => `${OFFICIAL_PREFIX}${slug}`;
+
+const norm = (s: string) => s.replace(/\s+/g, "").toLowerCase();
+
+function defHash(d: OfficialCourseDef) {
+  return createHash("sha1").update(JSON.stringify(d)).digest("hex").slice(0, 12);
+}
+
+/** 정의의 장소 하나 → 카카오 실제 장소 (이름에 match가 들어간 첫 곳, 없으면 null) */
+async function resolveStop(key: string, s: OfficialStopDef, center: { x: number; y: number }, radius: number): Promise<KakaoPlace | null> {
+  const queries = Array.isArray(s.q) ? s.q : [s.q];
+  const must = norm(s.match ?? queries[0]);
+  for (const q of queries) {
+    const found = await keyword(key, q, { x: center.x, y: center.y, radius, sort: "accuracy", size: 10 }).catch((e) => {
+      console.warn(`[official] '${q}' 검색 실패`, e instanceof Error ? e.message : e);
+      return [] as KakaoPlace[];
+    });
+    const hit = found.find((p) => norm(p.name).includes(must) && !isNotDestination(p));
+    if (hit) return hit;
+  }
+  return null;
+}
+
+/** 정의 하나 → 저장할 코스 값 (장소가 모자라면 null) */
+export async function buildCourse(key: string, d: OfficialCourseDef) {
+  const c = d.center ?? REGION_COORDS[d.region];
+  if (!c) {
+    console.warn(`[official] ${d.slug}: '${d.region}' 좌표가 없어요 (center를 넣어 주세요)`);
+    return null;
+  }
+  const center = { x: c[0], y: c[1] };
+  const resolved = await Promise.all(d.stops.map((s) => resolveStop(key, s, center, d.radius ?? 5000)));
+  const missing = d.stops.filter((_, i) => !resolved[i]).map((s) => (Array.isArray(s.q) ? s.q[0] : s.q));
+  if (missing.length) console.warn(`[official] ${d.slug}: 못 찾은 장소 ${missing.join(", ")}`);
+
+  const travel: MoveContext = { modes: d.modes, seoul: true, fragile: d.audience.includes("kids"), senior: false };
+  const seen = new Set<string>();
+  const pairs: { def: OfficialStopDef; place: Place }[] = [];
+  resolved.forEach((k, i) => {
+    if (!k || seen.has(k.id)) return;
+    seen.add(k.id);
+    const def = d.stops[i];
+    const place = toPlace(k, { id: k.id, menu: def.what, strength: def.why, tip: def.tip, reason: def.why });
+    if (def.slot) place.slotType = def.slot;
+    place.stayMinutes = def.duration;
+    pairs.push({ def, place });
+  });
+  if (pairs.length < MIN_STOPS) {
+    console.warn(`[official] ${d.slug}: 찾은 장소가 ${pairs.length}곳뿐이라 올리지 않아요`);
+    return null;
+  }
+
+  const stops: EditorStop[] = pairs.map(({ def, place }, i) => {
+    const next = pairs[i + 1]?.place;
+    const leg = next ? planLeg(place, next, travel) : undefined;
+    return {
+      key: `${d.slug}-${i}`,
+      options: [place],
+      selected: 0,
+      duration: def.duration,
+      travel,
+      ...(leg ? { moveToNext: leg } : {}),
+      ...(i > 0 && def.gap ? { gapBefore: def.gap } : {}),
+      note: def.tip.slice(0, 200),
+      ...(typeof def.cost === "number" ? { cost: def.cost } : {}),
+    };
+  });
+
+  const m = /^(\d{1,2}):(\d{2})$/.exec(d.start);
+  const startMin = m ? Number(m[1]) * 60 + Number(m[2]) : 600;
+  const times = stopStartTimes(startMin, stops);
+  const endMin = Math.min(24 * 60, times[times.length - 1] + stops[stops.length - 1].duration);
+  // 시간대 라벨은 30분 단위 (시작은 내림, 끝은 올림)
+  const startRounded = Math.floor(startMin / 30) * 30;
+  const endRounded = Math.max(startRounded + 60, Math.min(24 * 60, Math.ceil(endMin / 30) * 30));
+
+  // 커버: 카카오맵 대표 사진이 있는 첫 장소
+  let cover: string | null = null;
+  try {
+    const photos = await placePhotos(pairs.map((p) => p.place.id.replace(/^kakao-/, "")));
+    for (const p of pairs) {
+      const u = photos[p.place.id.replace(/^kakao-/, "")];
+      if (u) {
+        cover = u;
+        break;
+      }
+    }
+  } catch (e) {
+    console.warn(`[official] ${d.slug}: 사진을 가져오지 못했어요`, e instanceof Error ? e.message : e);
+  }
+
+  return {
+    stops,
+    startMin,
+    timeSlot: rangeLabel(startRounded, endRounded),
+    cover,
+  };
+}
+
+/** 운영 계정 (닉네임 '맘대로'는 일반 사용자가 쓸 수 없는 예약어) */
+async function officialUserId() {
+  const prisma = db();
+  const found = await prisma.user.findUnique({
+    where: { authProvider_authProviderId: { authProvider: SYSTEM_PROVIDER, authProviderId: SYSTEM_ID } },
+    select: { id: true },
+  });
+  if (found) return found.id;
+  const base = { authProvider: SYSTEM_PROVIDER, authProviderId: SYSTEM_ID, inviteCode: "MAMDAERO-OFFICIAL", termsAgreedAt: new Date() };
+  try {
+    return (await prisma.user.create({ data: { ...base, nickname: OFFICIAL_NICKNAME }, select: { id: true } })).id;
+  } catch {
+    // 닉네임이 이미 쓰이고 있으면 다른 이름으로
+    return (await prisma.user.create({ data: { ...base, nickname: "맘대로_에디터" }, select: { id: true } })).id;
+  }
+}
+
+let lastRun = 0;
+let lastOk = false;
+let running: Promise<void> | null = null;
+
+/** 운영 코스를 정의와 맞춰요. 서버마다 6시간에 한 번 (실패가 있었으면 5분 뒤 다시) */
+export function ensureOfficialCourses(opts: { force?: boolean } = {}): Promise<void> {
+  if (running) return running;
+  const wait = lastOk ? RECHECK_MS : RETRY_MS;
+  if (!opts.force && Date.now() - lastRun < wait) return Promise.resolve();
+  if (process.env.OFFICIAL_COURSES === "off") return Promise.resolve();
+  const key = process.env.KAKAO_REST_API_KEY;
+  if (!key || !process.env.DATABASE_URL) return Promise.resolve();
+  lastRun = Date.now();
+  running = sync(key)
+    .then((ok) => {
+      lastOk = ok;
+    })
+    .catch((e) => {
+      lastOk = false;
+      console.error("[official] 운영 코스 동기화 실패", e);
+    })
+    .finally(() => {
+      running = null;
+    });
+  return running;
+}
+
+async function sync(key: string): Promise<boolean> {
+  const prisma = db();
+  const ids = OFFICIAL_COURSES.map((d) => officialCourseId(d.slug));
+  const existing = await prisma.course.findMany({
+    where: { id: { startsWith: OFFICIAL_PREFIX } },
+    select: { id: true, notices: true, isPublic: true },
+  });
+  const byId = new Map(existing.map((e) => [e.id, e]));
+
+  // 목록에서 빠진 운영 코스는 내려요
+  const removed = existing.filter((e) => !ids.includes(e.id) && e.isPublic).map((e) => e.id);
+  if (removed.length) await prisma.course.updateMany({ where: { id: { in: removed } }, data: { isPublic: false } });
+
+  const todo = OFFICIAL_COURSES.filter((d) => {
+    const row = byId.get(officialCourseId(d.slug));
+    const tags = Array.isArray(row?.notices) ? (row.notices as unknown[]) : [];
+    return !(row && tags.includes(`official:${defHash(d)}`));
+  });
+  if (!todo.length) return true;
+
+  const userId = await officialUserId();
+  let ok = true;
+  // 한 번에 3코스씩 (카카오 호출이 몰리지 않게)
+  for (let i = 0; i < todo.length; i += 3) {
+    const chunk = todo.slice(i, i + 3);
+    const results = await Promise.all(
+      chunk.map(async (d) => {
+        try {
+          return await saveOne(key, d, userId, OFFICIAL_COURSES.indexOf(d), byId.has(officialCourseId(d.slug)));
+        } catch (e) {
+          console.error(`[official] ${d.slug} 저장 실패`, e);
+          return false;
+        }
+      }),
+    );
+    if (results.includes(false)) ok = false;
+  }
+  console.info(`[official] 운영 코스 ${todo.length}개 확인 (${ok ? "완료" : "일부 실패"})`);
+  return ok;
+}
+
+async function saveOne(key: string, d: OfficialCourseDef, userId: string, order: number, exists: boolean) {
+  const built = await buildCourse(key, d);
+  if (!built) return false;
+  const id = officialCourseId(d.slug);
+  const data = {
+    title: d.title,
+    region: d.region,
+    dayOfWeek: d.day,
+    timeSlot: built.timeSlot,
+    startMin: built.startMin,
+    spots: built.stops as object,
+    summary: d.summary,
+    source: OFFICIAL_SOURCE,
+    notices: [`official:${defHash(d)}`],
+    isPublic: true,
+    isVerified: false,
+    showTasteCards: false,
+    coverPhotoUrl: built.cover,
+  };
+  const prisma = db();
+  if (exists) {
+    await prisma.course.update({ where: { id }, data, select: { id: true } });
+  } else {
+    // 처음 올릴 때는 목록 순서대로 조금씩 시각을 다르게 (최신순에서 섞이지 않게)
+    const publishedAt = new Date(Date.now() - order * 60_000);
+    await prisma.course.create({ data: { id, userId, ...data, publishedAt, verifiedAt: null }, select: { id: true } });
+  }
+  await writePublishMeta(id, {
+    intro: d.intro,
+    hashtags: d.hashtags,
+    audience: d.audience,
+    show: { times: true, cost: true, memo: true },
+  });
+  return true;
+}

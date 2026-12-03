@@ -10,7 +10,7 @@ export async function generateMetadata({ params }: { params: Promise<{ id: strin
   const { id } = await params;
   if (!process.env.DATABASE_URL) return {};
   const c = await db()
-    .course.findUnique({ where: { id }, select: { title: true, region: true, spots: true, isPublic: true, isVerified: true, coverPhotoUrl: true } })
+    .course.findUnique({ where: { id }, select: { title: true, region: true, spots: true, isPublic: true, isVerified: true, coverPhotoUrl: true, source: true } })
     .catch(() => null);
   if (!c?.isPublic) return {};
   const stops = (Array.isArray(c.spots) ? c.spots : []) as unknown as EditorStop[];
@@ -19,7 +19,7 @@ export async function generateMetadata({ params }: { params: Promise<{ id: strin
     .filter(Boolean)
     .slice(0, 4);
   const title = `${c.title} — 맘대로`;
-  const description = `${c.isVerified ? "🏅 다녀온 인증 코스 · " : ""}${c.region} · ${stops.length}곳${names.length ? ` | ${names.join(" → ")}` : ""}`;
+  const description = `${c.source === "official" ? "맘대로 에디터 추천 코스 · " : c.isVerified ? "🏅 다녀온 인증 코스 · " : ""}${c.region} · ${stops.length}곳${names.length ? ` | ${names.join(" → ")}` : ""}`;
   const image = c.coverPhotoUrl ?? `/api/share-image/${id}`;
   return {
     title,

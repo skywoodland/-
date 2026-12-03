@@ -556,3 +556,20 @@ export function VerifiedMark({ className }: { className?: string }) {
     </span>
   );
 }
+
+/** 운영팀이 만든 코스 표시 (인증 배지 대신) */
+export function OfficialMark({ className, size = "sm" }: { className?: string; size?: "sm" | "md" }) {
+  return (
+    <span
+      className={cn(
+        "inline-flex shrink-0 items-center gap-1 rounded-full bg-ink font-semibold whitespace-nowrap text-white",
+        size === "md" ? "px-2.5 py-1 text-[12px]" : "px-2 py-0.5 text-[11px]",
+        className,
+      )}
+      title="맘대로 운영팀이 직접 고른 코스"
+    >
+      <span className="h-1.5 w-1.5 rounded-full bg-primary" aria-hidden />
+      맘대로 에디터
+    </span>
+  );
+}

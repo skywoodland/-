@@ -2,6 +2,7 @@ import type { Course, Profile, StopPhoto, User } from "@/generated/prisma/client
 import { readStoredTaste, tasteChipIds } from "@/lib/taste";
 import type { CourseDetail, EditorStop, FeedCourse, StopPhotoData, StoredTag } from "@/lib/types";
 import { stopStartTimes } from "@/lib/utils";
+import { OFFICIAL_AUTHOR, OFFICIAL_SOURCE } from "@/lib/officialCourses";
 import { cleanPublishMeta } from "./publishMeta";
 
 type Row = Omit<Course, "publishMeta"> & { user: Pick<User, "nickname">; profile: Pick<Profile, "emoji" | "name" | "tasteCards"> | null };
@@ -29,12 +30,14 @@ function stopsOf(c: Omit<Course, "publishMeta">) {
 
 export function toFeed(c: Row, likedByMe: boolean): FeedCourse {
   const stops = stopsOf(c);
+  const official = c.source === OFFICIAL_SOURCE;
   return {
     id: c.id,
     title: c.title,
     region: c.region,
     summary: c.summary ?? undefined,
     verified: c.isVerified,
+    ...(official ? { official: true } : {}),
     likes: c.likesCount,
     saves: c.savesCount,
     comments: c.commentsCount,
@@ -42,7 +45,7 @@ export function toFeed(c: Row, likedByMe: boolean): FeedCourse {
     coverPhotoUrl: c.coverPhotoUrl ?? undefined,
     publishedAt: (c.publishedAt ?? c.createdAt).toISOString(),
     author: {
-      nickname: c.user.nickname ?? "알 수 없음",
+      nickname: official ? OFFICIAL_AUTHOR : (c.user.nickname ?? "알 수 없음"),
       profile:
         c.showTasteCards && c.profile
           ? publicProfile(c.profile)

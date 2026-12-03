@@ -10,7 +10,7 @@ import { api } from "@/lib/api";
 import { BOOKING_PROVIDERS } from "@/lib/booking";
 import { AUDIENCES, type CommunityComment, type CourseDetail } from "@/lib/types";
 import { useApp } from "@/components/AppProvider";
-import { BottomSheet, MockPhoto, SubHeader, VerifiedMark } from "@/components/ui";
+import { BottomSheet, MockPhoto, OfficialMark, SubHeader, VerifiedMark } from "@/components/ui";
 import { CourseMap } from "@/components/CourseMap";
 import { RouteArtSection } from "@/components/RouteArtSection";
 import { TagPin } from "@/components/PhotoTags";
@@ -152,7 +152,7 @@ export default function CourseDetailPage() {
         )}
         <div className="flex items-start gap-1.5">
           <h1 className="flex-1 text-[21px] leading-snug font-extrabold">{course.title}</h1>
-          {course.verified && <VerifiedMark className="text-2xl" />}
+          {course.official ? <OfficialMark size="md" className="mt-1" /> : course.verified && <VerifiedMark className="text-2xl" />}
         </div>
         {course.summary && <p className="mt-2 text-[15px] text-gray-600">{course.summary}</p>}
         {/* 게시자가 쓴 소개글·추천 대상·해시태그 */}
@@ -174,7 +174,11 @@ export default function CourseDetailPage() {
         <p className="mt-1 text-xs text-gray-400">
           {course.day}요일 · {timeSlotText(course.timeSlot)} · {ago(course.publishedAt)} 게시
         </p>
-        {course.verified ? (
+        {course.official ? (
+          <p className="mt-2 inline-flex rounded-full bg-sand px-2.5 py-1 text-xs font-semibold text-stone">
+            맘대로 운영팀이 지역마다 직접 고른 코스예요 · 사진은 카카오맵 대표 사진
+          </p>
+        ) : course.verified ? (
           <p className="mt-2 inline-flex rounded-full bg-primary-soft px-2.5 py-1 text-xs font-semibold text-primary">
             🏅 작성자가 모든 장소를 실제로 방문해 사진으로 인증했어요
           </p>
@@ -187,7 +191,18 @@ export default function CourseDetailPage() {
         {/* 인증 코스 그림 지도 (주인은 만들기, 다른 사람은 보기) */}
         <RouteArtSection courseId={course.id} className="mt-4" />
 
-        {/* 게시자 취향 카드 */}
+        {/* 게시자 취향 카드 (운영팀 코스는 운영팀 소개) */}
+        {course.official ? (
+          <div className="mt-5 flex items-center gap-3 rounded-2xl bg-gray-50 p-4">
+            <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-ink" aria-hidden>
+              <span className="h-2.5 w-2.5 rounded-full bg-primary" />
+            </span>
+            <div>
+              <p className="text-sm font-bold">{author.nickname}</p>
+              <p className="text-xs text-gray-500">맘대로 운영팀이 동네를 골라 직접 짠 추천 코스예요. 내 코스로 담아 마음대로 바꿔 보세요.</p>
+            </div>
+          </div>
+        ) : (
         <div className="mt-5 rounded-2xl bg-gray-50 p-4">
           <div className="flex items-center gap-2">
             <ProfileAvatar emoji={author.profile ? author.profile.emoji : "🙂"} url={author.profile?.avatarUrl} className="h-10 w-10 bg-white text-xl shadow-sm" />
@@ -213,6 +228,7 @@ export default function CourseDetailPage() {
             </p>
           )}
         </div>
+        )}
       </section>
 
       {/* 타임라인 */}
@@ -250,8 +266,10 @@ export default function CourseDetailPage() {
                     ))}
                   </div>
                 ) : (
-                  <MockPhoto place={p} className="mt-2 aspect-[16/9] rounded-2xl" emojiSize="text-6xl">
-                    <span className="absolute right-2 bottom-2 rounded-md bg-white/80 px-1.5 py-0.5 text-[10px] text-gray-500">인증 사진 없음</span>
+                  <MockPhoto place={p} className="mt-2 aspect-[16/9] rounded-2xl" emojiSize="text-6xl" credit={course.official}>
+                    {!course.official && (
+                      <span className="absolute right-2 bottom-2 rounded-md bg-white/80 px-1.5 py-0.5 text-[10px] text-gray-500">인증 사진 없음</span>
+                    )}
                   </MockPhoto>
                 )}
                 {booking && photo?.bookingUrl && (
@@ -294,6 +312,7 @@ export default function CourseDetailPage() {
                   </p>
                 )}
                 {p.summary?.[0] && <p className="mt-2 text-sm text-gray-600">{p.summary[0]}</p>}
+                {course.official && p.reason && <p className="mt-0.5 text-sm text-stone">{p.reason}</p>}
               </li>
             );
           })}

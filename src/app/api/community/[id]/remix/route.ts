@@ -23,7 +23,8 @@ export const POST = withUser<Ctx>(async (user, { params }) => {
         startMin: src.startMin,
         spots: src.spots ?? [],
         summary: src.summary,
-        source: src.source,
+        // 운영 코스를 담아도 내 코스는 '맘대로 에디터' 표시가 붙지 않게
+        source: src.source === "official" ? null : src.source,
         remixedFromId: src.id,
       },
     }),

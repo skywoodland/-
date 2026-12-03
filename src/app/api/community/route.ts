@@ -1,8 +1,9 @@
-import { NextResponse } from "next/server";
+import { after, NextResponse } from "next/server";
 import type { Prisma } from "@/generated/prisma/client";
 import { auth } from "@/auth";
 import { db } from "@/lib/server/db";
 import { feedInclude, toFeed } from "@/lib/server/community";
+import { ensureOfficialCourses } from "@/lib/server/officialCourses";
 import { dbErrorText, jsonError, missingAuthEnv } from "@/lib/server/session";
 
 export const runtime = "nodejs";
@@ -30,6 +31,8 @@ export async function GET(req: Request) {
     ...(region ? { region: { contains: region } } : {}),
     ...(q.get("verified") === "1" ? { isVerified: true } : {}),
   };
+  // 운영팀 코스(맘대로 에디터)를 정의와 맞춰 둬요 (응답 뒤, 서버마다 6시간에 한 번)
+  after(() => ensureOfficialCourses());
   try {
     const prisma = db();
     const [rows, regionRows, me] = await Promise.all([

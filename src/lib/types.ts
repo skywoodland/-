@@ -391,6 +391,8 @@ export interface FeedCourse {
   region: string;
   summary?: string;
   verified: boolean;
+  /** 운영팀이 만든 코스 (맘대로 에디터, 사진은 카카오맵 대표 사진) */
+  official?: boolean;
   likes: number;
   saves: number;
   comments: number;

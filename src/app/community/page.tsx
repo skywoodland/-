@@ -7,7 +7,8 @@ import { useApp } from "@/components/AppProvider";
 import { ChevronDown, Heart, Bookmark, Loader2, MapPin, MessageCircle } from "lucide-react";
 import { api } from "@/lib/api";
 import type { FeedCourse } from "@/lib/types";
-import { RouteThumb, VerifiedMark } from "@/components/ui";
+import { OfficialMark, RouteThumb, VerifiedMark } from "@/components/ui";
+import { photoSrc } from "@/lib/placePhoto";
 import { cn, formatCount } from "@/lib/utils";
 
 type Sort = "popular" | "latest";
@@ -179,15 +180,25 @@ function FeedCard({ c }: { c: FeedCourse }) {
       <RouteThumb points={c.points} className="aspect-[4/3] rounded-xl">
         {c.coverPhotoUrl && (
           // eslint-disable-next-line @next/next/no-img-element
-          <img src={c.coverPhotoUrl} alt="" loading="lazy" className="absolute inset-0 h-full w-full object-cover" />
+          <img
+            src={c.official ? photoSrc(c.coverPhotoUrl, "lg") : c.coverPhotoUrl}
+            alt=""
+            loading="lazy"
+            referrerPolicy={c.official ? "no-referrer" : undefined}
+            className="absolute inset-0 h-full w-full object-cover"
+          />
         )}
         <span className="absolute top-2.5 left-2.5 rounded-full border border-line bg-white/92 px-2.5 py-1 text-[11px] font-medium text-stone">
           {c.region} · 장소 <span className="font-num">{c.points.length}</span>곳
         </span>
+        {c.official && <OfficialMark className="absolute top-2.5 right-2.5" />}
+        {c.official && c.coverPhotoUrl && (
+          <span className="absolute right-2.5 bottom-2.5 rounded-full bg-black/45 px-2 py-0.5 text-[10px] font-medium text-white">카카오맵</span>
+        )}
       </RouteThumb>
       <div className="mt-3.5 flex items-start gap-1 px-1.5">
         <h2 className="flex-1 text-[17px] leading-snug font-bold">{c.title}</h2>
-        {c.verified && <VerifiedMark className="text-lg leading-snug" />}
+        {c.verified && !c.official && <VerifiedMark className="text-lg leading-snug" />}
       </div>
       {c.summary && <p className="mt-1 line-clamp-2 px-1.5 text-sm leading-relaxed text-stone">{c.summary}</p>}
       <div className="font-num mt-3 flex items-center gap-3 px-1.5 text-[12px] text-stone/80">
@@ -201,7 +212,7 @@ function FeedCard({ c }: { c: FeedCourse }) {
           <Bookmark size={14} /> {formatCount(c.saves)}
         </span>
         <span className="ml-auto truncate">
-          {c.author.profile ? `${c.author.profile.emoji} ` : ""}by {c.author.nickname}
+          {c.official ? "운영팀이 고른 코스" : `${c.author.profile ? `${c.author.profile.emoji} ` : ""}by ${c.author.nickname}`}
         </span>
       </div>
     </Link>
