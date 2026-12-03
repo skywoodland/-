@@ -25,6 +25,10 @@ export const POST = withUser(async (user, _ctx, req) => {
   if (b?.purpose === "avatar") {
     return NextResponse.json(await presignUpload(`uploads/${user.id}/avatars/${name}`, contentType, size));
   }
+  // 직장인 점심 추천 사진
+  if (b?.purpose === "office") {
+    return NextResponse.json(await presignUpload(`uploads/${user.id}/office/${name}`, contentType, size));
+  }
   const own = await db().course.findFirst({ where: { id: courseId, userId: user.id }, select: { id: true } });
   if (!own) return jsonError(404, "코스를 찾을 수 없어요");
   const key = `uploads/${user.id}/${courseId}/${name}`;

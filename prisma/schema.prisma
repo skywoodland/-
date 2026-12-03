@@ -37,6 +37,9 @@ model User {
   likes         Like[]
   comments      Comment[]
   avatarGens    AvatarGeneration[]
+  workplace     Workplace?
+  officePosts   OfficePost[]
+  officeLikes   OfficePostLike[]
 
   @@unique([authProvider, authProviderId])
   @@index([email])
@@ -274,4 +277,109 @@ model PlaceFeedback {
   updatedAt     DateTime @default(now())
 
   @@index([recentShown7d])
+}
+
+/// ───────── 직장인 점심 커뮤니티 (2026-12-03, prisma/supabase-upgrade-11.sql) ─────────
+
+/// 내 직장 (사용자당 1곳). 좌표는 100m 단위로 줄여 저장해요
+model Workplace {
+  userId      String   @id
+  /// 카카오에서 고른 회사·건물 이름 (본인만 봐요)
+  placeName   String
+  /// 공개할 때 보여 줄 회사 이름 (기본은 placeName, 30자)
+  companyName String
+  /// 회사 이름 공개 여부 (끄면 동네만: "판교역 근처 직장인")
+  showCompany Boolean  @default(false)
+  /// 동네 이름 (600m 안 지하철역 우선, 예: 판교역 / 성수동)
+  areaName    String
+  lat         Float
+  lng         Float
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+/// 직장인 점심 추천 글 (식당·카페 1곳 + 칩 1~5개 + 한줄 꿀팁)
+model OfficePost {
+  id           String   @id @default(cuid())
+  userId       String
+  /// 카카오 장소 id (숫자)
+  placeId      String
+  placeName    String
+  /// "restaurant" | "cafe"
+  placeKind    String
+  /// 자동 분류: 한식·일식·중식·양식·아시안·분식·간편·기타·카페
+  category     String
+  /// 카카오 분류 원문 (예: 음식점 > 한식 > 국밥)
+  categoryName String
+  address      String
+  lat          Float
+  lng          Float
+  /// 칩 키 1~5개 (src/lib/office.ts)
+  tags         String[]
+  tip          String?
+  photos       String[]
+  likesCount   Int      @default(0)
+  reportsCount Int      @default(0)
+  /// 신고가 쌓여 숨긴 글
+  hidden       Boolean  @default(false)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  user  User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  likes OfficePostLike[]
+
+  @@unique([userId, placeId])
+  @@index([lat, lng])
+  @@index([placeId])
+  @@index([createdAt])
+}
+
+/// "나도 추천" (글당 한 번)
+model OfficePostLike {
+  id        String   @id @default(cuid())
+  userId    String
+  postId    String
+  createdAt DateTime @default(now())
+
+  user User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  post OfficePost @relation(fields: [postId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, postId])
+}
+
+/// 신고 (글당 한 번, 3번이면 숨겨요)
+model OfficeReport {
+  id        String   @id @default(cuid())
+  userId    String
+  postId    String
+  reason    String?
+  createdAt DateTime @default(now())
+
+  @@unique([userId, postId])
+}
+
+/// 모아보기용 장소별 집계 + AI 요약 (글을 쓰거나 지울 때 다시 세요)
+model OfficePlace {
+  /// 카카오 장소 id
+  id           String    @id
+  name         String
+  placeKind    String
+  category     String
+  categoryName String
+  address      String
+  lat          Float
+  lng          Float
+  postCount    Int       @default(0)
+  likeCount    Int       @default(0)
+  /// { fast: 12, solo: 9, … }
+  tagCounts    Json
+  aiSummary    String?
+  /// 요약을 쓸 때의 글 수 (새 글이 쌓이면 다시 써요)
+  summaryPosts Int       @default(0)
+  summaryAt    DateTime?
+  updatedAt    DateTime  @default(now())
+
+  @@index([lat, lng])
 }

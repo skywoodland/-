@@ -1,12 +1,13 @@
 "use client";
 
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { CircleUserRound, Loader2, Route, TriangleAlert, Users, X } from "lucide-react";
 import { useApp } from "./AppProvider";
 import { BottomSheet } from "./ui";
 import { DesktopDragScroll } from "./DesktopScroll";
+import { lastCommunityPath } from "./CommunityTabs";
 import { cn } from "@/lib/utils";
 
 const TABS = [
@@ -17,8 +18,9 @@ const TABS = [
 
 export function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
-  // 상세/에디터·온보딩 같은 화면에서는 탭바를 숨깁니다.
-  const isSubPage = pathname.split("/").filter(Boolean).length >= 2 || pathname.startsWith("/onboarding");
+  // 상세/에디터·온보딩 같은 화면에서는 탭바를 숨깁니다. (직장인 점심 첫 화면은 커뮤니티 탭이라 보여요)
+  const isSubPage =
+    pathname !== "/community/office" && (pathname.split("/").filter(Boolean).length >= 2 || pathname.startsWith("/onboarding"));
   useOnboardingGate(pathname);
 
   return (
@@ -46,6 +48,9 @@ function useOnboardingGate(pathname: string) {
 }
 
 function BottomNav({ pathname }: { pathname: string }) {
+  // [커뮤니티] 탭은 마지막으로 본 쪽(코스 / 직장인 점심)으로 열어요
+  const [communityHref, setCommunityHref] = useState("/community");
+  useEffect(() => setCommunityHref(lastCommunityPath()), [pathname]);
   return (
     <nav className="fixed bottom-0 left-1/2 z-30 w-full max-w-[430px] -translate-x-1/2 border-t border-line bg-background/92 pb-[env(safe-area-inset-bottom)] backdrop-blur">
       <ul className="grid grid-cols-3">
@@ -54,7 +59,7 @@ function BottomNav({ pathname }: { pathname: string }) {
           return (
             <li key={href}>
               <Link
-                href={href}
+                href={href === "/community" && !active ? communityHref : href}
                 className={cn(
                   "flex h-16 flex-col items-center justify-center gap-1 text-[11px] font-semibold tracking-[-0.02em]",
                   active ? "text-primary" : "text-stone/70",

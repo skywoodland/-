@@ -8,6 +8,7 @@ import { ChevronDown, Heart, Bookmark, Loader2, MapPin, MessageCircle } from "lu
 import { api } from "@/lib/api";
 import type { FeedCourse } from "@/lib/types";
 import { OfficialMark, RouteThumb, VerifiedMark } from "@/components/ui";
+import { CommunityTabs } from "@/components/CommunityTabs";
 import { photoSrc } from "@/lib/placePhoto";
 import { cn, formatCount } from "@/lib/utils";
 
@@ -90,7 +91,10 @@ export default function CommunityPage() {
             <ChevronDown size={15} className="pointer-events-none absolute right-2.5 text-gray-500" />
           </label>
         </div>
-        <div className="mt-3 flex items-center gap-2">
+        <div className="mt-2.5">
+          <CommunityTabs active="course" />
+        </div>
+        <div className="mt-2.5 flex items-center gap-2">
           <div className="flex rounded-full bg-sand p-1 text-[13px] font-semibold">
             {(
               [

@@ -9,10 +9,19 @@ const MAX_SIDE = 1600;
  * 다시 그리면서 사진 속 위치 정보(EXIF)도 빠져요.
  */
 export async function uploadPhoto(file: File, courseId: string): Promise<string> {
+  return upload(file, { courseId });
+}
+
+/** 직장인 점심 추천 사진 */
+export async function uploadOfficePhoto(file: File): Promise<string> {
+  return upload(file, { purpose: "office" });
+}
+
+async function upload(file: File, target: { courseId: string } | { purpose: "office" }): Promise<string> {
   if (!file.type.startsWith("image/")) throw new Error("사진 파일만 올릴 수 있어요");
   const blob = await shrink(file);
   const { uploadUrl, publicUrl } = await api<{ uploadUrl: string; publicUrl: string }>("/api/upload-url", "POST", {
-    courseId,
+    ...target,
     contentType: "image/jpeg",
     size: blob.size,
   });

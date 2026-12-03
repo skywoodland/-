@@ -4,6 +4,7 @@ import { useState } from "react";
 import { useRouter } from "next/navigation";
 import {
   Bell,
+  Building2,
   ChevronRight,
   Copy,
   FileText,
@@ -82,6 +83,7 @@ export default function AccountPage() {
   const menu: { icon: typeof Bell; label: string; onClick?: () => void; right?: React.ReactNode }[] = [
     { icon: Bell, label: "이벤트·혜택 알림", right: <Switch checked={app.me.marketingAgreed} onChange={setMarketing} label="이벤트·혜택 알림" /> },
     { icon: Smile, label: "취향 프로필 관리", onClick: () => router.push("/my-courses") },
+    { icon: Building2, label: "내 직장 (직장인 점심)", onClick: () => router.push("/community/office?workplace=1") },
     { icon: Megaphone, label: "공지사항", onClick: () => setInfoSheet({ title: "공지사항", body: "맘대로 베타 서비스를 시작했어요! 친구를 초대하면 발자국 5개를 드려요." }) },
     { icon: Headphones, label: "고객센터", onClick: () => setInfoSheet({ title: "고객센터", body: "평일 10:00~18:00 · 카카오톡 채널 '맘대로'로 문의해 주세요." }) },
     { icon: FileText, label: "서비스 이용약관", onClick: () => setInfoSheet({ title: "서비스 이용약관", body: TERMS[0].body }) },

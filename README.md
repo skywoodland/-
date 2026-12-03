@@ -130,6 +130,7 @@ npm run dev                  # .env 파일을 바꾸면 dev 서버를 다시 켜
 ### DB 반영 (Supabase SQL Editor)
 - 처음 만드는 DB: `prisma/supabase-init.sql`
 - 4단계 테이블이 이미 있는 DB: `prisma/supabase-upgrade-5.sql` (기존 데이터 유지)
+- 직장인 점심 커뮤니티: `prisma/supabase-upgrade-11.sql` (10단계까지 반영한 DB에서 한 번, 기존 데이터 유지)
 
 ### S3 설정
 1. **버킷 만들기** (리전 `ap-northeast-2`). "모든 퍼블릭 액세스 차단"에서 *버킷 정책* 관련 두 항목만 해제

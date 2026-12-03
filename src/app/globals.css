@@ -277,10 +277,30 @@
   animation: avatar-float 1.4s ease-in-out infinite;
 }
 
+/* 칩을 더 고를 수 없을 때 살짝 흔들기 (직장인 점심 칩 5개 제한) */
+@keyframes shake-x {
+  0%,
+  100% {
+    transform: translateX(0);
+  }
+  20%,
+  60% {
+    transform: translateX(-4px);
+  }
+  40%,
+  80% {
+    transform: translateX(4px);
+  }
+}
+.animate-shake {
+  animation: shake-x 0.32s ease-in-out;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .animate-swipe-hint,
   .animate-nudge-left,
-  .animate-nudge-right {
+  .animate-nudge-right,
+  .animate-shake {
     animation: none;
   }
 }
