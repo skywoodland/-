@@ -35,6 +35,8 @@ export interface KakaoPlace {
   slot: SlotType;
   /** 중심 좌표를 주고 검색했을 때 그 중심에서의 거리(m) */
   distance?: number;
+  /** 직접 입력 요청에서 뽑은 검색어로 찾은 곳 (점수 가산, score.ts) */
+  requested?: boolean;
 }
 
 interface KakaoDoc {
@@ -522,9 +524,9 @@ export function mergeCandidates(
   const candidates: KakaoPlace[] = [];
   const count: Record<string, number> = { food: 0, cafe: 0, play: 0, bar: 0 };
   const quota = plan?.targets ?? { food: target, cafe: target, play: target, bar: target };
-  const take = (p: KakaoPlace, b: string) => {
+  const take = (p: KakaoPlace, b: string, q: TasteQuery) => {
     seen.add(p.id);
-    candidates.push(p);
+    candidates.push(q.label === "요청" ? { ...p, requested: true } : p);
     count[b] = (count[b] ?? 0) + 1;
   };
   const maxLen = Math.max(0, ...results.map((r) => r.places.length));
@@ -533,7 +535,7 @@ export function mergeCandidates(
     for (const { q, places } of results) {
       const p = places[i];
       if (!p || count[q.bucket] >= quota[q.bucket] || !ok(p)) continue;
-      take(p, q.bucket);
+      take(p, q.bucket, q);
       if (candidates.length >= target) break;
     }
   }
@@ -545,7 +547,7 @@ export function mergeCandidates(
         if (q.bucket !== b) continue;
         const p = places[i];
         if (!p || !ok(p)) continue;
-        take(p, b);
+        take(p, b, q);
         if (candidates.length >= target) break;
       }
     }

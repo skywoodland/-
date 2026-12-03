@@ -4,6 +4,7 @@
  * - 1차: 코스 장소 전부 + (평점 기준이 있으면) 식사·카페·술집 칸마다 예비 1곳
  * - 2차: 1차에서 대신할 곳을 못 찾은 칸만 예비 2곳씩
  * 한국 동네 가게는 구글에 없거나 리뷰가 적은 경우가 많아서, '확인 못 함'은 실패로 보지 않고 단계적으로 완화해요.
+ * PlaceStat 캐시 (2026-12-03): 30일 안 된 조회 결과는 다시 묻지 않아요 (조회 수에 안 셈). 그만큼 칸마다 캐시에 있는 예비 후보를 최대 2곳 더 판단해요.
  */
 import type { EditorStop, Place } from "@/lib/types";
 import type { RatingMode } from "@/lib/taste";
@@ -15,6 +16,7 @@ import type { KakaoPlace } from "./kakao";
 import { lookupHours, mapLimit, type PlaceHours } from "./places";
 import { toPlace } from "./toPlace";
 import { activityKind, foodFamily } from "./tasteRules";
+import { kakaoIdOf, notePlaceStat, placeStatCache, type PlaceStatValue, type StatCache } from "./placeStats";
 
 /* ------------------------------ 영업시간 ------------------------------ */
 
@@ -28,25 +30,40 @@ function applyLookup(p: Place, h: PlaceHours) {
   }
 }
 
-/** 장소들의 영업시간·평점을 조회해 Place에 채우고, 상태를 돌려줘요 (예비안·장소 넣기용) */
-export async function fillHours(places: Place[]): Promise<{ status: Map<string, PlaceHours>; failures: number; lastError: string }> {
+/** 장소들의 영업시간·평점을 조회해 Place에 채우고, 상태를 돌려줘요 (예비안·장소 넣기용). 캐시에 있으면 조회하지 않아요 */
+export async function fillHours(
+  places: Place[],
+  cache: StatCache | null = placeStatCache,
+): Promise<{ status: Map<string, PlaceHours>; failures: number; lastError: string }> {
   const status = new Map<string, PlaceHours>();
   let failures = 0;
   let lastError = "";
-  const todo = places.filter((p) => p.real && p.x && p.y);
+  const all = places.filter((p) => p.real && p.x && p.y);
+  const cached = cache ? await cache.read(all.map((p) => kakaoIdOf(p.id))) : new Map<string, PlaceStatValue>();
+  const todo = all.filter((p) => !cached.has(kakaoIdOf(p.id)));
+  const fresh: [string, PlaceHours][] = [];
   const results = await mapLimit(todo, 10, async (p) => {
     try {
-      return await lookupHours({ name: p.name, address: p.address ?? "", x: p.x!, y: p.y! });
+      const h = await lookupHours({ name: p.name, address: p.address ?? "", x: p.x!, y: p.y! });
+      fresh.push([kakaoIdOf(p.id), h]);
+      return h;
     } catch (e) {
       failures++;
       lastError = e instanceof Error ? e.message : String(e);
       return { status: "notFound" } as PlaceHours;
     }
   });
-  todo.forEach((p, i) => {
-    status.set(p.id, results[i]);
-    applyLookup(p, results[i]);
-  });
+  if (cache) {
+    notePlaceStat(all.length - todo.length, todo.length);
+    await cache.write(fresh);
+  }
+  todo.forEach((p, i) => status.set(p.id, results[i]));
+  for (const p of all) {
+    const h = status.get(p.id) ?? cached.get(kakaoIdOf(p.id));
+    if (!h) continue;
+    status.set(p.id, h);
+    applyLookup(p, h);
+  }
   return { status, failures, lastError };
 }
 
@@ -103,14 +120,18 @@ export interface VerifyOptions {
   summaryOf: (k: KakaoPlace) => AiSummary | undefined;
   /** 테스트에서 바꿔 끼우는 조회 함수 (기본은 Google Places) */
   lookup?: (p: Place) => Promise<PlaceHours>;
-  /** 코스당 최대 조회 수 (기본 GOOGLE_PLACES_MAX_CALLS 또는 14) */
+  /** 코스당 최대 조회 수 (기본 GOOGLE_PLACES_MAX_CALLS 또는 14). 캐시에서 꺼낸 곳은 세지 않아요 */
   maxCalls?: number;
+  /** PlaceStat 캐시. 기본: lookup을 바꿔 끼웠으면 캐시 없음(테스트), 아니면 placeStatCache. null이면 캐시 없음 */
+  cache?: StatCache | null;
 }
 
 export interface VerifyResult {
   notices: string[];
   calls: number;
   swaps: number;
+  /** 캐시에서 바로 쓴 곳 수 */
+  cacheHits: number;
 }
 
 const defaultLookup = (p: Place) => lookupHours({ name: p.name, address: p.address ?? "", x: p.x!, y: p.y! });
@@ -121,31 +142,62 @@ export async function enforceQualityAndHours(stops: EditorStop[], o: VerifyOptio
   const mode = o.ratingMode && o.ratingMode !== "any" ? o.ratingMode : undefined;
   let budget = o.maxCalls ?? (Number(process.env.GOOGLE_PLACES_MAX_CALLS) || 14);
   let calls = 0;
+  let cacheHits = 0;
   const status = new Map<string, PlaceHours>();
   const taken = new Set(o.used);
+  const cache = o.cache === undefined ? (o.lookup ? null : placeStatCache) : o.cache;
+  const mains = stops.map((s) => s.options[0]);
+  // 코스 장소 + 후보 전부를 캐시에서 한 번에 (DB 한 번). 여기 있는 곳은 조회 수를 쓰지 않아요
+  const cached = cache
+    ? await cache.read([...mains.map((p) => kakaoIdOf(p.id)), ...o.pool.map((k) => k.id)])
+    : new Map<string, PlaceStatValue>();
+  const writes: Promise<void>[] = [];
 
-  /** 조회 안 한 곳만, 남은 횟수 안에서 동시에 */
+  /** 조회 안 한 곳만: 캐시에 있으면 바로, 없으면 남은 횟수 안에서 동시에 */
   const query = async (places: Place[]) => {
-    const todo = places.filter((p) => !status.has(p.id) && p.x && p.y).slice(0, Math.max(0, budget));
+    const unknown = places.filter((p) => !status.has(p.id) && p.x && p.y);
+    let hits = 0;
+    const misses: Place[] = [];
+    for (const p of unknown) {
+      const c = cached.get(kakaoIdOf(p.id));
+      if (!c) {
+        misses.push(p);
+        continue;
+      }
+      status.set(p.id, c);
+      applyLookup(p, c);
+      hits++;
+    }
+    const todo = misses.slice(0, Math.max(0, budget));
     budget -= todo.length;
     calls += todo.length;
+    cacheHits += hits;
     const res = await Promise.allSettled(todo.map((p) => lookup(p)));
     let failed = 0;
+    const fresh: [string, PlaceHours][] = [];
     todo.forEach((p, i) => {
       const r = res[i];
       const h: PlaceHours = r.status === "fulfilled" ? r.value : { status: "notFound" };
       if (r.status === "rejected") failed++;
+      else fresh.push([kakaoIdOf(p.id), h]);
       status.set(p.id, h);
       applyLookup(p, h);
     });
-    return { asked: todo.length, failed };
+    if (cache) {
+      notePlaceStat(hits, todo.length);
+      // 실패는 저장하지 않아요. 저장은 기다리지 않고 진행 (끝나기 전에 모아서 기다려요)
+      if (fresh.length) writes.push(cache.write(fresh));
+    }
+    return { asked: todo.length + hits, failed };
   };
 
-  const mains = stops.map((s) => s.options[0]);
   const times = stopStartTimes(o.startMin, stops);
 
-  /** i번째 칸의 예비 후보: 같은 종류(놀거리는 같은 성격), 앞뒤 장소와 가까운 순, 식사는 다른 식사와 계열이 겹치지 않게 */
-  const backupsFor = (i: number, n: number): Place[] => {
+  /**
+   * i번째 칸의 예비 후보: 같은 종류(놀거리는 같은 성격), 앞뒤 장소와 가까운 순, 식사는 다른 식사와 계열이 겹치지 않게.
+   * relaxed: 휴무·폐업인데 대신할 곳이 없을 때만 — 계열·놀거리 성격 조건을 빼고 거리도 2배까지
+   */
+  const backupsFor = (i: number, n: number, relaxed = false): Place[] => {
     const me = mains[i];
     const slot = slotTypeOf(me);
     const prev = mains[i - 1];
@@ -156,13 +208,21 @@ export async function enforceQualityAndHours(stops: EditorStop[], o: VerifyOptio
     const kind = slot === "ACTIVITY" ? activityKind({ name: me.name, categoryName: me.category }) : undefined;
     const dist = (k: KakaoPlace) =>
       [prev, next].reduce((a, p) => a + (p?.x && p?.y ? haversineMeters({ x: p.x, y: p.y }, k) : 0), 0);
-    const picked = o.pool
+    // 거리가 비슷하면(150m 단위) 캐시로 아는 품질이 높은 곳부터. 폐업·휴업으로 아는 곳은 맨 뒤
+    const known = (k: KakaoPlace) => {
+      const c = cached.get(k.id);
+      if (!c) return 3.9;
+      return c.status === "closedPermanently" || c.status === "closedTemporarily" ? 0 : bayesScore(c.rating, c.reviews, mode);
+    };
+    const ok = o.pool
       .filter((k) => !taken.has(k.id) && k.slot === slot)
-      .filter((k) => !kind || activityKind(k) === kind)
-      .filter((k) => slot !== "MEAL" || foodFamily(k) === "기타" || !otherFams.has(foodFamily(k)))
-      .filter((k) => [prev, next].every((p) => !p?.x || !p?.y || haversineMeters({ x: p.x, y: p.y }, k) <= o.maxHop * 1.2))
-      .sort((a, b) => dist(a) - dist(b))
-      .slice(0, n);
+      .filter((k) => relaxed || !kind || activityKind(k) === kind)
+      .filter((k) => relaxed || slot !== "MEAL" || foodFamily(k) === "기타" || !otherFams.has(foodFamily(k)))
+      .filter((k) => [prev, next].every((p) => !p?.x || !p?.y || haversineMeters({ x: p.x, y: p.y }, k) <= o.maxHop * (relaxed ? 2 : 1.2)))
+      .sort((a, b) => Math.round(dist(a) / 150) - Math.round(dist(b) / 150) || known(b) - known(a) || dist(a) - dist(b));
+    const picked = ok.slice(0, n);
+    // 캐시에 있는 후보는 조회 수를 쓰지 않으니 최대 2곳 더 판단해요
+    picked.push(...ok.slice(n).filter((k) => cached.has(k.id) && known(k) > 0).slice(0, 2));
     picked.forEach((k) => taken.add(k.id));
     return picked.map((k) => toPlace(k, o.summaryOf(k)));
   };
@@ -178,7 +238,8 @@ export async function enforceQualityAndHours(stops: EditorStop[], o: VerifyOptio
   const first = await query([...mains, ...[...backups.values()].flat()]);
   if (first.asked && first.failed === first.asked) {
     console.error("[generate-course] 구글 장소 조회 전부 실패");
-    return { notices: ["영업시간·평점을 불러오지 못해 확인하지 못했어요"], calls, swaps: 0 };
+    await Promise.allSettled(writes);
+    return { notices: ["영업시간·평점을 불러오지 못해 확인하지 못했어요"], calls, swaps: 0, cacheHits };
   }
 
   const evalAt = (p: Place, i: number) => {
@@ -271,9 +332,14 @@ export async function enforceQualityAndHours(stops: EditorStop[], o: VerifyOptio
     if (!decide(i, 1)) pending.push(i);
   });
 
-  // 2차 조회: 못 찾은 칸만 예비 2곳씩 (동시에)
-  if (pending.length && budget > 0) {
-    pending.forEach((i) => backups.set(i, [...(backups.get(i) ?? []), ...backupsFor(i, 2)]));
+  // 2차 조회: 못 찾은 칸만 예비 2곳씩 (동시에). 캐시에 있는 예비는 남은 횟수가 없어도 판단해요
+  if (pending.length) {
+    pending.forEach((i) => {
+      const more = backupsFor(i, 2);
+      // 휴무·폐업인데 조건에 맞는 예비가 하나도 없으면 조건을 풀어서라도 (휴무·폐업은 반드시 교체)
+      if (!more.length && evalAt(mains[i], i).off) more.push(...backupsFor(i, 2, true));
+      backups.set(i, [...(backups.get(i) ?? []), ...more]);
+    });
     await query(pending.flatMap((i) => backups.get(i) ?? []));
   }
   pending.forEach((i) => decide(i, 2));
@@ -281,5 +347,6 @@ export async function enforceQualityAndHours(stops: EditorStop[], o: VerifyOptio
   if (unknownKept.length && mode) {
     notices.push(`구글 리뷰가 아직 적은 동네 가게 ${unknownKept.length}곳(${unknownKept.slice(0, 2).join(", ")}${unknownKept.length > 2 ? " 등" : ""})은 그대로 두었어요`);
   }
-  return { notices, calls, swaps };
+  await Promise.allSettled(writes);
+  return { notices, calls, swaps, cacheHits };
 }

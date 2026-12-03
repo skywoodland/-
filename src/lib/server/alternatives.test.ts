@@ -126,3 +126,15 @@ describe("놀거리·카페 테마 표시", () => {
     expect(themes).not.toContain("소품샵");
   });
 });
+
+describe("예비안 품질 동점 처리 (2026-12-03)", () => {
+  it("거리가 비슷하면(150m 안) 품질 점수가 높은 곳이 먼저, 품질 정보가 없으면 거리 순 그대로", () => {
+    // 둘 다 지금 장소에서 약 17~35m — 같은 거리 단위
+    const near = kp("가까운 한식", "음식점 > 한식 > 백반");
+    const better = kp("평점 좋은 한식", "음식점 > 한식 > 백반");
+    const taste = { ...emptyTaste(), likeFoods: ["korean"] };
+    const quality = (k: KakaoPlace) => (k.id === better.id ? 0.9 : 0.5);
+    expect(orderAlternatives(stop, [near, better], taste, () => 0, quality)[0].main.k.id).toBe(better.id);
+    expect(orderAlternatives(stop, [near, better], taste, () => 0)[0].main.k.id).toBe(near.id);
+  });
+});

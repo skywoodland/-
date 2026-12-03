@@ -209,3 +209,27 @@ model AvatarGeneration {
   @@index([userId, avatarKey])
   @@index([userId, createdAt])
 }
+
+/// 장소 품질 캐시 (2026-12-03): 카카오 장소마다 구글 평점·리뷰·영업시간(+ 선택: 네이버 블로그 글 수)을 30일 동안 재사용
+/// 코스 생성 때 후보 점수(src/lib/server/score.ts)와 구글 검증(verify.ts)이 함께 써요. 표가 없는 DB에서도 캐시 없이 동작해요
+model PlaceStat {
+  /// 카카오 장소 id (숫자 문자열, "kakao-" 없이)
+  id             String   @id
+  googlePlaceId  String?
+  rating         Float?
+  reviewCount    Int?
+  /// 구글 가격대 0~4 (PRICE_LEVEL_FREE ~ VERY_EXPENSIVE)
+  priceLevel     Int?
+  /// 구글 영업시간 { periods, weekdayText }
+  openingHours   Json?
+  /// "ok" | "noHours" | "closedPermanently" | "closedTemporarily" | "notFound"
+  businessStatus String   @default("ok")
+  /// 구글에서 같은 가게를 찾지 못함 (동네 가게)
+  notFound       Boolean  @default(false)
+  /// 네이버 블로그 검색 결과 수 (화제성, 키가 있을 때만)
+  naverBlogCount Int?
+  fetchedAt      DateTime @default(now())
+
+  @@index([fetchedAt])
+}
+

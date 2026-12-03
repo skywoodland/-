@@ -21,15 +21,15 @@ import { fillHours, isOffDay, toPlace } from "./engine";
 import { shortCategory } from "./toPlace";
 import { category, isNotDestination, keyword, type KakaoPlace } from "./kakao";
 import { placesEnabled } from "./places";
-import { foodFamily, gateReason, hasKids } from "./tasteRules";
+import { placeStatCache } from "./placeStats";
+import { qualityPart } from "./score";
+import { LIKE_FAMILY, foodFamily, gateReason, hasKids } from "./tasteRules";
 
 /** 지금 장소 근처 (동선이 크게 바뀌지 않게) */
 const NEAR_RADIUS = 1500;
+/** 이만큼(m) 안쪽 거리 차이는 '비슷한 거리'로 보고 품질 점수로 순서를 정해요 */
+export const ALT_DIST_STEP = 150;
 
-/** 좋아하는 음식(취향 카드 id) → 식사 계열 이름 (tasteRules.foodFamily와 같은 이름) */
-const LIKE_FAMILY: Record<string, string> = {
-  korean: "한식", snack: "분식", chinese: "중식", japanese: "일식", western: "양식", asian: "아시안", fusion: "퓨전",
-};
 /** 계열 → 카카오 검색어 */
 const FAMILY_WORD: Record<string, string> = {
   한식: "한식", 분식: "분식", 중식: "중식", 일식: "일식", 양식: "양식", 아시안: "베트남음식", 퓨전: "퓨전요리",
@@ -169,11 +169,15 @@ export function orderAlternatives(
   pool: KakaoPlace[],
   taste: TasteDetail | undefined,
   rand: () => number = Math.random,
+  /** 품질 점수 0~1 (PlaceStat 캐시, score.ts qualityPart). 거리가 비슷하면(150m 단위) 높은 곳부터. 없으면 거리 순 그대로 */
+  quality?: (k: KakaoPlace) => number,
 ): { main: AltPick; backup?: AltPick }[] {
   const slot = stop.place.slotType;
   const here = stop.place.x && stop.place.y ? { x: stop.place.x, y: stop.place.y } : undefined;
   const dist = (k: KakaoPlace) => (here ? haversineMeters(here, k) : 0);
-  const left = [...pool].sort((a, b) => dist(a) - dist(b));
+  const left = [...pool].sort(
+    (a, b) => (quality ? Math.round(dist(a) / ALT_DIST_STEP) - Math.round(dist(b) / ALT_DIST_STEP) || quality(b) - quality(a) : 0) || dist(a) - dist(b),
+  );
   const curKey = kindKey({ name: stop.place.name, categoryName: stop.place.category }, slot);
   const takenKinds = new Set<string>();
   const takenBroad = new Set<string>();
@@ -292,6 +296,10 @@ export async function findAlternatives(
   const found = await Promise.all(req.stops.map((s) => searchNear(key, s, taste)));
   const used = new Set(req.excludeIds.map((id) => id.replace(/^kakao-/, "")));
 
+  // 품질 점수(동점 처리용): 캐시에 있는 구글 평점만 써요 (여기서 새로 조회하지 않아요, 없으면 중간값)
+  const stats = await placeStatCache.read([...new Set(found.flat().map((k) => k.id))]);
+  const quality = (k: KakaoPlace) => qualityPart(stats.get(k.id), taste?.ratingMode);
+
   // 검색은 장소마다 동시에, 고르기는 순서대로 (같은 매장이 두 장소의 예비안에 겹치지 않게)
   const plans = req.stops.map((stop, i) => {
     const seen = new Set<string>();
@@ -306,7 +314,7 @@ export async function findAlternatives(
       if (stop.place.slotType === "ACTIVITY" && /체육센터|체육관|수영장|헬스|피트니스|주민센터|복지관|도서관/.test(`${k.categoryName} ${k.name}`)) return false;
       return !gateReason(k, taste);
     });
-    const ordered = orderAlternatives(stop, pool, taste);
+    const ordered = orderAlternatives(stop, pool, taste, Math.random, quality);
     ordered.forEach((o) => {
       used.add(o.main.k.id);
       if (o.backup) used.add(o.backup.k.id);

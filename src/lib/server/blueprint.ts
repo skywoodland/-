@@ -383,16 +383,17 @@ const ACT_TEXT: Record<string, string> = {
   any: "놀거리",
 };
 
+/** 칸 하나 설명 "12:00 무렵 · MEAL 점심" */
+export function slotText(s: BlueprintSlot) {
+  const what =
+    s.type === "MEAL" ? `MEAL ${MEAL_TEXT[s.meal ?? "lunch"]}`
+    : s.type === "CAFE" ? "CAFE"
+    : s.type === "BAR" ? "BAR (마지막)"
+    : `ACTIVITY ${ACT_TEXT[s.activity ?? "any"]}`;
+  return `${hhmm(s.at)} 무렵 · ${what}`;
+}
+
 /** 프롬프트에 넣을 뼈대 설명 */
 export function blueprintText(bp: Blueprint) {
-  return bp.slots
-    .map((s, i) => {
-      const what =
-        s.type === "MEAL" ? `MEAL ${MEAL_TEXT[s.meal ?? "lunch"]}`
-        : s.type === "CAFE" ? "CAFE"
-        : s.type === "BAR" ? "BAR (마지막)"
-        : `ACTIVITY ${ACT_TEXT[s.activity ?? "any"]}`;
-      return `${i + 1}. ${hhmm(s.at)} 무렵 · ${what}`;
-    })
-    .join("\n");
+  return bp.slots.map((s, i) => `${i + 1}. ${slotText(s)}`).join("\n");
 }

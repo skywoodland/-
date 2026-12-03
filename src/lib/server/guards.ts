@@ -29,7 +29,15 @@ export interface GuardContext {
   byId: Map<string, KakaoPlace>;
   /** 사용자가 식사 횟수를 직접 정했어요 → 식사 시각이 어중간해도 다른 종류로 바꾸지 않고, 간격 기준도 2시간 30분으로 */
   keepMeals?: boolean;
+  /**
+   * 후보 점수 0~1 (2026-12-03, score.ts). 교체 후보를 고를 때 거리 다음 기준: 점수 0.1 차이 ≈ 60m.
+   * 음수(폐업·휴업으로 알려진 곳)는 다른 곳이 없을 때만. 없으면 예전처럼 거리만
+   */
+  preference?: (k: KakaoPlace) => number;
 }
+
+/** 점수 1점 차이를 몇 m 거리 차이로 볼지 */
+const PREFERENCE_METERS = 600;
 
 export const placeOf = (s: EditorStop) => s.options[s.selected ?? 0] ?? s.options[0];
 export const slotAt = (stops: EditorStop[], i: number): SlotType | undefined => (stops[i] ? slotTypeOf(placeOf(stops[i])) : undefined);
@@ -61,6 +69,10 @@ export function pickReplacement(
       score += d + (d > g.maxHop ? 100000 : 0);
     }
     score += want.indexOf(k.slot) * 300;
+    if (g.preference) {
+      const pref = g.preference(k);
+      score += pref < 0 ? 1_000_000 : (0.5 - pref) * PREFERENCE_METERS;
+    }
     if (!best || score < best.score) best = { k, score };
   }
   return best?.k;

@@ -180,6 +180,11 @@ const FAMILY_RULES: [string, RegExp][] = [
   ["한식", /한식|한정식|백반|국밥|찌개|탕|국수|냉면|칼국수|솥밥|비빔밥|죽|쌈밥|두부|보리밥|해장국/],
 ];
 
+/** 좋아하는 음식(취향 카드 id) → 식사 계열 이름 (foodFamily와 같은 이름) */
+export const LIKE_FAMILY: Record<string, string> = {
+  korean: "한식", snack: "분식", chinese: "중식", japanese: "일식", western: "양식", asian: "아시안", fusion: "퓨전",
+};
+
 export function foodFamily(p: { name: string; categoryName: string }): string {
   for (const text of [p.categoryName, p.name]) {
     for (const [fam, re] of FAMILY_RULES) if (re.test(text)) return fam;

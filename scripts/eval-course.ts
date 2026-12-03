@@ -6,6 +6,7 @@
  *  ② 체인 비율 (음식점·카페 체인)
  *  ③ 영업 안 하는 곳 비율 (구글 영업시간이 있을 때만)
  *  ④ 평균 생성 시간 · 카카오 호출 수
+ *  ⑤ 장소 품질 (2026-12-03, 2단계): 평균 구글 평점 · 평점 4.2 이상 비율 · 구글 호출 수 · PlaceStat 캐시 적중률
  *
  * 실행 (프로젝트 폴더에서):
  *   npx vite-node --config vitest.config.ts scripts/eval-course.ts -- --n 20 --no-ai
@@ -14,6 +15,9 @@
  *   --n 20               만들 코스 수
  *   --no-ai              AI 대신 '프롬프트에 보인 후보 순서대로 뼈대 칸 채우기' (AI 비용 없음, 위치 편향이 가장 큰 AI라고 보면 돼요)
  *   --mock-kakao         카카오 대신 가짜 동네(결정적)로 검색 (키 없이 알고리즘만 비교). --latency 120 = 호출마다 지연(ms)
+ *   --mock-google        구글 장소 조회도 가짜 동네의 결정적 평점·리뷰·영업시간으로 (--mock-kakao와 함께). --google-latency 250
+ *   --rating any         취향의 '가게 고르는 기준' (any | high | proven | hidden)
+ *   --warm 40            측정 전에 다른 사용자 코스 40개로 PlaceStat 캐시를 데워요 (한동안 운영한 동네 흉내, 측정에는 안 넣음)
  *   --region 성수동 --time 11:00~20:00 --day 토
  *   --json out.json      코스별 결과 저장
  *   --verbose            서버 로그 보기
@@ -46,6 +50,10 @@ const TIME = opt("time", "11:00~20:00");
 const DAY = opt("day", "토");
 const JSON_OUT = opt("json", "");
 const VERBOSE = flag("verbose");
+const MOCK_GOOGLE = flag("mock-google");
+const GOOGLE_LATENCY = Number(opt("google-latency", "250"));
+const RATING = opt("rating", "any") as NonNullable<TasteDetail["ratingMode"]>;
+const WARM = Number(opt("warm", "0"));
 
 /* ------------------------------ 고정 입력 ------------------------------ */
 
@@ -57,6 +65,7 @@ const TASTE: TasteDetail = {
   hobbies: ["exhibit", "shop"],
   transport: "walk",
   swipes: { mood: "A", cafe: "A" },
+  ratingMode: RATING,
 } as TasteDetail;
 
 const REQ: GenerateCourseRequest = {
@@ -223,6 +232,52 @@ function mockKakao(url: URL) {
   return { documents: docs.map((p) => docOf(p, from)), meta: { is_end: page * size >= capped.length, total_count: pool.length } };
 }
 
+/* ------------------------------ 가짜 구글 (--mock-google) ------------------------------ */
+
+/**
+ * 가짜 동네 매장마다 정해진 구글 정보. 평점은 카카오 인기도와 약하게만 이어져 있어요
+ * (카카오 정확도 순위 = 품질이 아니라는 실제 상황을 흉내). 20%는 구글에 없는 동네 가게, 3%는 폐업, 8%는 그 요일 휴무
+ */
+interface MockGoogle {
+  status: "ok" | "closedPermanently" | "notFound";
+  rating?: number;
+  reviews?: number;
+  offDay?: boolean;
+}
+function googleTruth(p: MockPlace): MockGoogle {
+  if (h32(`${p.id}|nf`) < 0.2) return { status: "notFound" };
+  const latent = 0.75 * h32(`${p.id}|q`) + 0.25 * Math.cbrt(p.pop);
+  const rating = Math.min(4.9, Math.round((3.2 + 1.75 * latent) * 10) / 10);
+  const reviews = Math.round(2 + 1800 * p.pop * (0.3 + 0.7 * h32(`${p.id}|v`)));
+  if (h32(`${p.id}|cl`) < 0.03) return { status: "closedPermanently", rating, reviews };
+  return { status: "ok", rating, reviews, offDay: h32(`${p.id}|off`) < 0.08 };
+}
+const DAY_NUM: Record<string, number> = { 일: 0, 월: 1, 화: 2, 수: 3, 목: 4, 금: 5, 토: 6 };
+function mockGoogle(body: { textQuery?: string }) {
+  const q = String(body.textQuery ?? "");
+  const p = WORLD.find((w) => q.startsWith(`${w.name} `));
+  if (!p) return { places: [] };
+  const t = googleTruth(p);
+  if (t.status === "notFound") return { places: [] };
+  const [o, c] = p.bucket === "bar" ? [17, 26] : p.bucket === "cafe" ? [9, 22] : [10, 22];
+  const periods = Array.from({ length: 7 }, (_, d) => d)
+    .filter((d) => !(t.offDay && d === DAY_NUM[DAY]))
+    .map((d) => ({ open: { day: d, hour: o, minute: 0 }, close: { day: (d + Math.floor(c / 24)) % 7, hour: c % 24, minute: 0 } }));
+  return {
+    places: [
+      {
+        id: `g-${p.id}`,
+        displayName: { text: p.name },
+        location: { latitude: p.y, longitude: p.x },
+        businessStatus: t.status === "closedPermanently" ? "CLOSED_PERMANENTLY" : "OPERATIONAL",
+        rating: t.rating,
+        userRatingCount: t.reviews,
+        regularOpeningHours: { periods, weekdayDescriptions: [] },
+      },
+    ],
+  };
+}
+
 /* ------------------------------ 가짜 AI (--no-ai) ------------------------------ */
 
 /** AI에 보인 후보 id (코스마다) — 후보 목록 자체의 품질·겹침을 보려고 */
@@ -242,14 +297,25 @@ function fakeAi(prompt: string) {
     return { id: id.trim(), slot: kind.trim().split(":")[0] };
   };
   const fixed = section("[필수 방문 장소]").map(parse);
-  const cands = section("[실제 매장 목록]").map(parse);
+  // 2단계부터는 "[실제 매장 목록 — 칸별 후보]" 아래 "칸 N." 묶음마다 후보가 있어요 (예전 형식도 읽어요)
+  const listStart = prompt.indexOf("[실제 매장 목록");
+  const listLines = listStart < 0 ? [] : prompt.slice(listStart).split("\n").slice(1);
+  const listEnd = listLines.findIndex((l) => l.startsWith("["));
+  const blocks: { id: string; slot: string }[][] = [[]];
+  for (const l of listLines.slice(0, listEnd < 0 ? undefined : listEnd)) {
+    if (/^칸 \d+\./.test(l)) blocks.push([]);
+    else if (/^\d+ \| /.test(l)) blocks[blocks.length - 1].push(parse(l));
+  }
+  const cands = blocks.flat();
   promptCandidateIds.push(cands.map((c) => c.id));
   const bpStart = prompt.indexOf("[코스 뼈대");
   const slots = bpStart < 0 ? [] : [...prompt.slice(bpStart).matchAll(/^\d+\. \d{2}:\d{2} 무렵 · (MEAL|CAFE|ACTIVITY|BAR)/gm)].map((m) => m[1]);
   const used = new Set(fixed.map((f) => f.id));
   const stops = fixed.map((f) => ({ id: f.id, fixed: true }));
-  for (const s of slots) {
-    const hit = cands.find((c) => !used.has(c.id) && c.slot === s);
+  for (const [i, s] of slots.entries()) {
+    // 그 칸의 후보에서 먼저 (보인 순서대로), 없으면 전체에서 같은 종류
+    const own = blocks.length > 1 ? blocks[i + 1] ?? [] : [];
+    const hit = own.find((c) => !used.has(c.id) && c.slot === s) ?? cands.find((c) => !used.has(c.id) && c.slot === s);
     if (!hit) continue;
     used.add(hit.id);
     stops.push({ id: hit.id, fixed: false });
@@ -275,6 +341,12 @@ if (NO_AI) {
   delete process.env.GEMINI_API_KEY;
   delete process.env.GROQ_API_KEY;
 }
+if (MOCK_GOOGLE) {
+  process.env.GOOGLE_PLACES_API_KEY = "eval-fake";
+  process.env.GOOGLE_PLACES_BASE_URL = "https://places.googleapis.com";
+  // 캐시는 메모리만 (측정용으로 DB를 건드리지 않게)
+  delete process.env.DATABASE_URL;
+}
 if (MOCK_KAKAO) {
   process.env.KAKAO_REST_API_KEY = "eval-fake";
   process.env.KAKAO_LOCAL_BASE_URL = `https://${KAKAO_HOST}`;
@@ -288,7 +360,14 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
       return new Response(JSON.stringify(mockKakao(url)), { status: 200, headers: { "Content-Type": "application/json" } });
     }
   }
-  if (url.host.includes("googleapis") && url.pathname.includes("places")) googleCalls++;
+  if (url.host.includes("googleapis") && url.pathname.includes("places")) {
+    googleCalls++;
+    if (MOCK_GOOGLE) {
+      await sleep(GOOGLE_LATENCY * (0.7 + 0.6 * Math.random()));
+      const body = JSON.parse(String(init?.body ?? "{}"));
+      return new Response(JSON.stringify(mockGoogle(body)), { status: 200, headers: { "Content-Type": "application/json" } });
+    }
+  }
   if (NO_AI && url.host === "fake-ai.invalid") {
     aiCalls++;
     const body = JSON.parse(String(init?.body ?? "{}"));
@@ -303,6 +382,16 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
 
 const selected = (s: EditorStop): Place => s.options[s.selected ?? 0] ?? s.options[0];
 
+/** PlaceStat 적중 수 (2단계 전 엔진이면 undefined) */
+async function statCounters(): Promise<{ hits: number; misses: number } | undefined> {
+  try {
+    const mod = (await import("@/lib/server/placeStats")) as { placeStatCounters?: () => { hits: number; misses: number } };
+    return mod.placeStatCounters?.();
+  } catch {
+    return undefined;
+  }
+}
+
 async function main() {
   if (!process.env.KAKAO_REST_API_KEY) {
     console.error("KAKAO_REST_API_KEY가 없어요. --mock-kakao로 가짜 동네에서 돌리거나 .env를 불러와 주세요");
@@ -314,18 +403,26 @@ async function main() {
     console.warn = () => {};
   }
   const date = new Date(Date.now() + 9 * 3600e3).toISOString().slice(0, 10);
-  const runs: { seed: string; ms: number; kakao: number; course?: MyCourse; error?: string }[] = [];
+  // --warm N: 다른 사용자 코스 N개를 먼저 만들어 캐시를 데워 둬요 (서비스를 한동안 운영한 동네 흉내). 측정에는 안 넣어요
+  const gen = generateRealCourse as unknown as (r: GenerateCourseRequest, o?: unknown) => Promise<{ course: MyCourse; notices?: string[] }>;
+  for (let i = 0; i < WARM; i++) {
+    await gen(structuredClone(REQ), { seed: `warm-user-${i}|${date}|0` }).catch(() => undefined);
+    process.stdout.write(`\r캐시 데우기 ${i + 1}/${WARM}`);
+  }
+  if (WARM) process.stdout.write("\n");
+  const counters0 = await statCounters();
+  const runs: { seed: string; ms: number; kakao: number; google: number; course?: MyCourse; notices?: string[]; error?: string }[] = [];
   for (let i = 0; i < N; i++) {
     const seed = `eval-user-${i}|${date}|0`;
     const k0 = kakaoCalls;
+    const g0 = googleCalls;
     const t0 = Date.now();
     try {
       // 개편 전 엔진은 두 번째 인자를 무시해요 (그때는 늘 무작위)
-      const gen = generateRealCourse as unknown as (r: GenerateCourseRequest, o?: unknown) => Promise<{ course: MyCourse }>;
-      const { course } = await gen(structuredClone(REQ), { seed });
-      runs.push({ seed, ms: Date.now() - t0, kakao: kakaoCalls - k0, course });
+      const { course, notices } = await gen(structuredClone(REQ), { seed });
+      runs.push({ seed, ms: Date.now() - t0, kakao: kakaoCalls - k0, google: googleCalls - g0, course, notices });
     } catch (e) {
-      runs.push({ seed, ms: Date.now() - t0, kakao: kakaoCalls - k0, error: e instanceof Error ? e.message : String(e) });
+      runs.push({ seed, ms: Date.now() - t0, kakao: kakaoCalls - k0, google: googleCalls - g0, error: e instanceof Error ? e.message : String(e) });
     }
     process.stdout.write(`\r코스 ${i + 1}/${N}`);
   }
@@ -371,7 +468,7 @@ async function main() {
   const avg = (xs: number[]) => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : 0);
   const pct = (a: number, b: number) => (b ? `${((a / b) * 100).toFixed(1)}%` : "n/a");
 
-  console.log(`\n=== 코스 다양성 측정 (${REGION} · ${DAY} ${TIME} · ${NO_AI ? "가짜 AI(--no-ai)" : "실제 AI"} · ${MOCK_KAKAO ? `가짜 카카오(지연 ${LATENCY}ms)` : "실제 카카오"}) ===`);
+  console.log(`\n=== 코스 다양성 측정 (${REGION} · ${DAY} ${TIME} · 기준 ${RATING} · ${NO_AI ? "가짜 AI(--no-ai)" : "실제 AI"} · ${MOCK_KAKAO ? `가짜 카카오(지연 ${LATENCY}ms)` : "실제 카카오"}) ===`);
   console.log(`성공 ${ok.length}/${runs.length}${runs.length - ok.length ? ` (실패 예: ${runs.find((r) => r.error)?.error})` : ""}`);
   console.log(`① 쌍별 Jaccard 평균: ${(pairs ? jSum / pairs : 0).toFixed(3)}  (낮을수록 다양, 코스당 장소 ${avg(sets.map((s) => s.size)).toFixed(1)}곳, 서로 다른 장소 ${freq.size}곳)`);
   console.log("   자주 나온 장소:");
@@ -399,7 +496,46 @@ async function main() {
   }
   console.log(`② 체인 비율: ${pct(chains, total)} (${chains}/${total})`);
   console.log(`③ 영업 안 하는 곳 비율: ${pct(closed, withHours)}${withHours ? ` (영업시간 확인된 ${withHours}곳 중)` : " (구글 영업시간 없음 — GOOGLE_PLACES_API_KEY가 있어야 측정돼요)"}`);
-  console.log(`④ 평균 생성 시간: ${Math.round(avg(runs.map((r) => r.ms)))}ms · 코스당 카카오 호출 ${avg(runs.map((r) => r.kakao)).toFixed(1)}번${NO_AI ? "" : ` · AI 호출 ${aiCalls}`}${googleCalls ? ` · 구글 ${googleCalls}` : ""}`);
+  console.log(`④ 평균 생성 시간: ${Math.round(avg(runs.map((r) => r.ms)))}ms · 코스당 카카오 호출 ${avg(runs.map((r) => r.kakao)).toFixed(1)}번${NO_AI ? "" : ` · AI 호출 ${aiCalls}`}${googleCalls ? ` · 코스당 구글 ${avg(runs.map((r) => r.google)).toFixed(1)}번` : ""}`);
+  // ⑤ 장소 품질: 코스에 들어간 곳의 구글 평점 (리뷰 5개 이상만 '평점 있음'으로)
+  const rated = ok.flatMap((r) => r.course!.stops.map(selected)).filter((p) => typeof p.googleRating === "number" && (p.googleReviews ?? 0) >= 5);
+  const allStops = ok.reduce((a, r) => a + r.course!.stops.length, 0);
+  if (rated.length) {
+    console.log(
+      `⑤ 평균 구글 평점: ${avg(rated.map((p) => p.googleRating!)).toFixed(2)} · 평점 4.2 이상 ${pct(rated.filter((p) => p.googleRating! >= 4.2).length, rated.length)} (평점 확인 ${rated.length}/${allStops}곳)`,
+    );
+    if (MOCK_GOOGLE && MOCK_KAKAO) {
+      // 가짜 동네: 엔진이 조회하지 않은 곳까지 '실제' 평점으로
+      const byId = new Map(WORLD.map((p) => [p.id, p]));
+      const truths = ok
+        .flatMap((r) => r.course!.stops.map((s) => byId.get(selected(s).id.replace(/^kakao-/, ""))))
+        .filter((p): p is MockPlace => !!p)
+        .map(googleTruth);
+      const known = truths.filter((t) => typeof t.rating === "number" && (t.reviews ?? 0) >= 5);
+      console.log(
+        `   (가짜 동네 실제값) 평균 ${avg(known.map((t) => t.rating!)).toFixed(2)} · 4.2 이상 ${pct(known.filter((t) => t.rating! >= 4.2).length, known.length)}` +
+          ` · 동네 가게(구글에 없음·리뷰 5개 미만) ${pct(truths.length - known.length, truths.length)} · 폐업 ${truths.filter((t) => t.status === "closedPermanently").length}곳`,
+      );
+      // 폐업한 곳이 남았으면 그 코스의 안내 문구 (대신할 곳을 못 찾았는지 확인용)
+      for (const r of ok) {
+        const shut = r.course!.stops.map(selected).filter((p) => {
+          const w = byId.get(p.id.replace(/^kakao-/, ""));
+          return w && googleTruth(w).status === "closedPermanently";
+        });
+        if (shut.length) console.log(`   · 폐업 남음 ${shut.map((p) => p.name).join(", ")} (시드 ${r.seed}) — 안내: ${(r.notices ?? []).join(" / ") || "없음"}`);
+      }
+    }
+  } else {
+    console.log("⑤ 평균 구글 평점: n/a (GOOGLE_PLACES_API_KEY 또는 --mock-google 필요)");
+  }
+  const c1 = await statCounters();
+  if (c1 && counters0) {
+    const hits = c1.hits - counters0.hits;
+    const misses = c1.misses - counters0.misses;
+    console.log(`   PlaceStat 캐시 적중률: ${pct(hits, hits + misses)} (적중 ${hits} · 새로 조회 ${misses}${WARM ? ` · 미리 코스 ${WARM}개로 데움` : ""})`);
+  } else {
+    console.log("   PlaceStat 캐시: 없음 (2단계 전 엔진)");
+  }
   if (JSON_OUT) {
     writeFileSync(
       JSON_OUT,

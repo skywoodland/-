@@ -14,9 +14,14 @@ export interface PlaceHours {
   /** Google 평점·리뷰 수 (같은 요청에서 함께 받아요. 영업시간과 같은 요금 등급이라 추가 비용 없음) */
   rating?: number;
   reviews?: number;
+  /** 구글 장소 id·가격대 0~4 (PlaceStat 캐시에 함께 저장) */
+  googlePlaceId?: string;
+  priceLevel?: number;
 }
 
 interface GPlace {
+  id?: string;
+  priceLevel?: string;
   displayName?: { text: string };
   location?: { latitude: number; longitude: number };
   businessStatus?: string;
@@ -37,6 +42,8 @@ function distanceM(lat1: number, lng1: number, lat2: number, lng2: number) {
   return 2 * R * Math.asin(Math.sqrt(a));
 }
 
+const PRICE_LEVELS = ["PRICE_LEVEL_FREE", "PRICE_LEVEL_INEXPENSIVE", "PRICE_LEVEL_MODERATE", "PRICE_LEVEL_EXPENSIVE", "PRICE_LEVEL_VERY_EXPENSIVE"];
+
 export function placesEnabled() {
   return !!process.env.GOOGLE_PLACES_API_KEY;
 }
@@ -47,9 +54,9 @@ export async function lookupHours(p: { name: string; address: string; x: number;
     headers: {
       "Content-Type": "application/json",
       "X-Goog-Api-Key": process.env.GOOGLE_PLACES_API_KEY!,
-      // 필요한 필드만 요청 (요금은 요청한 필드에 따라 달라져요)
+      // 필요한 필드만 요청 (요금은 요청한 필드에 따라 달라져요. id·가격대는 평점·영업시간과 같은 등급이라 추가 비용 없음)
       "X-Goog-FieldMask":
-        "places.displayName,places.location,places.businessStatus,places.regularOpeningHours,places.rating,places.userRatingCount",
+        "places.id,places.displayName,places.location,places.businessStatus,places.regularOpeningHours,places.rating,places.userRatingCount,places.priceLevel",
     },
     body: JSON.stringify({
       textQuery: `${p.name} ${p.address}`,
@@ -66,7 +73,12 @@ export async function lookupHours(p: { name: string; address: string; x: number;
     (g) => g.location && distanceM(p.y, p.x, g.location.latitude, g.location.longitude) <= MATCH_RADIUS_M,
   );
   if (!hit) return { status: "notFound" };
-  const score = typeof hit.rating === "number" ? { rating: hit.rating, reviews: hit.userRatingCount ?? 0 } : {};
+  const level = hit.priceLevel ? PRICE_LEVELS.indexOf(hit.priceLevel) : -1;
+  const score = {
+    ...(typeof hit.rating === "number" ? { rating: hit.rating, reviews: hit.userRatingCount ?? 0 } : {}),
+    ...(hit.id ? { googlePlaceId: hit.id } : {}),
+    ...(level >= 0 ? { priceLevel: level } : {}),
+  };
   if (hit.businessStatus === "CLOSED_PERMANENTLY") return { status: "closedPermanently", ...score };
   if (hit.businessStatus === "CLOSED_TEMPORARILY") return { status: "closedTemporarily", ...score };
   const r = hit.regularOpeningHours;

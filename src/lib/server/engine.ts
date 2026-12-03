@@ -1,6 +1,7 @@
 /**
  * 2단계 AI 코스 생성 엔진:
- * 코스 뼈대(blueprint) → 카카오 로컬(실제 장소, 제외 규칙) → LLM(뼈대 칸 채우기·요약) → 서버 가드레일 → Google 검증 → MyCourse
+ * 코스 뼈대(blueprint) → 카카오 로컬(실제 장소, 제외 규칙) → 후보 품질(PlaceStat 캐시 + 상위 후보 구글 미리 조회 → 점수 → 칸별 shortlist)
+ * → LLM(칸별 후보에서 고르고 순서·시간·설명) → 서버 가드레일 → Google 검증 → MyCourse
  * 예비안 B~E는 여기서 만들지 않고, 코스를 보여 준 뒤 ./alternatives.ts 가 백그라운드로 찾아요.
  */
 import { parseTimeRange } from "@/lib/timeRange";
@@ -31,6 +32,8 @@ import {
 } from "./guards";
 import { enforceQualityAndHours } from "./verify";
 import { courseSeed, rngFor } from "./rng";
+import { buildShortlists, prefetchOrder, scorePlace, type ScoreContext } from "./score";
+import { prefetchPlaceStats } from "./placeStats";
 
 // 예전 위치에서 가져다 쓰는 곳(alternatives·places/nearby)을 위해 그대로 내보내요
 export { toPlace } from "./toPlace";
@@ -154,15 +157,46 @@ export async function generateRealCourse(
     if (why) notices.push(`필수 장소 '${f.name}'은(는) ${why}에 해당할 수 있지만 직접 넣은 곳이라 그대로 넣었어요`);
   }
 
-  // 2) AI는 뼈대 칸을 목록의 id로 채워요
+  // 2) 후보 품질 (2026-12-03): 캐시에 있는 구글 평점은 바로, 없는 상위 후보 몇 곳은 미리 조회 → 점수 → 칸별 shortlist
+  //    구글 키가 없으면 캐시만 읽어요 (값이 없는 곳은 중간값이라 예전처럼 취향·동선으로 골라요)
+  const scoreCtx: ScoreContext = {
+    taste: req.taste,
+    anchors: fixed.length ? fixed : center ? [center] : [],
+    radius: searchRadiusMeters(ctx),
+    avoidIds: opts.avoidIds,
+  };
+  const tQ = Date.now();
+  const pre = await prefetchPlaceStats(
+    prefetchOrder(blueprint.slots, candidates, scoreCtx).map((k) => ({ id: k.id, name: k.name, address: k.address, x: k.x, y: k.y })),
+    placesEnabled() ? {} : { maxCalls: 0 },
+  );
+  scoreCtx.stats = pre.stats;
+  const shortlists = buildShortlists(blueprint.slots, candidates, scoreCtx, rngFor(seed, "shortlist"));
+  lap(
+    `후보 품질 (캐시 ${pre.hits}곳 · 미리 조회 ${pre.calls}곳${pre.late ? ` · 늦어서 못 씀 ${pre.late}곳` : ""} · 칸별 후보 ${shortlists.map((s) => s.places.length).join("/")})`,
+    tQ,
+  );
+
+  // 3) AI는 칸별 후보의 id로 뼈대 칸을 채워요
   const tAi = Date.now();
   const ai = await askCourse(
-    buildPrompt(req, fixed, candidates, blueprint, hhmm(ts.start), hhmm(ts.end), { ctx, maxHopMeters: maxHop, origin: center }, hint, rngFor(seed, "prompt")),
+    buildPrompt(
+      req,
+      fixed,
+      candidates,
+      blueprint,
+      hhmm(ts.start),
+      hhmm(ts.end),
+      { ctx, maxHopMeters: maxHop, origin: center },
+      hint,
+      rngFor(seed, "prompt"),
+      shortlists,
+    ),
     t0 + AI_BUDGET_MS,
   );
   lap("AI 전체", tAi);
 
-  // 3) 서버에서 id → 실제 데이터 매핑. 목록에 없는 id는 전부 버림 (가짜 매장 차단)
+  // 4) 서버에서 id → 실제 데이터 매핑. 목록에 없는 id는 전부 버림 (가짜 매장 차단)
   const byId = new Map<string, KakaoPlace>([...fixed, ...candidates].map((p) => [p.id, p]));
   const fixedIds = new Set(fixed.map((f) => f.id));
   const norm = (v: unknown) => String(v ?? "").trim();
@@ -228,13 +262,15 @@ export async function generateRealCourse(
     );
   }
 
-  // 4) 하드 가드레일 (AI가 어겨도 식사 4끼·카페 3곳·밥→밥·지그재그·어중간한 시각이 나오지 않게)
-  const g: GuardContext = { pool: candidates, used, ctx, maxHop, summaryOf, byId, keepMeals: !!mix };
+  // 5) 하드 가드레일 (AI가 어겨도 식사 4끼·카페 3곳·밥→밥·지그재그·어중간한 시각이 나오지 않게)
+  // 교체 후보는 거리 다음으로 점수(품질·취향)를 봐요
+  const scoreOf = new Map(candidates.map((k) => [k.id, scorePlace(k, scoreCtx).total]));
+  const g: GuardContext = { pool: candidates, used, ctx, maxHop, summaryOf, byId, keepMeals: !!mix, preference: (k) => scoreOf.get(k.id) ?? 0.5 };
   const { startMin, fixes, notices: fitNotices } = applyGuards(stops, blueprint, ts.start, ts.end, g);
   if (fixes) console.warn(`[generate-course] 가드레일 보정 ${fixes}건`);
   notices.push(...fitNotices);
 
-  // 5) Google 검증: 영업시간 + 평점·리뷰 기준 (코스 장소 + 예비 몇 곳만 동시에)
+  // 6) Google 검증: 영업시간 + 평점·리뷰 기준 (코스 장소 + 예비 몇 곳만 동시에)
   if (placesEnabled()) {
     const tHours = Date.now();
     const v = await enforceQualityAndHours(stops, {
@@ -247,7 +283,7 @@ export async function generateRealCourse(
       summaryOf,
     });
     notices.push(...v.notices);
-    lap(`구글 검증 (조회 ${v.calls}곳, 교체 ${v.swaps}곳)`, tHours);
+    lap(`구글 검증 (조회 ${v.calls}곳 · 캐시 ${v.cacheHits}곳, 교체 ${v.swaps}곳)`, tHours);
   }
   annotateStops(stops, startMin);
   fixReasons(stops);

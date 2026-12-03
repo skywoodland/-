@@ -6,7 +6,8 @@ import type { GenerateCourseRequest } from "@/lib/types";
 import type { KakaoPlace } from "./kakao";
 import { CourseGenError } from "./errors";
 import { activityKind, tastePromptLines } from "./tasteRules";
-import { STAY_RANGES, blueprintText, type Blueprint } from "./blueprint";
+import { STAY_RANGES, blueprintText, slotText, type Blueprint } from "./blueprint";
+import type { Shortlist } from "./score";
 import type { NoteHint } from "./mixNote";
 import { shuffle, type Rng } from "./rng";
 import { haversineMeters, moveModeLabel, type MoveContext } from "@/lib/itinerary";
@@ -132,6 +133,11 @@ export function buildPrompt(
   hint?: NoteHint,
   /** 후보 목록을 섞을 시드 난수 (AI가 목록 앞쪽만 고르는 위치 편향 줄이기). 없으면 받은 순서 그대로 */
   rng?: Rng,
+  /**
+   * 칸별 후보 (2026-12-03, score.ts buildShortlists). 주면 30곳 전체 대신 칸마다 서버가 추린 3~5곳만 보여 주고,
+   * AI는 그중에서 고르고 순서·시간·설명만 정해요. 없으면 예전처럼 candidates 전체
+   */
+  shortlists?: Shortlist[],
 ) {
   const o = travel.origin;
   const mix = blueprint.mix;
@@ -175,7 +181,20 @@ ${detail.prefer.map((l) => `- ${l}`).join("\n") || "- (없음)"}
 `
       : "";
   const fixedLines = fixed.map(line).join("\n") || "(없음)";
-  const candLines = promptOrder(candidates, rng).map(line).join("\n");
+  const kinds =
+    "종류: MEAL=식당, CAFE=카페·디저트, ACTIVITY=놀거리·산책·전시·소품샵(:오래=오래 머무는 메인 활동, :산책=산책·공원·야경, :가볍게=가볍게 둘러보기), BAR=술집";
+  const head = "(id | 종류 | 이름 | 카테고리 | 주소 | 위도,경도 | 기준점 거리) — 카카오맵에서 검색한 실제 매장";
+  const listBlock = shortlists?.length
+    ? [
+        `[실제 매장 목록 — 칸별 후보] ${head}`,
+        "서버가 취향·평점·동선을 보고 칸마다 후보를 추렸어. 각 칸은 그 칸 후보 중 하나로 채워 (동선이 더 좋으면 다른 칸의 같은 종류 후보를 써도 돼).",
+        kinds,
+        ...shortlists.map(
+          (s, i) =>
+            `칸 ${i + 1}. ${slotText(s.slot)}\n${s.places.length ? promptOrder(s.places, rng).map(line).join("\n") : "(후보 없음 — 이 칸은 비워 둬)"}`,
+        ),
+      ].join("\n")
+    : [`[실제 매장 목록] ${head}`, kinds, ...promptOrder(candidates, rng).map(line)].join("\n");
 
   return `[사용자 조건]
 - 프로필: ${req.profileName}
@@ -192,9 +211,7 @@ ${detailBlock}${mixBlock}${noteBlock}
 [필수 방문 장소] (id | 종류 | 이름 | 카테고리 | 주소 | 위도,경도 | 기준점 거리) — 모두 fixed=true로 반드시 포함
 ${fixedLines}
 
-[실제 매장 목록] (id | 종류 | 이름 | 카테고리 | 주소 | 위도,경도 | 기준점 거리) — 카카오맵에서 검색한 실제 매장
-종류: MEAL=식당, CAFE=카페·디저트, ACTIVITY=놀거리·산책·전시·소품샵(:오래=오래 머무는 메인 활동, :산책=산책·공원·야경, :가볍게=가볍게 둘러보기), BAR=술집
-${candLines}
+${listBlock}
 
 [코스 뼈대 — 서버가 시간대에 맞춰 미리 정한 칸. 이 순서·종류대로 채워]
 ${blueprintText(blueprint)}
