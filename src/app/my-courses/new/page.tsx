@@ -122,7 +122,36 @@ const GEN_STEPS = [
 
 type MissingField = "profile" | "region";
 
+/** 주소로 바로 들어와도 로그인부터 (취향 프로필이 없으면 코스를 만들 수 없어요) */
 export default function NewCoursePage() {
+  const app = useApp();
+  const router = useRouter();
+  if (app.session.status === "loading" || (app.loggedIn && !app.me)) {
+    return (
+      <div className="flex min-h-dvh items-center justify-center">
+        <Loader2 className="animate-spin text-gray-300" />
+      </div>
+    );
+  }
+  if (!app.loggedIn) {
+    return (
+      <div className="flex min-h-dvh flex-col items-center justify-center px-8 text-center">
+        <p className="text-5xl">🗺️</p>
+        <h2 className="mt-4 text-lg font-bold">로그인하고 AI 코스를 만들어 보세요</h2>
+        <p className="mt-2 text-sm text-stone">취향 프로필을 만들면 그 취향대로 하루 코스를 짜 드려요.</p>
+        <button onClick={() => app.requireLogin(() => {})} className="mt-6 h-12 w-full rounded-2xl bg-primary font-bold text-white active:bg-primary-strong">
+          로그인 / 회원가입
+        </button>
+        <button onClick={() => router.push("/community")} className="mt-2 h-12 w-full rounded-2xl font-semibold text-stone">
+          다른 사람 코스 구경하기
+        </button>
+      </div>
+    );
+  }
+  return <NewCourseForm />;
+}
+
+function NewCourseForm() {
   const app = useApp();
   const router = useRouter();
   const [ready, setReady] = useState(false);

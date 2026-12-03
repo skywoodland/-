@@ -2,6 +2,8 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { useApp } from "@/components/AppProvider";
 import { ChevronDown, Heart, Bookmark, Loader2, MapPin, MessageCircle } from "lucide-react";
 import { api } from "@/lib/api";
 import type { FeedCourse } from "@/lib/types";
@@ -16,6 +18,8 @@ interface FeedResponse {
 }
 
 export default function CommunityPage() {
+  const app = useApp();
+  const router = useRouter();
   const [region, setRegion] = useState("");
   const [sort, setSort] = useState<Sort>("popular");
   const [verifiedOnly, setVerifiedOnly] = useState(false);
@@ -144,11 +148,14 @@ export default function CommunityPage() {
                 <>
                   아직 게시된 코스가 없어요.
                   <br />
-                  다녀온 코스를 인증하고 첫 코스를 올려 보세요!
+                  AI로 내 취향 코스를 만들고, 다녀와서 첫 코스를 올려 보세요!
                   <br />
-                  <Link href="/my-courses" className="mt-4 inline-block rounded-full bg-primary px-4 py-2 font-semibold text-white">
-                    내 코스로 가기
-                  </Link>
+                  <button
+                    onClick={() => app.requireLogin(() => router.push("/my-courses/new"))}
+                    className="mt-4 inline-block rounded-full bg-primary px-4 py-2 font-semibold text-white active:bg-primary-strong"
+                  >
+                    AI로 코스 만들어 보기
+                  </button>
                 </>
               )}
             </li>

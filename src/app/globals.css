@@ -343,3 +343,12 @@
 .mdr-pin.is-selected .mdr-pin-label {
   border-color: var(--foreground);
 }
+
+/* 화면 확대를 막지 않는 대신, 아이폰이 입력칸을 누를 때 저절로 확대하지 않게 터치 기기에서는 입력 글자를 16px로 */
+@media (pointer: coarse) {
+  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]),
+  textarea,
+  select {
+    font-size: 16px !important;
+  }
+}

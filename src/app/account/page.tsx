@@ -65,13 +65,16 @@ export default function AccountPage() {
   if (app.session.status === "loading") return <div className="min-h-[80dvh]" />;
   if (!app.loggedIn || !app.me) {
     return (
-      <div className="flex min-h-[80dvh] flex-col items-center justify-center px-8 text-center">
-        <p className="text-5xl">👣</p>
-        <h1 className="mt-4 text-xl font-bold">로그인이 필요해요</h1>
-        <p className="mt-1 text-sm text-gray-500">로그인하면 발자국과 친구 초대 혜택을 받을 수 있어요.</p>
-        <button onClick={() => app.requireLogin(() => {})} className="mt-6 h-12 w-full rounded-2xl bg-primary font-bold text-white">
-          로그인 / 회원가입
-        </button>
+      <div>
+        <AccountHeader />
+        <div className="flex min-h-[60dvh] flex-col items-center justify-center px-8 text-center">
+          <p className="text-5xl">👣</p>
+          <h2 className="mt-4 text-lg font-bold">로그인하고 내 계정을 만들어 보세요</h2>
+          <p className="mt-1 text-sm text-gray-500">로그인하면 발자국과 친구 초대 혜택을 받을 수 있어요.</p>
+          <button onClick={() => app.requireLogin(() => {})} className="mt-6 h-12 w-full rounded-2xl bg-primary font-bold text-white active:bg-primary-strong">
+            로그인 / 회원가입
+          </button>
+        </div>
       </div>
     );
   }
@@ -88,9 +91,7 @@ export default function AccountPage() {
 
   return (
     <div className="min-h-dvh bg-background pb-6">
-      <header className="px-5 pt-6 pb-2">
-        <h1 className="text-[22px] font-extrabold">내 계정</h1>
-      </header>
+      <AccountHeader />
 
       {/* 프로필 */}
       <section className="flex items-center gap-3 px-5 pt-3 pb-5">
@@ -213,5 +214,15 @@ export default function AccountPage() {
         <p className="px-5 pb-8 text-sm leading-relaxed text-gray-600">{infoSheet?.body}</p>
       </BottomSheet>
     </div>
+  );
+}
+
+/** [내 코스]와 같은 모양의 화면 머리 */
+function AccountHeader() {
+  return (
+    <header className="px-5 pt-6 pb-2">
+      <p className="font-num text-[11px] font-medium tracking-[0.18em] text-stone uppercase">My Account</p>
+      <h1 className="mt-0.5 text-[24px] font-extrabold tracking-[-0.03em]">내 계정</h1>
+    </header>
   );
 }
