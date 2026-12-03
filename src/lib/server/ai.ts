@@ -8,6 +8,7 @@ import { CourseGenError } from "./errors";
 import { activityKind, tastePromptLines } from "./tasteRules";
 import { STAY_RANGES, blueprintText, type Blueprint } from "./blueprint";
 import type { NoteHint } from "./mixNote";
+import { shuffle, type Rng } from "./rng";
 import { haversineMeters, moveModeLabel, type MoveContext } from "@/lib/itinerary";
 
 export interface AiStop {
@@ -107,6 +108,11 @@ const SYSTEM = `너는 한국 하루 코스를 짜는 '맘대로'의 코스 플�
 목록에 없는 매장, 목록에 없는 id, 지어낸 이름은 절대 쓰지 마. 이 규칙을 어기면 응답 전체가 버려져.
 응답은 지정된 JSON 하나만 출력하고, 설명·마크다운·코드블록은 쓰지 마.`;
 
+/** AI에 보여 줄 후보 순서: 시드로 섞어요 (검색 순위·분류 순서가 그대로 보이면 AI가 앞쪽을 비슷하게 골라요) */
+export function promptOrder<T>(candidates: T[], rng?: Rng): T[] {
+  return rng ? shuffle(candidates, rng) : candidates;
+}
+
 export interface PromptTravel {
   ctx: MoveContext;
   /** 연달아 가는 두 장소 사이 최대 직선거리(m) */
@@ -124,6 +130,8 @@ export function buildPrompt(
   endHHMM: string,
   travel: PromptTravel,
   hint?: NoteHint,
+  /** 후보 목록을 섞을 시드 난수 (AI가 목록 앞쪽만 고르는 위치 편향 줄이기). 없으면 받은 순서 그대로 */
+  rng?: Rng,
 ) {
   const o = travel.origin;
   const mix = blueprint.mix;
@@ -167,7 +175,7 @@ ${detail.prefer.map((l) => `- ${l}`).join("\n") || "- (없음)"}
 `
       : "";
   const fixedLines = fixed.map(line).join("\n") || "(없음)";
-  const candLines = candidates.map(line).join("\n");
+  const candLines = promptOrder(candidates, rng).map(line).join("\n");
 
   return `[사용자 조건]
 - 프로필: ${req.profileName}

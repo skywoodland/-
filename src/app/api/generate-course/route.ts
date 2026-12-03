@@ -9,6 +9,8 @@ import { db } from "@/lib/server/db";
 import { chipLabels, readStoredTaste, tasteChipIds } from "@/lib/taste";
 import { cleanMoveModes } from "@/lib/itinerary";
 import { cleanMix } from "@/lib/courseMix";
+import { courseSeed } from "@/lib/server/rng";
+import { pastPlaceIds } from "@/lib/server/history";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -100,8 +102,15 @@ export async function POST(request: Request) {
     }
   }
 
+  // 시드 = userId + 오늘 날짜 + 다시 만들기 횟수(화면이 보내면). 없으면 무작위 — 어느 쪽이든 로그에 남아 재현돼요
+  const b = (body ?? {}) as Record<string, unknown>;
+  const attempt = typeof b.attempt === "number" && Number.isInteger(b.attempt) && b.attempt >= 0 && b.attempt < 1000 ? b.attempt : undefined;
+  const seed = courseSeed({ userId, attempt });
+  // 지난 코스에 들어간 곳은 후보 순서에서 뒤로
+  const avoidIds = await pastPlaceIds(userId);
+
   try {
-    const { course, notices } = await generateRealCourse(req);
+    const { course, notices } = await generateRealCourse(req, { seed, avoidIds });
     if (notices.length) course.notices = notices;
     const res: GenerateCourseResponse = { course, source: "ai" };
     return NextResponse.json(res);

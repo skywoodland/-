@@ -12,6 +12,8 @@ import { MAX_REGION_GAP_KM } from "@/lib/regions";
 import { includesEvening } from "@/lib/timeRange";
 import { CourseGenError } from "./errors";
 import { gateReason, radiusOf, slotOf, tasteQueries, type QueryPlan, type TasteQuery } from "./tasteRules";
+import { courseSeed, rankWeight, rngFor, weightedShuffle, type Rng } from "./rng";
+import { DEFAULT_MAX_SEARCH_CALLS, interleaveRanked, planSearches, type SearchCall } from "./searchPlan";
 
 const BASE = process.env.KAKAO_LOCAL_BASE_URL || "https://dapi.kakao.com";
 
@@ -79,11 +81,14 @@ function toPlace(d: KakaoDoc): KakaoPlace {
   };
 }
 
-export async function keyword(
-  key: string,
-  query: string,
-  opts: { size?: number; page?: number; x?: number; y?: number; radius?: number; sort?: "accuracy" | "distance" } = {},
-): Promise<KakaoPlace[]> {
+type KeywordOpts = { size?: number; page?: number; x?: number; y?: number; radius?: number; sort?: "accuracy" | "distance" };
+
+export async function keyword(key: string, query: string, opts: KeywordOpts = {}): Promise<KakaoPlace[]> {
+  return (await keywordPage(key, query, opts)).places;
+}
+
+/** 키워드 검색 한 쪽 + 마지막 쪽인지 (카카오는 한 검색어에 최대 3쪽 · 45곳) */
+export async function keywordPage(key: string, query: string, opts: KeywordOpts = {}): Promise<{ places: KakaoPlace[]; isEnd: boolean }> {
   const params = new URLSearchParams({ query, size: String(opts.size ?? 15), page: String(opts.page ?? 1) });
   if (opts.x && opts.y) {
     params.set("x", String(opts.x));
@@ -117,8 +122,9 @@ export async function keyword(
     }
     throw new CourseGenError("KAKAO_API", `카카오 로컬 API 오류 (${res.status}) '${query}' 검색${msg ? `: ${msg}` : ""}`, 502);
   }
-  const json = (await res.json()) as { documents?: KakaoDoc[] };
-  return (json.documents ?? []).map(toPlace);
+  const json = (await res.json()) as { documents?: KakaoDoc[]; meta?: { is_end?: boolean } };
+  const places = (json.documents ?? []).map(toPlace);
+  return { places, isEnd: json.meta?.is_end ?? places.length < (opts.size ?? 15) };
 }
 
 /**
@@ -222,6 +228,40 @@ export interface CollectResult {
   excluded: number;
   /** 검색 중심 (필수 장소 또는 지역 중심) — 거리 계산 기준점 */
   center?: { x: number; y: number };
+  /** 후보 검색에 쓴 카카오 키워드 호출 수 (필수 장소·지역 중심 찾기 제외) */
+  calls: number;
+}
+
+/**
+ * 검색 계획 실행: 기본·거리 순·격자는 한꺼번에, 뒷쪽(2·3쪽)은 그 검색어 1쪽이 가득 찼을 때만 이어서.
+ * 결과는 검색어마다 한 목록(정확도 순 1~3쪽 + 거리 순·격자 결과를 번갈아)으로 돌려줘요.
+ * 기본 검색 실패는 예전처럼 오류로, 늘려 찾는 검색 실패는 조용히 건너뛰어요.
+ */
+async function runSearches(key: string, calls: SearchCall[], counter: { calls: number }) {
+  const run = (c: SearchCall) => {
+    counter.calls++;
+    const near = c.area ? { x: c.area.x, y: c.area.y, radius: c.area.radius } : {};
+    return keywordPage(key, c.q.keyword, { size: 15, page: c.page, ...near, ...(c.area ? { sort: c.sort } : {}) });
+  };
+  const safe = (c: SearchCall) => run(c).catch(() => ({ places: [] as KakaoPlace[], isEnd: true }));
+  const byGroup = new Map<number, SearchCall[]>();
+  for (const c of calls) byGroup.set(c.group, [...(byGroup.get(c.group) ?? []), c]);
+  return Promise.all(
+    [...byGroup.values()].map(async (group) => {
+      const base = group.find((c) => c.source === "base")!;
+      const pages = group.filter((c) => c.source === "page").sort((a, b) => a.page - b.page);
+      const others = group.filter((c) => c.source === "distance" || c.source === "grid");
+      const [first, otherResults] = await Promise.all([
+        run(base).then(async (r) => {
+          // 1쪽이 가득 찼을 때만 2·3쪽 (3쪽은 2쪽 상한이 있을 때만 잡혀 있어요)
+          const more = r.isEnd || r.places.length < 15 ? [] : await Promise.all(pages.map(safe));
+          return [...r.places, ...more.flatMap((m) => m.places)];
+        }),
+        Promise.all(others.map(safe)),
+      ]);
+      return { q: base.q, places: interleaveRanked(first, otherResults.map((o) => o.places)) };
+    }),
+  );
 }
 
 const TARGET = 30;
@@ -250,9 +290,20 @@ export async function collectPlaces(input: {
   minCandidates?: number;
   /** 직접 입력 요청에서 뽑은 검색어 (지역 근처에서 함께 찾아요) */
   extraKeywords?: { keyword: string; bucket: TasteQuery["bucket"] }[];
+  /** 시드 (검색어 표현·검색 계획·후보 순서). 없으면 무작위 */
+  seed?: string;
+  /** 이 사용자의 지난 코스에 들어간 카카오 id — 후보 순서에서 뒤로 미뤄요 (모자라면 씀) */
+  avoidIds?: Set<string>;
+  /** 키워드 검색 호출 상한 (기본 KAKAO_SEARCH_MAX_CALLS 또는 36) */
+  maxCalls?: number;
 }): Promise<CollectResult> {
   const key = process.env.KAKAO_REST_API_KEY;
   if (!key) throw new CourseGenError("MISSING_KEYS", "KAKAO_REST_API_KEY가 설정되지 않았어요", 500);
+  const seed = input.seed ?? courseSeed({});
+  const queryRng = rngFor(seed, "query");
+  const rng = rngFor(seed, "search");
+  const mergeRng = rngFor(seed, "merge");
+  const counter = { calls: 0 };
   const regions = (input.regions?.length ? input.regions : [input.region]).slice(0, 2);
   const region = regions[0];
 
@@ -312,22 +363,26 @@ export async function collectPlaces(input: {
     queries: [
       // 직접 입력 요청에서 뽑은 검색어를 먼저 (라운드 로빈에서 앞자리를 차지해요)
       ...(input.extraKeywords ?? []).map((e): TasteQuery => ({ label: "요청", bucket: e.bucket, keyword: `${r} ${e.keyword}`, size: 6 })),
-      ...(input.taste && input.plan ? tasteQueries(r, input.taste, input.plan) : legacyQueries(r, input.tasteCards, input.timeSlot)),
+      ...(input.taste && input.plan ? tasteQueries(r, input.taste, input.plan, queryRng) : legacyQueries(r, input.tasteCards, input.timeSlot)),
     ],
   }));
   const queries = perRegion.flatMap((p) => p.queries);
   const near = perRegion[0].near;
-  const results = await Promise.all(
-    perRegion.flatMap((p) =>
-      p.queries.map(async (q) => ({ q, places: await keyword(key, q.keyword, { size: Math.min(15, q.size), ...p.near }) })),
-    ),
+  // 검색 계획: 기본(정확도 1쪽) + 거리 순 + 둘레 격자 + 뒷쪽, 호출 상한 안에서 시드로 (searchPlan.ts)
+  const searchCalls = planSearches(
+    perRegion.map((p) => ({ queries: p.queries, area: p.near.x && p.near.y ? { x: p.near.x, y: p.near.y, radius } : undefined })),
+    rng,
+    input.maxCalls ?? (Number(process.env.KAKAO_SEARCH_MAX_CALLS) || DEFAULT_MAX_SEARCH_CALLS),
   );
+  const results = await runSearches(key, searchCalls, counter);
+  console.info(`[generate-course] 카카오 후보 검색 ${counter.calls}번 (검색어 ${queries.length}개, 시드 ${seed})`);
 
-  // 3) 제외 규칙(한 곳에서 판정) + 분류별 목표 수만큼 고르게 섞기
+  // 3) 제외 규칙(한 곳에서 판정) + 분류별 목표 수만큼 고르게 섞기 (순위 가중 셔플, 지난 코스 장소는 뒤로)
   const target = input.plan ? Math.max(30, Object.values(input.plan.targets).reduce((a, b) => a + b, 0)) : TARGET;
+  const mergeOpts = { taste: input.taste, plan: input.plan, target, rng: mergeRng, avoid: input.avoidIds };
   let seen = new Set(fixed.map((f) => f.id));
   let allowCafeChains = false;
-  let { candidates, excluded } = mergeCandidates(results, { taste: input.taste, plan: input.plan, seen, target });
+  let { candidates, excluded } = mergeCandidates(results, { ...mergeOpts, seen });
 
   // 지역 이름이 건물·회사·가게처럼 '특정 장소'면 'IBK연금보험 맛집' 같은 검색어는 결과가 거의 없어요.
   // 후보가 모자라면 지역 이름을 떼고 그 장소 좌표 주변에서 다시 찾아요 (같은 검색어 + 카카오 카테고리로 주변 훑기)
@@ -360,7 +415,7 @@ export async function collectPlaces(input: {
     // 취향 검색어 결과를 먼저, 주변 훑기 결과는 뒤에 (취향에 맞는 곳이 앞에 오게)
     results.push(...nearResults, ...sweepResults);
     seen = new Set(fixed.map((f) => f.id));
-    ({ candidates, excluded } = mergeCandidates(results, { taste: input.taste, plan: input.plan, seen, target }));
+    ({ candidates, excluded } = mergeCandidates(results, { ...mergeOpts, seen }));
     console.info(`[generate-course] 지역 이름 검색이 적어서 좌표 주변에서 다시 찾았어요 → 후보 ${candidates.length}곳`);
   }
 
@@ -368,7 +423,7 @@ export async function collectPlaces(input: {
   if (!candidates.some((c) => c.bucket === "cafe") && results.some((r) => r.places.some((p) => p.bucket === "cafe"))) {
     allowCafeChains = true;
     seen = new Set(fixed.map((f) => f.id));
-    const again = mergeCandidates(results, { taste: input.taste, plan: input.plan, seen, target, allowCafeChains });
+    const again = mergeCandidates(results, { ...mergeOpts, seen, allowCafeChains });
     candidates = again.candidates;
     excluded = again.excluded;
     console.info("[generate-course] 체인 아닌 카페가 없어 체인 카페도 후보에 넣었어요");
@@ -379,7 +434,7 @@ export async function collectPlaces(input: {
     const more = await Promise.all(
       ["맛집", "카페", "가볼만한곳"].map((q) => keyword(key, near.x ? q : `${region} ${q}`, { size: 15, page: 1, ...near })),
     );
-    for (const p of more.flat()) {
+    for (const p of avoidLast(more.flat(), input.avoidIds)) {
       if (candidates.length >= target) break;
       if (seen.has(p.id) || !Number.isFinite(p.x) || !Number.isFinite(p.y)) continue;
       seen.add(p.id);
@@ -412,7 +467,14 @@ export async function collectPlaces(input: {
     queries: queries.map((q) => q.keyword),
     excluded,
     center: center ? { x: center.x, y: center.y } : undefined,
+    calls: counter.calls,
   };
+}
+
+/** 지난 코스에 들어간 곳은 순서를 지킨 채 맨 뒤로 (빼지는 않아요) */
+export function avoidLast<T extends { id: string }>(list: T[], avoid?: Set<string>): T[] {
+  if (!avoid?.size) return list;
+  return [...list.filter((p) => !avoid.has(p.id)), ...list.filter((p) => avoid.has(p.id))];
 }
 
 /** 예전 프로필(상세 취향 없음)용 검색어 → 새 검색어 모양으로 */
@@ -425,12 +487,27 @@ function legacyQueries(region: string, tasteCards: string[], timeSlot: string): 
  * 검색 결과 → 후보 목록 (서버 전용, 순수 함수라 테스트에서도 써요)
  * - 들르는 곳이 아닌 장소·제외 규칙(gateReason)에 걸리는 곳은 빼요
  * - 분류(식사·카페·놀거리·술집)별 목표 수까지는 검색어끼리 번갈아 가며 고르게, 남는 자리는 아무 분류로 채워요
+ * - rng를 주면 검색어마다 결과 순서를 '순위 가중 셔플'해요 (앞 순위일수록 앞에 올 확률이 높지만 늘 같은 곳만 뽑히지 않게).
+ *   rng가 없으면 예전처럼 검색 순위 그대로 (테스트·재현용)
+ * - avoid(지난 코스에 들어간 id)는 각 목록 맨 뒤로 미뤄요. 빼지는 않아서 후보가 모자라면 써요
  */
 export function mergeCandidates(
-  results: { q: TasteQuery; places: KakaoPlace[] }[],
-  opts: { taste?: TasteDetail; plan?: QueryPlan; seen: Set<string>; target: number; allowCafeChains?: boolean },
+  rawResults: { q: TasteQuery; places: KakaoPlace[] }[],
+  opts: {
+    taste?: TasteDetail;
+    plan?: QueryPlan;
+    seen: Set<string>;
+    target: number;
+    allowCafeChains?: boolean;
+    rng?: Rng;
+    avoid?: Set<string>;
+  },
 ): { candidates: KakaoPlace[]; excluded: number } {
-  const { taste, plan, seen, target } = opts;
+  const { taste, plan, seen, target, rng, avoid } = opts;
+  const results = rawResults.map((r) => {
+    const shuffled = rng ? weightedShuffle(r.places, (_, i) => rankWeight(i), rng) : r.places;
+    return { q: r.q, places: avoidLast(shuffled, avoid) };
+  });
   let excluded = 0;
   const ok = (p: KakaoPlace) => {
     if (seen.has(p.id) || !Number.isFinite(p.x) || !Number.isFinite(p.y)) return false;

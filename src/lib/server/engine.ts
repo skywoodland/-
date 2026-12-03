@@ -30,6 +30,7 @@ import {
   type GuardContext,
 } from "./guards";
 import { enforceQualityAndHours } from "./verify";
+import { courseSeed, rngFor } from "./rng";
 
 // 예전 위치에서 가져다 쓰는 곳(alternatives·places/nearby)을 위해 그대로 내보내요
 export { toPlace } from "./toPlace";
@@ -73,10 +74,22 @@ const OPEN_GAP = 180;
 
 const hhmm = (min: number) => `${String(Math.floor(min / 60) % 24).padStart(2, "0")}:${String(min % 60).padStart(2, "0")}`;
 
-export async function generateRealCourse(req: GenerateCourseRequest): Promise<{ course: MyCourse; notices: string[] }> {
+export interface GenerateOptions {
+  /** 시드 "userId|날짜|다시 만들기 횟수" (rng.ts courseSeed). 같은 시드 → 같은 검색어·후보 순서. 없으면 무작위 */
+  seed?: string;
+  /** 이 사용자의 지난 코스에 들어간 카카오 id — 후보에서 뒤로 미뤄요 */
+  avoidIds?: Set<string>;
+}
+
+export async function generateRealCourse(
+  req: GenerateCourseRequest,
+  opts: GenerateOptions = {},
+): Promise<{ course: MyCourse; notices: string[] }> {
   const notices: string[] = [];
   const t0 = Date.now();
   const lap = (label: string, since: number) => console.info(`[generate-course] ${label} ${Date.now() - since}ms`);
+  const seed = opts.seed ?? courseSeed({});
+  console.info(`[generate-course] 시드 ${seed}${opts.avoidIds?.size ? ` · 지난 코스 장소 ${opts.avoidIds.size}곳은 뒤로` : ""}`);
   const ts = parseTimeRange(req.timeSlot) ?? parseTimeRange("하루 종일")!;
 
   // 키 확인 (빠진 키를 한 번에 알려 줌)
@@ -110,6 +123,8 @@ export async function generateRealCourse(req: GenerateCourseRequest): Promise<{ 
     radius: searchRadiusMeters(ctx),
     plan: queryPlanOf(blueprint),
     minCandidates: Math.max(4, blueprint.slots.length * 2),
+    seed,
+    avoidIds: opts.avoidIds,
     extraKeywords: hint?.keywords.filter(
       (k) => !mix || (k.bucket === "food" ? mix.meals > 0 : k.bucket === "cafe" ? mix.cafes > 0 : k.bucket === "play" ? mix.walk || mix.hobby : true),
     ),
@@ -131,7 +146,7 @@ export async function generateRealCourse(req: GenerateCourseRequest): Promise<{ 
   if (fixed.length !== req.mustVisit.length) blueprint = buildBlueprint(ts.start, ts.end, req.taste, fixed.length, mix);
   // 서울이면 따릉이, 아니면 공유 자전거로 안내 (지역 이름 또는 실제 주소 기준)
   ctx.seoul = ctx.seoul || /^서울/.test((fixed[0] ?? candidates[0])?.address ?? "");
-  lap(`카카오 검색 (후보 ${candidates.length}곳)`, t0);
+  lap(`카카오 검색 (후보 ${candidates.length}곳, 검색 ${collected.calls}번)`, t0);
   if (unresolvedMustVisit.length) notices.push(`'${unresolvedMustVisit.join("', '")}'은(는) 카카오맵에서 찾지 못해 빠졌어요`);
   for (const f of fixed) {
     const hit = req.taste?.avoidFoods.length ? avoidHit(f, req.taste.avoidFoods) : undefined;
@@ -142,7 +157,7 @@ export async function generateRealCourse(req: GenerateCourseRequest): Promise<{ 
   // 2) AI는 뼈대 칸을 목록의 id로 채워요
   const tAi = Date.now();
   const ai = await askCourse(
-    buildPrompt(req, fixed, candidates, blueprint, hhmm(ts.start), hhmm(ts.end), { ctx, maxHopMeters: maxHop, origin: center }, hint),
+    buildPrompt(req, fixed, candidates, blueprint, hhmm(ts.start), hhmm(ts.end), { ctx, maxHopMeters: maxHop, origin: center }, hint, rngFor(seed, "prompt")),
     t0 + AI_BUDGET_MS,
   );
   lap("AI 전체", tAi);

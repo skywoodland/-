@@ -3,6 +3,7 @@
  */
 import type { SlotType } from "@/lib/itinerary";
 import { isCafeChain, isFoodChain } from "./chains";
+import { pickOne as pickWith, shuffle, type Rng } from "./rng";
 import {
   AGE_GROUPS,
   AVOID_FOODS,
@@ -240,7 +241,6 @@ export interface QueryPlan {
   hobby?: boolean;
 }
 
-const pickOne = <T,>(list: T[]) => list[Math.floor(Math.random() * list.length)];
 const sizeFor = (target: number, n: number) => Math.min(15, Math.max(4, Math.ceil(target / Math.max(1, n)) + 2));
 
 /** 메뉴 이름 자체가 제외 음식·제외 가게 형태에 걸리면 검색하지 않아요 */
@@ -255,7 +255,7 @@ function tierOf(t: TasteDetail): "low" | "mid" | "high" {
 }
 
 /** 식사 검색어: 서로 다른 계열 2가지 이상 + (있으면) 예산·웨이팅·분위기 수식어 한 개 */
-function foodQueries(region: string, t: TasteDetail, plan: QueryPlan): TasteQuery[] {
+function foodQueries(region: string, t: TasteDetail, plan: QueryPlan, rng: Rng): TasteQuery[] {
   const pet = t.pet === "required" ? "애견동반 " : "";
   if (plan.meals === 0) {
     return [{ label: "음식", bucket: "food", keyword: `${region} ${pet}맛집`, size: Math.max(4, plan.targets.food) }];
@@ -274,7 +274,7 @@ function foodQueries(region: string, t: TasteDetail, plan: QueryPlan): TasteQuer
   for (const f of families) {
     const options = (DISHES[f]?.[tier] ?? []).filter((d) => dishAllowed(d, t));
     const fallback = (DISHES[f]?.mid ?? []).filter((d) => dishAllowed(d, t));
-    const dish = pickOne(options.length ? options : fallback.length ? fallback : ["맛집"]);
+    const dish = pickWith(options.length ? options : fallback.length ? fallback : ["맛집"], rng);
     keywords.push(`${region} ${keywords.length === 0 ? pet : ""}${dish}`);
   }
   if (t.avoidFoods.includes("meat")) keywords.push(`${region} 비건 채식`);
@@ -309,10 +309,10 @@ function cafeQueries(region: string, t: TasteDetail, plan: QueryPlan): TasteQuer
   return words.map((w, i) => ({ label: "카페", bucket: "cafe", keyword: `${region} ${i === 0 ? pet : ""}${w}`, size }));
 }
 
-function playQueries(region: string, t: TasteDetail, plan: QueryPlan): TasteQuery[] {
+function playQueries(region: string, t: TasteDetail, plan: QueryPlan, rng: Rng): TasteQuery[] {
   const words: string[] = [];
   // 고른 취미는 모두 (최대 6개, 넘으면 무작위 6개)
-  const hobbies = t.hobbies.length > 6 ? [...t.hobbies].sort(() => Math.random() - 0.5).slice(0, 6) : t.hobbies;
+  const hobbies = t.hobbies.length > 6 ? shuffle(t.hobbies, rng).slice(0, 6) : t.hobbies;
   hobbies.forEach((h) => HOBBY_WORD[h] && words.push(HOBBY_WORD[h]));
   if (!hobbies.length) {
     words.push(t.swipes.play === "A" ? "소품샵" : t.swipes.play === "B" ? "체험 공방" : t.swipes.mood === "A" ? "핫플" : "가볼만한곳");
@@ -336,12 +336,93 @@ function barQueries(region: string, t: TasteDetail, plan: QueryPlan): TasteQuery
   return qs;
 }
 
-/** 상세 취향 + 코스 뼈대로 분류별 검색어 (식사 2계열 이상, 취미 전부, 시간대 검색어 포함) */
-export function tasteQueries(region: string, t: TasteDetail, plan: QueryPlan): TasteQuery[] {
+/**
+ * 검색어 끝 단어의 같은 뜻 표현 (2026-12-03). 시드로 하나를 골라, 같은 취향·지역이어도 사람마다 다른 검색 결과가 나오게 해요.
+ * 첫 번째가 기본 표현이에요 (시드가 없으면 기본 표현 그대로).
+ * 산책·공원·야경 표현은 그 말이 남게 둬요 (취미만 고른 코스에서 산책 검색어를 걸러내는 기준)
+ */
+export const SYNONYMS: Record<string, string[]> = {
+  // 식사
+  파스타: ["파스타", "이탈리안", "와인 비스트로", "트라토리아"],
+  수제버거: ["수제버거", "버거 맛집", "햄버거"],
+  브런치: ["브런치", "브런치 카페", "올데이 브런치"],
+  비스트로: ["비스트로", "프렌치 레스토랑", "다이닝 바"],
+  파인다이닝: ["파인다이닝", "코스요리", "레스토랑"],
+  국밥: ["국밥", "곰탕", "설렁탕"],
+  칼국수: ["칼국수", "수제비", "국수 맛집"],
+  백반: ["백반", "가정식"],
+  솥밥: ["솥밥", "한식 밥집", "정식"],
+  "한식 맛집": ["한식 맛집", "한식당"],
+  한정식: ["한정식", "한식 코스"],
+  한우: ["한우", "소고기"],
+  짜장면: ["짜장면", "중국집", "짬뽕"],
+  중식: ["중식", "중식당", "마라"],
+  중식당: ["중식당", "차이니즈 레스토랑"],
+  라멘: ["라멘", "일본 라멘", "츠케멘"],
+  돈카츠: ["돈카츠", "돈까스", "카츠"],
+  덮밥: ["덮밥", "일식 덮밥", "규동"],
+  우동: ["우동", "소바"],
+  오마카세: ["오마카세", "스시 오마카세"],
+  스시: ["스시", "초밥", "스시야"],
+  쌀국수: ["쌀국수", "베트남음식", "분짜"],
+  태국음식: ["태국음식", "팟타이", "타이 레스토랑"],
+  떡볶이: ["떡볶이", "즉석떡볶이"],
+  // 카페
+  감성카페: ["감성카페", "분위기 좋은 카페", "예쁜 카페"],
+  디저트카페: ["디저트카페", "케이크 맛집", "디저트"],
+  "조용한 카페": ["조용한 카페", "아늑한 카페", "작업하기 좋은 카페"],
+  "핫플 카페": ["핫플 카페", "신상 카페", "인기 카페"],
+  카페: ["카페", "개인 카페", "로스터리 카페"],
+  "24시 카페": ["24시 카페", "심야 카페"],
+  베이커리: ["베이커리", "빵집", "베이커리 카페"],
+  // 놀거리
+  전시: ["전시", "갤러리", "미술관"],
+  소품샵: ["소품샵", "편집샵", "잡화점"],
+  독립서점: ["독립서점", "동네서점", "책방"],
+  "공방 원데이클래스": ["공방 원데이클래스", "원데이클래스", "공방 체험"],
+  방탈출: ["방탈출", "보드게임카페"],
+  "공원 산책": ["공원 산책", "산책로", "산책하기 좋은 공원"],
+  "야경 명소": ["야경 명소", "야경 스팟", "야경 전망"],
+  가볼만한곳: ["가볼만한곳", "명소", "데이트 코스"],
+  // 술집
+  와인바: ["와인바", "내추럴 와인바"],
+  칵테일바: ["칵테일바", "바"],
+  이자카야: ["이자카야", "일본식 주점"],
+};
+
+/** 동의어 열쇠 (긴 표현부터 맞춰 봐요: '조용한 카페'가 '카페'보다 먼저) */
+const SYN_KEYS = Object.keys(SYNONYMS).sort((a, b) => b.length - a.length);
+
+/** 검색어 끝이 동의어 목록에 있으면 시드로 한 표현을 골라 바꿔요. allowed에 걸리는 표현(제외 음식 등)은 고르지 않아요 */
+export function varyKeyword(keyword: string, rng: Rng, allowed: (word: string) => boolean = () => true): string {
+  const key = SYN_KEYS.find((k) => keyword === k || keyword.endsWith(` ${k}`));
+  if (!key) return keyword;
+  const options = SYNONYMS[key].filter((w) => w === key || allowed(w));
+  return keyword.slice(0, keyword.length - key.length) + pickWith(options, rng);
+}
+
+/**
+ * 상세 취향 + 코스 뼈대로 분류별 검색어 (식사 2계열 이상, 취미 전부, 시간대 검색어 포함)
+ * rng를 주면 메뉴·취미 고르기와 검색어 표현(동의어)이 시드를 따라요. 없으면 메뉴는 무작위, 표현은 기본 그대로
+ */
+export function tasteQueries(region: string, t: TasteDetail, plan: QueryPlan, rng?: Rng): TasteQuery[] {
+  const queries = baseTasteQueries(region, t, plan, rng ?? Math.random);
+  if (!rng) return queries;
+  const seen = new Set<string>();
+  return queries
+    .map((q) => ({ ...q, keyword: varyKeyword(q.keyword, rng, (w) => q.bucket !== "food" || dishAllowed(w, t)) }))
+    .filter((q) => {
+      if (seen.has(q.keyword)) return false;
+      seen.add(q.keyword);
+      return true;
+    });
+}
+
+function baseTasteQueries(region: string, t: TasteDetail, plan: QueryPlan, rng: Rng): TasteQuery[] {
   // 코스 구성에서 빼기로 한 분류는 찾지 않아요 (목표 수 0)
   const walkOnly = plan.walk === true && plan.hobby === false;
   const hobbyOnly = plan.hobby === true && plan.walk === false;
-  let play = plan.targets.play > 0 ? playQueries(region, t, plan) : [];
+  let play = plan.targets.play > 0 ? playQueries(region, t, plan, rng) : [];
   if (walkOnly) {
     const size = sizeFor(plan.targets.play, 3);
     play = ["산책 공원", "산책로", plan.end >= 1230 ? "야경 명소" : "공원"].map((w) => ({ label: "놀거리", bucket: "play" as const, keyword: `${region} ${w}`, size }));
@@ -350,7 +431,7 @@ export function tasteQueries(region: string, t: TasteDetail, plan: QueryPlan): T
     if (!play.length) play = [{ label: "놀거리", bucket: "play", keyword: `${region} 가볼만한곳`, size: sizeFor(plan.targets.play, 1) }];
   }
   return [
-    ...(plan.targets.food > 0 ? foodQueries(region, t, plan) : []),
+    ...(plan.targets.food > 0 ? foodQueries(region, t, plan, rng) : []),
     ...(plan.targets.cafe > 0 ? cafeQueries(region, t, plan) : []),
     ...play,
     ...barQueries(region, t, plan),
