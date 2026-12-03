@@ -4,35 +4,64 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useApp } from "@/components/AppProvider";
-import { ChevronDown, Heart, Bookmark, Loader2, MapPin, MessageCircle } from "lucide-react";
+import { ChevronDown, Heart, Bookmark, Loader2, LocateFixed, MapPin, MessageCircle } from "lucide-react";
 import { api } from "@/lib/api";
+import { findMySpot, LOOSE_ACCURACY_M } from "@/lib/geo";
 import type { FeedCourse } from "@/lib/types";
 import { OfficialMark, RouteThumb, VerifiedMark } from "@/components/ui";
 import { CommunityTabs } from "@/components/CommunityTabs";
+import { AreaPicker } from "@/components/AreaPicker";
+import { areaLabel, areaParam, type AreaPick, type AreaSido } from "@/lib/areas";
 import { photoSrc } from "@/lib/placePhoto";
 import { cn, formatCount } from "@/lib/utils";
 
 type Sort = "popular" | "latest";
+const NO_AREA: AreaPick = {};
 interface FeedResponse {
   courses: FeedCourse[];
   nextCursor: number | null;
-  regions: string[];
+  areas: AreaSido[];
 }
 
 export default function CommunityPage() {
   const app = useApp();
   const router = useRouter();
-  const [region, setRegion] = useState("");
+  const [area, setArea] = useState<AreaPick>({});
+  const [pickerOpen, setPickerOpen] = useState(false);
   const [sort, setSort] = useState<Sort>("popular");
   const [verifiedOnly, setVerifiedOnly] = useState(false);
   const [list, setList] = useState<FeedCourse[] | null>(null);
-  const [regions, setRegions] = useState<string[]>([]);
+  const [areas, setAreas] = useState<AreaSido[]>([]);
   const [next, setNext] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loadingMore, setLoadingMore] = useState(false);
+  /** [📍 내 위치]: 고르면 지역 대신 이 좌표(100m 단위) 5km 안의 코스만 */
+  const [near, setNear] = useState<{ x: number; y: number; name: string } | null>(null);
+  const [locating, setLocating] = useState(false);
 
   const query = (cursor = 0) =>
-    `/api/community?sort=${sort}&region=${encodeURIComponent(region)}${verifiedOnly ? "&verified=1" : ""}&cursor=${cursor}`;
+    `/api/community?sort=${sort}${near ? `&near=${near.x},${near.y}` : `&area=${encodeURIComponent(areaParam(area))}`}${verifiedOnly ? "&verified=1" : ""}&cursor=${cursor}`;
+
+  const toggleNear = () => {
+    if (near) {
+      setNear(null);
+      return;
+    }
+    if (locating) return;
+    app.requireLogin(async () => {
+      setLocating(true);
+      try {
+        const spot = await findMySpot();
+        setArea({});
+        setNear({ x: spot.x, y: spot.y, name: spot.name });
+        if (spot.accuracy > LOOSE_ACCURACY_M) app.toast("위치가 정확하지 않을 수 있어요");
+      } catch (e) {
+        app.toast(e instanceof Error ? e.message.replace(" [직접 입력]으로 골라 주세요", "") : "지금 위치를 찾지 못했어요");
+      } finally {
+        setLocating(false);
+      }
+    });
+  };
 
   useEffect(() => {
     let alive = true;
@@ -43,14 +72,14 @@ export default function CommunityPage() {
         if (!alive) return;
         setList(d.courses);
         setNext(d.nextCursor);
-        setRegions((r) => (r.length ? r : d.regions));
+        if (d.areas) setAreas(d.areas);
       })
       .catch((e) => alive && setError(e.message));
     return () => {
       alive = false;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [region, sort, verifiedOnly]);
+  }, [area, near, sort, verifiedOnly]);
 
   const loadMore = async () => {
     if (next === null) return;
@@ -73,23 +102,32 @@ export default function CommunityPage() {
           <h1 className="flex items-baseline gap-1 text-[24px] font-extrabold tracking-[-0.04em] text-foreground">
             맘대로<span className="h-1.5 w-1.5 rounded-full bg-primary" aria-hidden />
           </h1>
-          <label className="relative flex items-center gap-1 rounded-full border border-line bg-surface py-1.5 pr-3 pl-3 text-sm font-semibold">
+          <div className="flex items-center gap-1.5">
+          <button
+            onClick={() => setPickerOpen(true)}
+            aria-label="지역 고르기"
+            className={cn(
+              "flex items-center gap-1 rounded-full border py-1.5 pr-2.5 pl-3 text-sm font-semibold transition",
+              !near && area.sido ? "border-primary bg-primary-soft text-primary" : "border-line bg-surface text-foreground",
+            )}
+          >
             <MapPin size={15} className="text-primary" />
-            <select
-              aria-label="지역 선택"
-              value={region}
-              onChange={(e) => setRegion(e.target.value)}
-              className="max-w-32 appearance-none truncate bg-transparent pr-4 outline-none"
-            >
-              <option value="">전체 지역</option>
-              {regions.map((r) => (
-                <option key={r} value={r}>
-                  {r}
-                </option>
-              ))}
-            </select>
-            <ChevronDown size={15} className="pointer-events-none absolute right-2.5 text-gray-500" />
-          </label>
+            <span className="max-w-28 truncate">{near ? "전체 지역" : areaLabel(area)}</span>
+            <ChevronDown size={15} className="text-stone" />
+          </button>
+          <button
+            onClick={toggleNear}
+            aria-pressed={!!near}
+            aria-label={near ? `내 위치(${near.name}) 근처 코스 보기 끄기` : "내 위치 근처 코스 보기"}
+            className={cn(
+              "flex items-center gap-1 rounded-full border py-1.5 pr-3 pl-2.5 text-sm font-semibold transition",
+              near ? "border-primary bg-primary-soft text-primary" : "border-line bg-surface text-foreground",
+            )}
+          >
+            {locating ? <Loader2 size={15} className="animate-spin text-primary" /> : <LocateFixed size={15} className="text-primary" />}
+            <span className="max-w-20 truncate">{near ? near.name : "내 위치"}</span>
+          </button>
+          </div>
         </div>
         <div className="mt-2.5">
           <CommunityTabs active="course" />
@@ -126,6 +164,17 @@ export default function CommunityPage() {
           </button>
         </div>
       </header>
+      {/* 머리(backdrop-blur) 안에 두면 fixed 창이 머리 안에 갇혀서 밖에 둬요 */}
+      <AreaPicker
+        open={pickerOpen}
+        onClose={() => setPickerOpen(false)}
+        areas={areas}
+        value={near ? NO_AREA : area}
+        onPick={(p) => {
+          setNear(null);
+          setArea(p);
+        }}
+      />
 
       {error && <p className="mx-5 mt-3 rounded-2xl bg-primary-soft px-3 py-2.5 text-sm text-primary-strong">{error}</p>}
       {!list && !error && (
@@ -143,7 +192,13 @@ export default function CommunityPage() {
           ))}
           {list.length === 0 && (
             <li className="py-20 text-center text-sm leading-relaxed text-gray-400">
-              {region || verifiedOnly ? (
+              {near ? (
+                <>
+                  {near.name} 근처 5km 안의 코스가 아직 없어요.
+                  <br />
+                  지역을 직접 골라 보세요.
+                </>
+              ) : area.sido || verifiedOnly ? (
                 <>
                   조건에 맞는 코스가 아직 없어요.
                   <br />
