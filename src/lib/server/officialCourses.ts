@@ -240,8 +240,12 @@ async function sync(key: string): Promise<boolean> {
 
 async function saveOne(key: string, d: OfficialCourseDef, userId: string, order: number, exists: boolean) {
   const built = await buildCourse(key, d);
-  if (!built) return false;
   const id = officialCourseId(d.slug);
+  if (!built) {
+    // 정의를 고쳤는데 새로 만들 수 없으면, 예전(틀린 장소가 들어 있을 수 있는) 코스를 내려요. 다음 확인 때 다시 시도해요
+    if (exists) await db().course.update({ where: { id }, data: { isPublic: false }, select: { id: true } });
+    return false;
+  }
   const data = {
     title: d.title,
     region: d.region,
