@@ -117,6 +117,11 @@ describe("운영 코스 만들기", () => {
     const t = stopStartTimes(c.startMin, two);
     expect(t[0]).toBe(720);
     expect(mealStartOk(t[3]) && t[3] >= 17 * 60).toBe(true);
+    // 첫 식사가 15시 반쯤이면 점심으로 당기지 않고 저녁으로 (시작 시각은 그대로)
+    const mid = [mk("ACTIVITY", 30), mk("ACTIVITY", 30), mk("MEAL", 60)];
+    const e = alignOfficialMeals(mid, 14 * 60 + 45);
+    expect(e.startMin).toBe(14 * 60 + 45);
+    expect(stopStartTimes(e.startMin, mid)[2]).toBeGreaterThanOrEqual(17 * 60);
   });
 
   it("못 찾은 장소는 빼고, 3곳 미만이면 올리지 않는다", async () => {

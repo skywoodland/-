@@ -32,7 +32,7 @@ export const officialCourseId = (slug: string) => `${OFFICIAL_PREFIX}${slug}`;
 const norm = (s: string) => s.replace(/\s+/g, "").toLowerCase();
 
 /** 코스를 만드는 규칙이 바뀌면 올려요 (정의가 그대로여도 모든 운영 코스를 다시 만들어요) */
-const BUILD_RULES = "meal-window-2026-12-03";
+const BUILD_RULES = "meal-window-2026-12-03b";
 
 function defHash(d: OfficialCourseDef) {
   return createHash("sha1").update(JSON.stringify({ r: BUILD_RULES, d })).digest("hex").slice(0, 12);
@@ -61,11 +61,13 @@ export function alignOfficialMeals(stops: EditorStop[], start: number): { startM
   for (let i = 0; i < stops.length; i++) {
     if (!isMeal(i)) continue;
     const t0 = stopStartTimes(startMin, stops)[i];
-    // 아직 안 쓴 시간대 중 가장 가까운 곳 (점심 다음 식사는 저녁)
+    // 아직 안 쓴 시간대 중 가장 가까운 곳 (점심 다음 식사는 저녁).
+    // 점심과 저녁 사이 어중간한 시각은 30분 넘게 늦으면 저녁으로 (시작을 당기기보다 뒤를 늘려요)
     const w = windows
       .map((win, k) => ({ win, k }))
       .filter(({ k }) => !used.has(k) && (prevMeal < 0 || k > Math.max(-1, ...used)))
-      .sort((a, b) => off(t0, a.win) - off(t0, b.win))[0];
+      .map((x) => ({ ...x, cost: x.k === 0 && t0 > LUNCH_START[1] + 30 ? Infinity : off(t0, x.win) }))
+      .sort((a, b) => a.cost - b.cost)[0];
     if (!w) {
       misses++;
       prevMeal = i;
