@@ -1,6 +1,7 @@
 /**
  * 코스 뼈대(Blueprint): 시작~종료 시각으로 '현실적인' 식사·카페·놀거리·술집 칸을 먼저 정해요. 서버 전용, 순수 함수.
- * - 식사: 실제 식사 시간대(아침 07:00~10:00 · 점심 11:30~14:30 · 저녁 17:30~21:00)와 75분 이상 겹칠 때만 1끼 (하루 종일도 최대 3끼)
+ * - 식사: 점심 11:30~14:00 · 저녁 17:00~19:00 사이에 '시작'할 수 있을 때만 1끼 (기본은 점심·저녁뿐, 2026-12-03)
+ *   사용자가 식사 횟수를 직접 정하면(mix) 이 시간이 아니어도 그 수만큼 넣어요 (하루 종일도 최대 3끼)
  * - 카페: 기본 1곳, 8시간 이상일 때만 최대 2곳, 연달아 두지 않음
  * - 총 장소 수 상한 (최대 7곳). 남는 자리는 놀거리, 긴 일정은 오래 머무는 메인 활동으로
  * AI는 이 칸을 채우고, 서버 가드레일(engine.ts)은 AI가 어겨도 이 상한을 강제해요.
@@ -42,16 +43,17 @@ export interface Blueprint {
 
 /* ------------------------------ 시간 규칙 ------------------------------ */
 
+/** 식사를 '시작'하는 시각 (2026-12-03 확정): 점심 11:30~14:00 · 저녁 17:00~19:00. 머무는 시간은 따로 (유연하게) */
+export const LUNCH_START: [number, number] = [11 * 60 + 30, 14 * 60];
+export const DINNER_START: [number, number] = [17 * 60, 19 * 60];
+/** 식사 시간대 (시작 범위 + 45분). 아침은 사용자가 식사 횟수를 직접 정했을 때만 써요 */
 export const MEAL_WINDOWS: Record<"breakfast" | "lunch" | "dinner", [number, number]> = {
   breakfast: [7 * 60, 10 * 60],
-  lunch: [11 * 60 + 30, 14 * 60 + 30],
-  dinner: [17 * 60 + 30, 21 * 60],
+  lunch: [LUNCH_START[0], LUNCH_START[1] + 45],
+  dinner: [DINNER_START[0], DINNER_START[1] + 45],
 };
-/** 식사를 '시작'해도 자연스러운 시각 (07:00~14:00, 17:00~20:30). 점심 15:30, 저녁 16:00 같은 배치는 막아요 */
-export const MEAL_START_OK: [number, number][] = [
-  [7 * 60, 14 * 60],
-  [17 * 60, 20 * 60 + 30],
-];
+/** 식사를 '시작'해도 되는 시각. 이 밖의 식사는 사용자가 식사 횟수를 직접 정했을 때만 */
+export const MEAL_START_OK: [number, number][] = [LUNCH_START, DINNER_START];
 export const mealStartOk = (t: number) => MEAL_START_OK.some(([a, b]) => t >= a && t <= b);
 
 /** 카테고리별 머무는 시간 범위(분) */
@@ -122,18 +124,10 @@ export function mealsFor(start: number, end: number, cap = 3): { meal: MealKind;
   const fits = (w: [number, number]) => overlap(start, end, w) >= 75;
   const place = (pref: number, w: [number, number], dur: number) =>
     Math.max(w[0], Math.min(Math.max(start, pref), w[1] - 45, end - dur));
-  const breakfast = fits(W.breakfast) && start <= 8 * 60 + 30;
-  const lunch = fits(W.lunch);
-  if (breakfast) out.push({ meal: "breakfast", at: place(7 * 60 + 30, W.breakfast, 50) });
-  if (lunch) {
-    // 9시~10시 반 사이에 시작해서 아침을 건너뛰면 늦은 아침 겸 점심(브런치)
-    const brunch = !breakfast && start > 8 * 60 + 30 && start <= 10 * 60 + 30;
-    // 10시 이후 시작이면 바로 브런치, 더 이르면 한 곳 들른 뒤 10시 반쯤
-    const brunchAt = start >= 10 * 60 ? start : Math.max(start + 90, 10 * 60 + 30);
-    out.push({ meal: brunch ? "brunch" : "lunch", at: brunch ? brunchAt : place(12 * 60, W.lunch, 70) });
-  }
+  // 기본은 점심·저녁만 (아침은 사용자가 식사 횟수를 직접 정했을 때만, pickMeals). 시작 시각은 LUNCH_START·DINNER_START 안
+  if (fits(W.lunch)) out.push({ meal: "lunch", at: place(12 * 60, W.lunch, 70) });
   if (fits(W.dinner)) out.push({ meal: "dinner", at: place(18 * 60, W.dinner, 80) });
-  // 상한을 넘으면 아침부터 빼요
+  // 상한을 넘으면 앞에서부터 빼요
   while (out.length > cap) out.shift();
   return out;
 }

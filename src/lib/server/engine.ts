@@ -325,7 +325,11 @@ export function applyGuards(
   g: GuardContext,
 ) {
   let fixes = 0;
-  const fitOpts = blueprint.mix && !blueprint.mix.walk && !blueprint.mix.hobby ? { maxGap: OPEN_GAP } : {};
+  const fitOpts = {
+    ...(blueprint.mix && !blueprint.mix.walk && !blueprint.mix.hobby ? { maxGap: OPEN_GAP } : {}),
+    // 식사 횟수를 직접 정했으면 뼈대의 식사 시각을 목표로 (점심·저녁 시간대 밖이어도)
+    ...(blueprint.mix ? { mealAt: blueprint.slots.filter((s) => s.type === "MEAL").map((s) => s.at) } : {}),
+  };
   // 개수·순서·계열·거리 먼저 (시각과 상관없는 규칙)
   fixes += enforceCategoryQuotas(stops, blueprint.caps, start, g);
   // 사용자가 정한 식사·카페 횟수보다 적으면 채워요

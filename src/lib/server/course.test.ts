@@ -162,27 +162,48 @@ describe("케이스 A: 06:00 ~ 23:00 (17시간)", () => {
 });
 
 describe("케이스 A 보강: AI가 뼈대를 잘 따른 경우", () => {
-  it("아침·점심·저녁 3끼가 그대로 남고, 식사는 식사 시간대에, 빈 새벽은 시작을 늦춰요", () => {
+  it("하루 종일이어도 기본은 점심·저녁 2끼만, 점심 11:30~14:00 · 저녁 17:00~19:00에 시작해요", () => {
     const p = makePool();
     const all = [...p.meals, ...p.cafes, ...p.acts, ...p.bars];
     const g = guardCtx(all);
     const bp = buildBlueprint(6 * 60, 23 * 60, emptyTaste());
+    expect(bp.slots.filter((s) => s.type === "MEAL").map((s) => s.meal)).toEqual(["lunch", "dinner"]);
     const queue: Record<string, KakaoPlace[]> = {
-      MEAL: [p.meals[1], p.meals[0], p.meals[2]], // 일식 → 한식 → 양식 (계열 겹침 없음)
+      MEAL: [p.meals[1], p.meals[0]], // 일식 → 한식 (계열 겹침 없음)
       CAFE: [...p.cafes],
-      ACTIVITY: [p.acts[2], p.acts[1], p.acts[0], p.acts[6]],
+      ACTIVITY: [p.acts[2], p.acts[1], p.acts[0], p.acts[6], p.acts[3]],
       BAR: [...p.bars],
     };
     const stops = bp.slots.map((s) => ({ ...newStop(g, queue[s.type].shift()!), duration: 90 }));
     const r = applyGuards(stops, bp, 6 * 60, 23 * 60, g);
     const times = stopStartTimes(r.startMin, stops);
     const meals = stops.map((s, i) => [slotTypeOf(placeOf(s)), times[i]] as const).filter(([t]) => t === "MEAL");
-    expect(meals).toHaveLength(3);
-    expect(meals[1][1]).toBeGreaterThanOrEqual(11 * 60); // 점심
-    expect(meals[2][1]).toBeGreaterThanOrEqual(17 * 60); // 저녁
-    expect(r.startMin).toBeGreaterThan(6 * 60);
-    expect(r.notices.some((n) => n.includes("비워 두고"))).toBe(true);
+    expect(meals).toHaveLength(2);
+    expect(meals[0][1]).toBeGreaterThanOrEqual(11 * 60 + 30); // 점심
+    expect(meals[0][1]).toBeLessThanOrEqual(14 * 60);
+    expect(meals[1][1]).toBeGreaterThanOrEqual(17 * 60); // 저녁
+    expect(meals[1][1]).toBeLessThanOrEqual(19 * 60);
     expectSane(stops, r.startMin, 23 * 60, { meal: 3, cafe: 2, total: 7 });
+  });
+
+  it("짧은 일정도 점심·저녁 시간이 아니면 식사를 넣지 않아요 (아침·오후 3시·밤 8시 시작)", () => {
+    for (const [s, e] of [[7 * 60, 10 * 60 + 30], [14 * 60 + 30, 16 * 60 + 30], [19 * 60 + 30, 23 * 60]]) {
+      expect(buildBlueprint(s, e, emptyTaste()).slots.filter((x) => x.type === "MEAL"), `${s}~${e}`).toHaveLength(0);
+    }
+    for (const [s, e] of [[10 * 60, 13 * 60], [13 * 60, 15 * 60 + 30], [15 * 60, 19 * 60], [17 * 60 + 30, 21 * 60]]) {
+      const meals = buildBlueprint(s, e, emptyTaste()).slots.filter((x) => x.type === "MEAL");
+      expect(meals.length, `${s}~${e}`).toBeGreaterThan(0);
+      for (const m of meals) expect(mealStartOk(m.at), `${s}~${e} ${m.at}`).toBe(true);
+    }
+  });
+
+  it("식사 횟수를 직접 정하면 점심·저녁 시간이 아니어도 그만큼 넣어요", () => {
+    const bp = buildBlueprint(7 * 60, 22 * 60, emptyTaste(), 0, { meals: 3, cafes: 2, walk: true, hobby: true });
+    const meals = bp.slots.filter((s) => s.type === "MEAL");
+    expect(meals).toHaveLength(3);
+    expect(meals.some((m) => !mealStartOk(m.at))).toBe(true); // 아침
+    const short = buildBlueprint(15 * 60, 17 * 60, emptyTaste(), 0, { meals: 1, cafes: 0, walk: true, hobby: true });
+    expect(short.slots.filter((s) => s.type === "MEAL")).toHaveLength(1);
   });
 
   it("09~18시: 카페 두 곳이 오전에 몰리지 않아요", () => {

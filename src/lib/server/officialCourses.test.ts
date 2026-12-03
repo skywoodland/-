@@ -3,24 +3,35 @@ import { OFFICIAL_COURSES } from "@/lib/officialCourses";
 import { REGION_COORDS } from "@/lib/regions";
 import { parseTimeRange } from "@/lib/timeRange";
 import { AUDIENCES } from "@/lib/types";
-import { courseLegs } from "@/lib/itinerary";
+import { courseLegs, slotTypeOf } from "@/lib/itinerary";
+import type { EditorStop } from "@/lib/types";
+import { stopStartTimes } from "@/lib/utils";
+import { mealStartOk } from "./blueprint";
 
 // 카카오 검색: 검색어 이름 그대로인 장소를 중심 근처에 하나 돌려줘요 ('없는곳'은 결과 없음)
+// 분류는 실제 카카오 분류처럼: 식당 이름이면 음식점, 카페면 카페, 나머지는 관광명소
+const FOOD = /하카타|옥동식|툭툭|먼지막|돼지불백|진주집|정인면옥|감자탕|족발|우래옥|육회|토속촌|수제비|덤플링|몽탄|순대타운/;
+const CAFE = /리브레|대림창고|어니언|커피한약방|대오서점/;
 vi.mock("./kakao", () => ({
   isNotDestination: () => false,
   keyword: vi.fn(async (_key: string, q: string, o: { x: number; y: number }) => {
     if (q.includes("없는곳")) return [];
     let h = 0;
     for (const ch of q) h = (h * 31 + ch.charCodeAt(0)) % 100000;
+    const kind = FOOD.test(q)
+      ? { categoryName: "음식점 > 한식", groupCode: "FD6", bucket: "food", slot: "MEAL" }
+      : CAFE.test(q)
+        ? { categoryName: "음식점 > 카페", groupCode: "CE7", bucket: "cafe", slot: "CAFE" }
+        : { categoryName: "여행 > 관광,명소", groupCode: "AT4", bucket: "play", slot: "ACTIVITY" };
     return [
-      { id: String(h), name: `${q} 본점`, categoryName: "음식점 > 한식", groupCode: "FD6", address: "서울 마포구 어딘가 1", phone: "", x: o.x + (h % 10) / 1000, y: o.y, url: "", bucket: "food", slot: "MEAL" },
+      { id: String(h), name: `${q} 본점`, ...kind, address: "서울 마포구 어딘가 1", phone: "", x: o.x + (h % 10) / 1000, y: o.y, url: "", },
     ];
   }),
 }));
 vi.mock("./placePhoto", () => ({ placePhotos: vi.fn(async (ids: string[]) => Object.fromEntries(ids.map((id, i) => [id, i === 0 ? null : `https://t1.kakaocdn.net/${id}.jpg`]))) }));
 vi.mock("./db", () => ({ db: () => ({}), writePublishMeta: async () => true }));
 
-const { buildCourse, pickMatch } = await import("./officialCourses");
+const { alignOfficialMeals, buildCourse, pickMatch } = await import("./officialCourses");
 
 const kp = (name: string, groupCode = "AT4", categoryName = "여행 > 관광,명소") =>
   ({ id: name, name, categoryName, groupCode, address: "", phone: "", x: 127, y: 37.5, url: "", bucket: "play", slot: "ACTIVITY" }) as never;
@@ -71,6 +82,41 @@ describe("운영 코스 만들기", () => {
     expect(built.timeSlot.startsWith("11:30~")).toBe(true);
     // 첫 장소는 사진이 없어서 두 번째 장소 사진이 커버
     expect(built.cover).toContain("kakaocdn");
+  });
+
+  it("모든 운영 코스: 점심은 11:30~14:00, 저녁은 17:00~19:00에 시작하고 식사 3번·카페 2번을 넘지 않는다", async () => {
+    for (const d of OFFICIAL_COURSES) {
+      const built = await buildCourse("k", d);
+      // 가짜 검색이 이름 조건(match)을 못 맞춰 장소가 모자란 코스는 건너뛰어요
+      if (!built) continue;
+      const times = stopStartTimes(built.startMin, built.stops);
+      const slots = built.stops.map((s) => slotTypeOf(s.options[s.selected]));
+      expect(slots.filter((x) => x === "MEAL").length, d.slug).toBeLessThanOrEqual(3);
+      expect(slots.filter((x) => x === "CAFE").length, d.slug).toBeLessThanOrEqual(2);
+      slots.forEach((x, i) => {
+        if (x === "MEAL") expect(mealStartOk(times[i]), `${d.slug} ${built.stops[i].options[0].name} ${times[i]}`).toBe(true);
+      });
+    }
+  });
+
+  it("식사 시각 맞추기: 이르면 앞 장소를 더 머물게·쉬는 시간, 늦으면 줄이거나 시작을 당긴다", () => {
+    const mk = (slotType: "MEAL" | "ACTIVITY", duration: number) =>
+      ({ key: String(Math.random()), options: [{ slotType, name: "x" }], selected: 0, duration }) as never as EditorStop;
+    // 10:00 시작 활동 60분 + 이동 → 점심 11:10쯤 → 11:30 이후로
+    const early = [mk("ACTIVITY", 60), mk("MEAL", 60)];
+    const a = alignOfficialMeals(early, 600);
+    expect(mealStartOk(stopStartTimes(a.startMin, early)[1])).toBe(true);
+    expect(a.misses).toBe(0);
+    // 11:00 시작 활동 150분 + 활동 50분 → 점심이 14시 넘음 → 앞을 줄여요
+    const late = [mk("ACTIVITY", 150), mk("ACTIVITY", 50), mk("MEAL", 80)];
+    const b = alignOfficialMeals(late, 660);
+    expect(mealStartOk(stopStartTimes(b.startMin, late)[2])).toBe(true);
+    // 점심 12:00 → 저녁이 15시 → 17시 이후로 (앞 활동을 늘리고 남으면 쉬는 시간)
+    const two = [mk("MEAL", 60), mk("ACTIVITY", 60), mk("ACTIVITY", 60), mk("MEAL", 60)];
+    const c = alignOfficialMeals(two, 720);
+    const t = stopStartTimes(c.startMin, two);
+    expect(t[0]).toBe(720);
+    expect(mealStartOk(t[3]) && t[3] >= 17 * 60).toBe(true);
   });
 
   it("못 찾은 장소는 빼고, 3곳 미만이면 올리지 않는다", async () => {

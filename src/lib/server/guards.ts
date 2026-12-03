@@ -15,7 +15,7 @@ import type { AiSummary } from "./ai";
 import type { KakaoPlace } from "./kakao";
 import { toPlace } from "./toPlace";
 import { activityKind, foodFamily, isLateCafe, isMuseum, type ActivityKind } from "./tasteRules";
-import { mealStartOk, mealsFor, stayRange, type Blueprint, type Caps } from "./blueprint";
+import { DINNER_START, LUNCH_START, mealStartOk, mealsFor, stayRange, type Blueprint, type Caps } from "./blueprint";
 
 export interface GuardContext {
   /** 아직 코스에 안 들어간 후보 (제외 규칙 통과) */
@@ -333,25 +333,28 @@ export function enforceHopLimit(stops: EditorStop[], g: GuardContext) {
 const ceil10 = (n: number) => Math.ceil(n / 10) * 10;
 
 /**
- * 식사 시작 시각이 식사 시간대(07:00~14:00, 17:00~20:30)를 벗어나면:
- * 조금 이르면 앞에 여유 시간 → 늦은 점심이면 앞 장소와 순서 바꾸기 → 안 되면 다른 종류로 바꾸기
+ * 식사 시작 시각이 식사 시간대(점심 11:30~14:00, 저녁 17:00~19:00)를 벗어나면:
+ * 조금 이르면 앞에 여유 시간 → 늦은 점심·저녁이면 앞 장소와 순서 바꾸기 → 안 되면 다른 종류로 바꾸기
+ * (필수 장소·사용자가 식사 횟수를 직접 정한 코스는 다른 종류로 바꾸지 않아요)
  */
 export function enforceMealWindows(stops: EditorStop[], startMin: number, g: GuardContext) {
   let fixes = 0;
-  for (let guard = 0; guard < 8; guard++) {
+  const keep = new Set<EditorStop>();
+  for (let guard = 0; guard < 10; guard++) {
     const times = stopStartTimes(startMin, stops);
-    const i = stops.findIndex((s, k) => slotAt(stops, k) === "MEAL" && !mealStartOk(times[k]));
+    const i = stops.findIndex((s, k) => slotAt(stops, k) === "MEAL" && !mealStartOk(times[k]) && !keep.has(s));
     if (i < 0) break;
     const t = times[i];
-    const nextOk = t < 7 * 60 ? 7 * 60 : t > 14 * 60 && t < 17 * 60 ? 17 * 60 : undefined;
+    const nextOk = t < LUNCH_START[0] ? LUNCH_START[0] : t > LUNCH_START[1] && t < DINNER_START[0] ? DINNER_START[0] : undefined;
     // 1) 조금 이르면 기다렸다가 (최대 60분)
     if (nextOk && nextOk - t <= 60 && i > 0) {
       stops[i].gapBefore = (stops[i].gapBefore ?? 0) + ceil10(nextOk - t);
       fixes++;
       continue;
     }
-    // 2) 늦은 점심(14시 이후)이면 앞 장소와 순서를 바꿔 당겨요
-    if (t > 14 * 60 && i > 0 && !stops[i - 1].fixed && slotAt(stops, i - 1) !== "MEAL" && slotAt(stops, i - 2) !== "MEAL") {
+    // 2) 늦은 점심(14시 이후)·늦은 저녁(19시 이후)이면 앞 장소와 순서를 바꿔 당겨요
+    const late = (t > LUNCH_START[1] && t < DINNER_START[0]) || t > DINNER_START[1];
+    if (late && i > 0 && !stops[i - 1].fixed && slotAt(stops, i - 1) !== "MEAL" && slotAt(stops, i - 2) !== "MEAL") {
       const before = stops.slice();
       [stops[i - 1], stops[i]] = [stops[i], stops[i - 1]];
       const t2 = stopStartTimes(startMin, stops)[i - 1];
@@ -361,7 +364,11 @@ export function enforceMealWindows(stops: EditorStop[], startMin: number, g: Gua
       }
       stops.splice(0, stops.length, ...before);
     }
-    if (stops[i].fixed || g.keepMeals) break; // 필수 장소·직접 정한 식사 횟수는 시각만 안내
+    // 필수 장소·직접 정한 식사 횟수는 그 시각 그대로 두고 다음 식사를 봐요
+    if (stops[i].fixed || g.keepMeals) {
+      keep.add(stops[i]);
+      continue;
+    }
     // 3) 다른 종류로 (식사 시간이 아닌데 억지로 넣은 식사)
     const around = [slotAt(stops, i - 1), slotAt(stops, i + 1)];
     const want = (["ACTIVITY", "CAFE"] as SlotType[]).filter((x) => x === "ACTIVITY" || !around.includes(x));
@@ -419,8 +426,9 @@ const MAX_GAP_BEFORE_MEAL = 60;
 const FIT_GAP = new WeakMap<EditorStop, number>();
 
 /** 식사 칸마다 '이 시각쯤 시작하면 좋은' 목표 시각 (뼈대와 같은 식사 시간대 기준, 순서를 지키며 가장 가까운 것) */
-function mealTargets(stops: EditorStop[], naive: number[], startMin: number, endMin: number): Map<number, number> {
-  const targets = mealsFor(startMin, endMin, 3).map((m) => m.at);
+function mealTargets(stops: EditorStop[], naive: number[], startMin: number, endMin: number, mealAt?: number[]): Map<number, number> {
+  // 기본 점심·저녁 목표 + 사용자가 직접 정한 식사 시각(점심·저녁 시간대 밖일 수 있어요). AI가 놓은 순서에 가장 가까운 것을 써요
+  const targets = [...new Set([...mealsFor(startMin, endMin, 3).map((m) => m.at), ...(mealAt ?? [])])].sort((a, b) => a - b);
   const out = new Map<number, number>();
   let from = 0;
   stops.forEach((_, i) => {
@@ -447,7 +455,8 @@ export function fitSchedule(
   stops: EditorStop[],
   startMin: number,
   endMin: number,
-  opts: { maxGap?: number } = {},
+  /** mealAt: 사용자가 식사 횟수를 직접 정했을 때 뼈대의 식사 시각 (점심·저녁 시간대 밖일 수 있어요) */
+  opts: { maxGap?: number; mealAt?: number[] } = {},
 ): { startMin: number; endMin: number; notices: string[] } {
   const notices: string[] = [];
   // 놀거리를 끈 코스는 남는 시간을 장소 사이 여유 시간으로 넉넉히 (최대 3시간)
@@ -501,7 +510,7 @@ export function fitSchedule(
       s.duration = Math.min(b, Math.max(a, Math.round(s.duration / 10) * 10));
     });
     naive = stopStartTimes(startMin, stops);
-    const anchors = mealTargets(stops, naive, origStart, endMin);
+    const anchors = mealTargets(stops, naive, origStart, endMin, opts.mealAt);
     const anchorIdx = [...anchors.keys()].sort((a, b) => a - b);
 
     /** lo~hi-1 칸의 체류 시간을 slack(+면 늘리기, -면 줄이기)만큼 범위 안에서 조정하고 남은 slack을 돌려줘요 */
@@ -560,7 +569,7 @@ export function fitSchedule(
         // 모자라면 식사가 늦어져요. 식사 시간대를 벗어날 만큼이면 가벼운 장소를 빼고 다시
         if (slack <= -10) {
           const late = stopStartTimes(startMin, stops)[hi];
-          if (!mealStartOk(late) && dropOne(lo, hi)) continue outer;
+          if (!mealStartOk(late) && mealStartOk(T) && dropOne(lo, hi)) continue outer;
         }
       }
       lo = hi + 1;

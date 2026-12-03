@@ -8,7 +8,8 @@
  */
 import { createHash } from "node:crypto";
 import { OFFICIAL_COURSES, OFFICIAL_SOURCE, type OfficialCourseDef, type OfficialStopDef } from "@/lib/officialCourses";
-import { planLeg, type MoveContext } from "@/lib/itinerary";
+import { planLeg, slotTypeOf, type MoveContext } from "@/lib/itinerary";
+import { DINNER_START, LUNCH_START } from "./blueprint";
 import { REGION_COORDS } from "@/lib/regions";
 import type { EditorStop, Place } from "@/lib/types";
 import { stopStartTimes } from "@/lib/utils";
@@ -30,8 +31,88 @@ export const officialCourseId = (slug: string) => `${OFFICIAL_PREFIX}${slug}`;
 
 const norm = (s: string) => s.replace(/\s+/g, "").toLowerCase();
 
+/** 코스를 만드는 규칙이 바뀌면 올려요 (정의가 그대로여도 모든 운영 코스를 다시 만들어요) */
+const BUILD_RULES = "meal-window-2026-12-03";
+
 function defHash(d: OfficialCourseDef) {
-  return createHash("sha1").update(JSON.stringify(d)).digest("hex").slice(0, 12);
+  return createHash("sha1").update(JSON.stringify({ r: BUILD_RULES, d })).digest("hex").slice(0, 12);
+}
+
+/** 에디터 코스 한 개에 넣을 수 있는 최대 수 */
+export const OFFICIAL_MAX = { MEAL: 3, CAFE: 2 } as const;
+
+const step5 = (n: number) => Math.ceil(n / 5) * 5;
+
+/**
+ * 에디터 코스의 식사 시작 시각을 점심 11:30~14:00 · 저녁 17:00~19:00 안으로 맞춰요 (stops를 고쳐요).
+ * - 이르면: 앞 식사 뒤의 장소들을 조금 더 머물게(장소당 최대 +30분) → 남으면 그 식사 앞 쉬는 시간 (첫 장소가 식사면 시작을 늦춰요)
+ * - 늦으면: 쉬는 시간 → 앞 장소 머무는 시간(최소 30분·원래의 70%까지) → 앞에 식사가 없으면 시작을 당겨요
+ * 식사 자체의 머무는 시간은 그대로예요. 맞추지 못한 식사 수(misses)를 함께 돌려줘요
+ */
+export function alignOfficialMeals(stops: EditorStop[], start: number): { startMin: number; misses: number } {
+  let startMin = start;
+  let misses = 0;
+  let prevMeal = -1;
+  const used = new Set<number>();
+  const windows = [LUNCH_START, DINNER_START];
+  const orig = stops.map((s) => s.duration);
+  const isMeal = (i: number) => slotTypeOf(stops[i].options[stops[i].selected]) === "MEAL";
+  const off = (t: number, [a, b]: [number, number]) => (t < a ? a - t : t > b ? t - b : 0);
+  for (let i = 0; i < stops.length; i++) {
+    if (!isMeal(i)) continue;
+    const t0 = stopStartTimes(startMin, stops)[i];
+    // 아직 안 쓴 시간대 중 가장 가까운 곳 (점심 다음 식사는 저녁)
+    const w = windows
+      .map((win, k) => ({ win, k }))
+      .filter(({ k }) => !used.has(k) && (prevMeal < 0 || k > Math.max(-1, ...used)))
+      .sort((a, b) => off(t0, a.win) - off(t0, b.win))[0];
+    if (!w) {
+      misses++;
+      prevMeal = i;
+      continue;
+    }
+    used.add(w.k);
+    const flexible = Array.from({ length: i - prevMeal - 1 }, (_, k) => prevMeal + 1 + k).filter((k) => !isMeal(k));
+    const [lo, hi] = w.win;
+    if (t0 < lo) {
+      let need = step5(lo - t0);
+      if (i === 0) startMin += need;
+      else {
+        for (let round = 0; round < 6 && need > 0; round++) {
+          for (const k of flexible) {
+            if (need <= 0) break;
+            if (stops[k].duration + 5 > orig[k] + 30) continue;
+            stops[k].duration += 5;
+            need -= 5;
+          }
+        }
+        if (need > 0) stops[i].gapBefore = (stops[i].gapBefore ?? 0) + need;
+      }
+    } else if (t0 > hi) {
+      let need = step5(t0 - hi);
+      for (let k = Math.max(1, prevMeal + 1); k <= i && need > 0; k++) {
+        const cut = Math.min(stops[k].gapBefore ?? 0, need);
+        if (!cut) continue;
+        stops[k].gapBefore = (stops[k].gapBefore ?? 0) - cut || undefined;
+        need -= cut;
+      }
+      for (let round = 0; round < 20 && need > 0; round++) {
+        let cut = false;
+        for (const k of flexible) {
+          if (need <= 0) break;
+          if (stops[k].duration - 5 < Math.max(30, Math.round(orig[k] * 0.7))) continue;
+          stops[k].duration -= 5;
+          need -= 5;
+          cut = true;
+        }
+        if (!cut) break;
+      }
+      if (need > 0 && prevMeal < 0) startMin = Math.max(6 * 60, startMin - need);
+      else if (need > 0) misses++;
+    }
+    prevMeal = i;
+  }
+  return { startMin, misses };
 }
 
 /** 정의의 장소 하나 → 카카오 실제 장소 (이름에 match가 들어간 첫 곳, 없으면 null) */
@@ -92,6 +173,7 @@ export async function buildCourse(key: string, d: OfficialCourseDef) {
   const travel: MoveContext = { modes: d.modes, seoul: true, fragile: d.audience.includes("kids"), senior: false };
   const seen = new Set<string>();
   const pairs: { def: OfficialStopDef; place: Place }[] = [];
+  const count = { MEAL: 0, CAFE: 0 };
   resolved.forEach((k, i) => {
     if (!k || seen.has(k.id)) return;
     seen.add(k.id);
@@ -99,6 +181,15 @@ export async function buildCourse(key: string, d: OfficialCourseDef) {
     const place = toPlace(k, { id: k.id, menu: def.what, strength: def.why, tip: def.tip, reason: def.why });
     if (def.slot) place.slotType = def.slot;
     place.stayMinutes = def.duration;
+    // 에디터 코스는 식사 최대 3번, 카페 최대 2번
+    const slot = slotTypeOf(place);
+    if (slot === "MEAL" || slot === "CAFE") {
+      if (count[slot] >= OFFICIAL_MAX[slot]) {
+        console.warn(`[official] ${d.slug}: '${place.name}'은(는) ${slot === "MEAL" ? "식사" : "카페"} ${OFFICIAL_MAX[slot]}번을 넘어 뺐어요`);
+        return;
+      }
+      count[slot]++;
+    }
     pairs.push({ def, place });
   });
   if (pairs.length < MIN_STOPS) {
@@ -123,7 +214,10 @@ export async function buildCourse(key: string, d: OfficialCourseDef) {
   });
 
   const m = /^(\d{1,2}):(\d{2})$/.exec(d.start);
-  const startMin = m ? Number(m[1]) * 60 + Number(m[2]) : 600;
+  const defStart = m ? Number(m[1]) * 60 + Number(m[2]) : 600;
+  // 실제 이동 시간을 넣고 나서 식사 시작 시각을 점심 11:30~14:00 · 저녁 17:00~19:00 안으로
+  const { startMin, misses } = alignOfficialMeals(stops, defStart);
+  if (misses) console.warn(`[official] ${d.slug}: 식사 ${misses}곳은 식사 시간대에 맞추지 못했어요 (정의의 순서·시간을 고쳐 주세요)`);
   const times = stopStartTimes(startMin, stops);
   const endMin = Math.min(24 * 60, times[times.length - 1] + stops[stops.length - 1].duration);
   // 시간대 라벨은 30분 단위 (시작은 내림, 끝은 올림)
