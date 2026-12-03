@@ -14,6 +14,8 @@ const FOOD = /하카타|옥동식|툭툭|먼지막|돼지불백|진주집|정인
 const CAFE = /리브레|대림창고|어니언|커피한약방|대오서점/;
 vi.mock("./kakao", () => ({
   isNotDestination: () => false,
+  // 대체 장소 검색 (기본은 결과 없음, 테스트마다 바꿔요)
+  category: vi.fn(async () => []),
   keyword: vi.fn(async (_key: string, q: string, o: { x: number; y: number }) => {
     if (q.includes("없는곳")) return [];
     let h = 0;
@@ -32,6 +34,8 @@ vi.mock("./placePhoto", () => ({ placePhotos: vi.fn(async (ids: string[]) => Obj
 vi.mock("./db", () => ({ db: () => ({}), writePublishMeta: async () => true }));
 
 const { alignOfficialMeals, buildCourse, pickMatch } = await import("./officialCourses");
+const kakao = await import("./kakao");
+const photo = await import("./placePhoto");
 
 const kp = (name: string, groupCode = "AT4", categoryName = "여행 > 관광,명소") =>
   ({ id: name, name, categoryName, groupCode, address: "", phone: "", x: 127, y: 37.5, url: "", bucket: "play", slot: "ACTIVITY" }) as never;
@@ -137,5 +141,47 @@ describe("운영 코스 만들기", () => {
     expect((await buildCourse("k", some))!.stops).toHaveLength(3);
     const few = { ...base, stops: [base.stops[0], { ...base.stops[1], q: "없는곳" }, { ...base.stops[2], q: "없는곳" }] };
     expect(await buildCourse("k", few)).toBeNull();
+  });
+});
+
+describe("대체 장소", () => {
+  const cand = (id: string, name: string, slot: "MEAL" | "CAFE" | "ACTIVITY", extra: Record<string, unknown> = {}) =>
+    ({ id, name, categoryName: slot === "CAFE" ? "음식점 > 카페" : slot === "MEAL" ? "음식점 > 한식 > 국수" : "여행 > 관광,명소", groupCode: "", address: "서울 어딘가", phone: "", x: 127, y: 37.5, url: "", bucket: slot === "CAFE" ? "cafe" : slot === "MEAL" ? "food" : "play", slot, ...extra }) as never;
+  const base = OFFICIAL_COURSES.find((x) => x.slug === "yeouido-thehyundai-picnic")!;
+
+  it("못 찾은 장소는 근처의 같은 종류 · 사진 있는 곳으로 바꾸고, 체인·시설은 고르지 않는다", async () => {
+    vi.mocked(kakao.category).mockImplementation(async (_k, code) =>
+      code === "FD6" ? [cand("901", "김밥천국 여의도점", "MEAL"), cand("902", "여의도 주차장 입구", "MEAL"), cand("903", "사진없는국수", "MEAL"), cand("904", "동네국수", "MEAL")] : [],
+    );
+    vi.mocked(photo.placePhotos).mockImplementation(async (ids: string[]) => Object.fromEntries(ids.map((id) => [id, id === "903" ? null : `https://t1.kakaocdn.net/${id}.jpg`])));
+    const d = { ...base, stops: [{ ...base.stops[0], q: "없는곳", slot: "MEAL" as const }, ...base.stops.slice(1)] };
+    const built = (await buildCourse("k", d))!;
+    const first = built.stops[0].options[0];
+    expect(first.id).toBe("kakao-904");
+    expect(first.reason).toContain("식당");
+    expect(built.stops[0].cost).toBeUndefined();
+    vi.mocked(kakao.category).mockReset().mockResolvedValue([]);
+  });
+
+  it("사진이 없는 장소는 사진 있는 대체 장소로, 대체가 없으면 그대로 둔다", async () => {
+    vi.mocked(photo.placePhotos).mockImplementation(async (ids: string[]) => Object.fromEntries(ids.map((id) => [id, id.startsWith("8") || id === "777" ? null : `https://t1.kakaocdn.net/${id}.jpg`])));
+    // 첫 장소(진주집)만 사진 없음: 대체 후보가 없으면 그대로
+    vi.mocked(kakao.keyword).mockImplementationOnce(async () => [cand("777", "진주집", "MEAL")]);
+    let built = (await buildCourse("k", base))!;
+    expect(built.stops[0].options[0].name).toBe("진주집");
+    // 대체 후보가 있으면 사진 있는 곳으로
+    vi.mocked(kakao.keyword).mockImplementationOnce(async () => [cand("777", "진주집", "MEAL")]);
+    vi.mocked(kakao.category).mockImplementation(async (_k, code) => (code === "FD6" ? [cand("801", "사진없는집", "MEAL"), cand("905", "옆집칼국수", "MEAL")] : []));
+    built = (await buildCourse("k", base))!;
+    expect(built.stops[0].options[0].name).toBe("옆집칼국수");
+    vi.mocked(kakao.category).mockReset().mockResolvedValue([]);
+  });
+
+  it("사진 서비스가 아무 사진도 주지 않으면 사진 때문에 바꾸지 않는다", async () => {
+    vi.mocked(photo.placePhotos).mockImplementation(async (ids: string[]) => Object.fromEntries(ids.map((id) => [id, null])));
+    vi.mocked(kakao.category).mockImplementation(async () => [cand("906", "아무식당", "MEAL")]);
+    const built = (await buildCourse("k", base))!;
+    expect(built.stops.map((s) => s.options[0].id)).not.toContain("kakao-906");
+    vi.mocked(kakao.category).mockReset().mockResolvedValue([]);
   });
 });

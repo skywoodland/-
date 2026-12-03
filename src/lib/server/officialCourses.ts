@@ -15,9 +15,11 @@ import type { EditorStop, Place } from "@/lib/types";
 import { stopStartTimes } from "@/lib/utils";
 import { rangeLabel } from "@/lib/timeRange";
 import { db, writePublishMeta } from "./db";
-import { isNotDestination, keyword, type KakaoPlace } from "./kakao";
+import type { SlotType } from "@/lib/itinerary";
+import { isCafeChain, isFoodChain } from "./chains";
+import { category, isNotDestination, keyword, type KakaoPlace } from "./kakao";
 import { placePhotos } from "./placePhoto";
-import { toPlace } from "./toPlace";
+import { shortCategory, toPlace } from "./toPlace";
 
 const OFFICIAL_PREFIX = "official-";
 const OFFICIAL_NICKNAME = "맘대로";
@@ -32,7 +34,7 @@ export const officialCourseId = (slug: string) => `${OFFICIAL_PREFIX}${slug}`;
 const norm = (s: string) => s.replace(/\s+/g, "").toLowerCase();
 
 /** 코스를 만드는 규칙이 바뀌면 올려요 (정의가 그대로여도 모든 운영 코스를 다시 만들어요) */
-const BUILD_RULES = "meal-window-2026-12-03b+no-utility-names";
+const BUILD_RULES = "meal-window-2026-12-03b+no-utility-names+substitutes";
 
 function defHash(d: OfficialCourseDef) {
   return createHash("sha1").update(JSON.stringify({ r: BUILD_RULES, d })).digest("hex").slice(0, 12);
@@ -164,6 +166,108 @@ export function pickMatch(found: KakaoPlace[], must: string, strict = false): Ka
   return scored[0]?.p ?? null;
 }
 
+/* ------------------------------ 대체 장소 ------------------------------ */
+
+const SUB_LABEL: Record<SlotType, string> = { MEAL: "식당", CAFE: "카페", ACTIVITY: "명소", BAR: "술집" };
+const SUB_CODES: Record<SlotType, string[]> = { MEAL: ["FD6"], CAFE: ["CE7"], ACTIVITY: ["AT4", "CT1"], BAR: ["FD6"] };
+const SUB_RADII = [1000, 2500];
+
+/** 정의 장소의 종류 (못 찾았으면 slot → 설명 글로 짐작) */
+export function defSlot(s: OfficialStopDef, k?: KakaoPlace | null): SlotType {
+  if (s.slot) return s.slot;
+  if (k) return k.slot;
+  const t = `${s.what} ${s.why}`;
+  if (/카페|커피|라떼|베이커리|빵집|디저트|찻집|다방/.test(t)) return "CAFE";
+  if (/식당|맛집|국밥|국수|칼국수|면옥|냉면|탕|김밥|회|갈비|만두|통닭|떡볶이|백반|점심|저녁/.test(t)) return "MEAL";
+  return "ACTIVITY";
+}
+
+/** 대체 후보로 쓸 수 있는 곳: 같은 종류, 길·시설 이름이 아닌 곳, 카페·음식 체인이 아닌 곳 */
+function subOk(p: KakaoPlace, slot: SlotType, taken: Set<string>) {
+  if (taken.has(p.id) || isNotDestination(p) || UTILITY_RE.test(p.name) || /\(휴관|\(폐업|임시휴업/.test(p.name)) return false;
+  if (slot === "CAFE") return p.slot === "CAFE" && !isCafeChain(p);
+  if (slot === "MEAL") return p.slot === "MEAL" && !isFoodChain(p);
+  if (slot === "BAR") return p.slot === "BAR" && !isFoodChain(p);
+  return p.bucket === "play" && !/숙박|호텔|모텔|펜션|게스트하우스|골프|찜질|노래방|PC방|당구/.test(`${p.name} ${p.categoryName}`);
+}
+
+/** 대체 장소의 글 (원래 장소 설명 대신 분류만 보고 짧게) */
+function substituteDef(s: OfficialStopDef, k: KakaoPlace): OfficialStopDef {
+  const cat = shortCategory(k.categoryName, k.name);
+  const label = SUB_LABEL[defSlot(s, k)];
+  return {
+    ...s,
+    what: `${cat}`,
+    why: `동선 가까이에서 함께 들르기 좋은 ${label}이에요`,
+    tip: "방문 전 영업시간을 한 번 더 확인해 주세요",
+    cost: undefined,
+  };
+}
+
+/**
+ * 못 찾은 장소와 카카오맵 대표 사진이 없는 장소를 근처의 같은 종류 장소로 바꿔요.
+ * - 기준 위치: 앞뒤로 찾은 장소의 가운데 (없으면 지역 중심)
+ * - 카카오 카테고리 검색(식당 FD6 · 카페 CE7 · 명소 AT4·CT1)으로 1km → 2.5km 안에서, 사진이 있는 곳을 먼저
+ * - 사진 서비스가 아예 답하지 않으면(코스 전체에 사진이 하나도 없으면) 사진 때문에 바꾸지는 않아요
+ */
+async function fillSubstitutes(key: string, d: OfficialCourseDef, found: (KakaoPlace | null)[], center: { x: number; y: number }) {
+  const places = [...found];
+  const substituted = places.map(() => false);
+  const idOf = (k: KakaoPlace) => k.id;
+  let photos: Record<string, string | null> = {};
+  try {
+    photos = await placePhotos(places.filter((k): k is KakaoPlace => !!k).map(idOf));
+  } catch (e) {
+    console.warn(`[official] ${d.slug}: 사진을 가져오지 못했어요`, e instanceof Error ? e.message : e);
+  }
+  const photoWorks = Object.values(photos).some(Boolean);
+  const taken = new Set(places.filter((k): k is KakaoPlace => !!k).map(idOf));
+
+  for (let i = 0; i < places.length; i++) {
+    const cur = places[i];
+    const needs = !cur || (photoWorks && !photos[cur.id]);
+    if (!needs) continue;
+    const slot = defSlot(d.stops[i], cur);
+    // 앞뒤로 가장 가까운 '사진 있는' 장소의 가운데
+    const prev = places.slice(0, i).reverse().find((k) => k && (!photoWorks || photos[k.id]));
+    const next = places.slice(i + 1).find((k) => k && (!photoWorks || photos[k.id]));
+    const anchors = [prev, next].filter((k): k is KakaoPlace => !!k);
+    const at = cur
+      ? { x: cur.x, y: cur.y }
+      : anchors.length
+        ? { x: anchors.reduce((a, k) => a + k.x, 0) / anchors.length, y: anchors.reduce((a, k) => a + k.y, 0) / anchors.length }
+        : center;
+
+    let pick: KakaoPlace | null = null;
+    for (const radius of SUB_RADII) {
+      const lists = await Promise.all(SUB_CODES[slot].map((code) => category(key, code, { x: at.x, y: at.y, radius, size: 15 })));
+      const cands = lists.flat().filter((p) => subOk(p, slot, taken)).slice(0, 10);
+      if (!cands.length) continue;
+      if (!photoWorks) {
+        pick = cands[0];
+        break;
+      }
+      const ph = await placePhotos(cands.map(idOf)).catch(() => ({}) as Record<string, string | null>);
+      const withPhoto = cands.find((p) => ph[p.id]);
+      if (withPhoto) {
+        pick = withPhoto;
+        photos[withPhoto.id] = ph[withPhoto.id];
+        break;
+      }
+    }
+    const was = cur ? `'${cur.name}'(사진 없음)` : `'${Array.isArray(d.stops[i].q) ? d.stops[i].q[0] : d.stops[i].q}'(못 찾음)`;
+    if (pick) {
+      console.info(`[official] ${d.slug}: ${was} → 대체 '${pick.name}'`);
+      places[i] = pick;
+      substituted[i] = true;
+      taken.add(pick.id);
+    } else {
+      console.warn(`[official] ${d.slug}: ${was}의 대체 장소를 찾지 못했어요`);
+    }
+  }
+  return { places, substituted, photos };
+}
+
 /** 정의 하나 → 저장할 코스 값 (장소가 모자라면 null) */
 export async function buildCourse(key: string, d: OfficialCourseDef) {
   const c = d.center ?? REGION_COORDS[d.region];
@@ -172,9 +276,12 @@ export async function buildCourse(key: string, d: OfficialCourseDef) {
     return null;
   }
   const center = { x: c[0], y: c[1] };
-  const resolved = await Promise.all(d.stops.map((s) => resolveStop(key, s, center, d.radius ?? 5000)));
-  const missing = d.stops.filter((_, i) => !resolved[i]).map((s) => (Array.isArray(s.q) ? s.q[0] : s.q));
+  const found = await Promise.all(d.stops.map((s) => resolveStop(key, s, center, d.radius ?? 5000)));
+  const missing = d.stops.filter((_, i) => !found[i]).map((s) => (Array.isArray(s.q) ? s.q[0] : s.q));
   if (missing.length) console.warn(`[official] ${d.slug}: 못 찾은 장소 ${missing.join(", ")}`);
+
+  // 못 찾았거나 카카오맵 사진이 없는 장소는 근처의 같은 종류 장소(사진 있는 곳)로 바꿔요
+  const { places: resolved, substituted, photos } = await fillSubstitutes(key, d, found, center);
 
   const travel: MoveContext = { modes: d.modes, seoul: true, fragile: d.audience.includes("kids"), senior: false };
   const seen = new Set<string>();
@@ -183,7 +290,7 @@ export async function buildCourse(key: string, d: OfficialCourseDef) {
   resolved.forEach((k, i) => {
     if (!k || seen.has(k.id)) return;
     seen.add(k.id);
-    const def = d.stops[i];
+    const def = substituted[i] ? substituteDef(d.stops[i], k) : d.stops[i];
     const place = toPlace(k, { id: k.id, menu: def.what, strength: def.why, tip: def.tip, reason: def.why });
     if (def.slot) place.slotType = def.slot;
     place.stayMinutes = def.duration;
@@ -232,17 +339,12 @@ export async function buildCourse(key: string, d: OfficialCourseDef) {
 
   // 커버: 카카오맵 대표 사진이 있는 첫 장소
   let cover: string | null = null;
-  try {
-    const photos = await placePhotos(pairs.map((p) => p.place.id.replace(/^kakao-/, "")));
-    for (const p of pairs) {
-      const u = photos[p.place.id.replace(/^kakao-/, "")];
-      if (u) {
-        cover = u;
-        break;
-      }
+  for (const p of pairs) {
+    const u = photos[p.place.id.replace(/^kakao-/, "")];
+    if (u) {
+      cover = u;
+      break;
     }
-  } catch (e) {
-    console.warn(`[official] ${d.slug}: 사진을 가져오지 못했어요`, e instanceof Error ? e.message : e);
   }
 
   return {
