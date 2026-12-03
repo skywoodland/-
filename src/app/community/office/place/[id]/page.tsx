@@ -6,7 +6,6 @@ import { ExternalLink, Loader2, Plus } from "lucide-react";
 import { useApp } from "@/components/AppProvider";
 import { SubHeader } from "@/components/ui";
 import { PlaceThumb, PostCard } from "@/components/office/cards";
-import { PostMenuSheet } from "@/components/office/sheets";
 import { api } from "@/lib/api";
 import { chipOfOffice, type OfficePlaceDto, type OfficePostDto } from "@/lib/office";
 
@@ -17,7 +16,6 @@ export default function OfficePlacePage({ params }: { params: Promise<{ id: stri
   const [place, setPlace] = useState<OfficePlaceDto | null | undefined>(undefined);
   const [posts, setPosts] = useState<OfficePostDto[] | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [menuPost, setMenuPost] = useState<OfficePostDto | null>(null);
 
   useEffect(() => {
     let alive = true;
@@ -40,16 +38,6 @@ export default function OfficePlacePage({ params }: { params: Promise<{ id: stri
   const first = posts?.[0]?.place;
   const info = place ?? (first ? { ...first, postCount: posts!.length, likeCount: 0, topTags: [], summary: null } : null);
   const maxCount = Math.max(1, ...(place?.topTags.map(([, n]) => n) ?? [1]));
-
-  const like = (p: OfficePostDto) =>
-    app.requireLogin(async () => {
-      try {
-        const r = await api<{ liked: boolean; likes: number }>(`/api/office/posts/${p.id}/like`, "POST");
-        setPosts((l) => l?.map((x) => (x.id === p.id ? { ...x, likedByMe: r.liked, likes: r.likes } : x)) ?? null);
-      } catch (e) {
-        app.toast(e instanceof Error ? e.message : "나도 추천을 누르지 못했어요");
-      }
-    });
 
   const recommend = () =>
     app.requireLogin(() => {
@@ -144,10 +132,10 @@ export default function OfficePlacePage({ params }: { params: Promise<{ id: stri
         <h2 className="px-1 text-[16px] font-bold">
           추천 글 <span className="font-num text-[13px] font-medium text-stone">{posts.length}</span>
         </h2>
-        <ul className="mt-3 flex flex-col gap-3">
+        <ul className="mt-3 flex flex-col gap-4">
           {posts.map((p) => (
             <li key={p.id}>
-              <PostCard post={p} onLike={like} onMore={setMenuPost} hidePlace />
+              <PostCard post={p} hidePlace />
             </li>
           ))}
         </ul>
@@ -164,12 +152,6 @@ export default function OfficePlacePage({ params }: { params: Promise<{ id: stri
           )}
         </button>
       </div>
-      <PostMenuSheet
-        post={menuPost}
-        onClose={() => setMenuPost(null)}
-        onDeleted={(pid) => setPosts((l) => l?.filter((x) => x.id !== pid) ?? null)}
-        onHidden={(pid) => setPosts((l) => l?.filter((x) => x.id !== pid) ?? null)}
-      />
     </div>
   );
 }

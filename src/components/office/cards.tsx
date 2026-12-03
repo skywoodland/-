@@ -1,8 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useState } from "react";
-import { MoreHorizontal, ThumbsUp } from "lucide-react";
+import { Bookmark, Images, MessageCircle, Star, ThumbsUp } from "lucide-react";
 import {
   CATEGORY_EMOJI,
   anyChip,
@@ -36,11 +35,11 @@ export function PlaceThumb({ id, category, className, size = "sm" }: { id: strin
 }
 
 /** 칩 한 개 (읽기 전용) */
-export function TagPill({ kind, tag, count, className }: { kind?: OfficeKind; tag: string; count?: number; className?: string }) {
+export function TagPill({ kind, tag, count, className, small }: { kind?: OfficeKind; tag: string; count?: number; className?: string; small?: boolean }) {
   const c = kind ? chipOfOffice(kind, tag) : anyChip(tag);
   if (!c) return null;
   return (
-    <span className={cn("inline-flex h-7 items-center gap-1 rounded-full bg-sand px-2.5 text-[12px] font-medium text-foreground/85", className)}>
+    <span className={cn("inline-flex items-center gap-1 rounded-full bg-sand font-medium text-foreground/85", small ? "h-6 px-2 text-[11px]" : "h-7 px-2.5 text-[12px]", className)}>
       <span aria-hidden>{c.emoji}</span>
       {c.label}
       {count !== undefined && <span className="font-num ml-0.5 font-semibold text-primary">{count}</span>}
@@ -50,94 +49,100 @@ export function TagPill({ kind, tag, count, className }: { kind?: OfficeKind; ta
 
 export const distanceText = (m?: number) => (m === undefined ? "" : m < 1000 ? `도보 ${walkMinutes(m)}분` : `${(m / 1000).toFixed(1)}km`);
 
-/** 피드의 추천 글 */
+/** 글 커버: 내가 올린 첫 사진 → 없으면 카카오맵 대표 사진('카카오맵' 표시) → 없으면 분류 이모지 */
+export function PostCover({ post, className, children }: { post: Pick<OfficePostDto, "photos" | "place">; className?: string; children?: React.ReactNode }) {
+  const kid = `kakao-${post.place.id}`;
+  const kakao = usePlacePhoto(post.photos.length ? undefined : kid);
+  const mine = post.photos[0];
+  return (
+    <div className={cn("relative flex items-center justify-center overflow-hidden bg-sand", className)}>
+      {mine ? (
+        // eslint-disable-next-line @next/next/no-img-element
+        <img src={mine} alt="" loading="lazy" className="absolute inset-0 h-full w-full object-cover" />
+      ) : kakao ? (
+        <>
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img src={photoSrc(kakao, "lg")} alt="" loading="lazy" referrerPolicy="no-referrer" onError={() => markBroken(kid)} className="absolute inset-0 h-full w-full object-cover" />
+          <span className="absolute right-2.5 bottom-2.5 rounded-full bg-black/45 px-2 py-0.5 text-[10px] font-medium text-white">카카오맵</span>
+        </>
+      ) : (
+        <span className="text-6xl" aria-hidden>
+          {CATEGORY_EMOJI[post.place.category]}
+        </span>
+      )}
+      {children}
+    </div>
+  );
+}
+
+/** 별점 (읽기 전용) */
+export function Stars({ value, size = 14, className }: { value: number; size?: number; className?: string }) {
+  return (
+    <span className={cn("inline-flex items-center gap-0.5", className)} role="img" aria-label={`별점 ${value}점`}>
+      {[1, 2, 3, 4, 5].map((k) => (
+        <Star key={k} size={size} className={k <= value ? "fill-primary text-primary" : "text-line-strong"} />
+      ))}
+    </span>
+  );
+}
+
+/** 피드의 추천 글 (코스 커뮤니티 카드처럼: 큰 사진 → 제목·소개 → 칩 → 나도 추천·댓글·저장 수). 누르면 글 상세 */
 export function PostCard({
   post,
-  onLike,
-  onMore,
   hidePlace,
 }: {
   post: OfficePostDto;
-  onLike: (p: OfficePostDto) => void;
-  onMore: (p: OfficePostDto) => void;
   /** 가게 상세 화면처럼 이미 가게를 보고 있으면 가게 줄을 빼요 */
   hidePlace?: boolean;
 }) {
-  const [zoom, setZoom] = useState<string | null>(null);
   const p = post.place;
+  const badge = [p.category, post.distance !== undefined ? distanceText(post.distance) : ""].filter(Boolean).join(" · ");
   return (
-    <article className="card p-4">
-      <header className="flex items-center gap-2">
-        <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-sage text-[13px] font-bold text-sage-ink" aria-hidden>
-          {post.author.nickname.slice(0, 1)}
+    <Link href={`/community/office/post/${post.id}`} className="card block p-2.5 pb-4">
+      <PostCover post={post} className="aspect-[4/3] rounded-xl">
+        <span className="absolute top-2.5 left-2.5 rounded-full border border-line bg-white/92 px-2.5 py-1 text-[11px] font-medium text-stone">
+          {p.kind === "cafe" ? "☕" : "🍚"} {badge}
         </span>
-        <div className="min-w-0 flex-1 leading-tight">
-          <p className="truncate text-[13px] font-semibold">
-            {post.author.nickname}
-            {post.mine && <span className="ml-1 text-[11px] font-medium text-primary">· 내 글</span>}
-          </p>
-          <p className="truncate text-[11px] text-stone">
-            {post.author.label} · {timeAgo(post.createdAt)}
-          </p>
-        </div>
-        <button aria-label="더 보기" onClick={() => onMore(post)} className="-mr-2 flex h-9 w-9 items-center justify-center rounded-full text-stone active:bg-sand">
-          <MoreHorizontal size={18} />
-        </button>
-      </header>
-
-      {!hidePlace && (
-        <Link href={`/community/office/place/${p.id}`} className="mt-3 flex items-center gap-3 rounded-xl border border-line px-2.5 py-2 active:bg-sand/60">
-          <PlaceThumb id={p.id} category={p.category} className="h-12 w-12" />
-          <span className="min-w-0 flex-1">
-            <span className="block truncate text-[15px] font-bold">{p.name}</span>
-            <span className="block truncate text-[12px] text-stone">
-              {p.category}
-              {post.distance !== undefined && ` · ${distanceText(post.distance)}`}
-            </span>
+        {post.photos.length > 1 && (
+          <span className="font-num absolute right-2.5 bottom-2.5 flex items-center gap-1 rounded-full bg-black/45 px-2 py-0.5 text-[11px] font-medium text-white">
+            <Images size={12} /> {post.photos.length}
           </span>
-          <span className="shrink-0 rounded-full bg-sage px-2 py-0.5 text-[11px] font-semibold text-sage-ink">{p.kind === "cafe" ? "카페" : "식당"}</span>
-        </Link>
-      )}
-
-      <div className="mt-3 flex flex-wrap gap-1.5">
-        {post.tags.map((t) => (
-          <TagPill key={t} kind={p.kind} tag={t} />
-        ))}
+        )}
+      </PostCover>
+      <div className="mt-3.5 flex items-start gap-2 px-1.5">
+        <h2 className="min-w-0 flex-1 text-[17px] leading-snug font-bold">{post.title}</h2>
+        {post.meta.rating && <Stars value={post.meta.rating} size={13} className="mt-1 shrink-0" />}
       </div>
-      {post.tip && <p className="mt-2.5 text-[14px] leading-relaxed whitespace-pre-line text-foreground/90">{post.tip}</p>}
-
-      {post.photos.length > 0 && (
-        <div className="no-scrollbar -mx-4 mt-3 flex gap-2 overflow-x-auto px-4">
-          {post.photos.map((u) => (
-            <button key={u} onClick={() => setZoom(u)} className="shrink-0" aria-label="사진 크게 보기">
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img src={u} alt="" loading="lazy" className="h-24 w-24 rounded-xl object-cover" />
-            </button>
+      {!hidePlace && (
+        <p className="mt-0.5 truncate px-1.5 text-[13px] text-stone">
+          📍 {p.name}
+          {post.mine && <span className="ml-1 text-[11px] font-medium text-primary">· 내 글</span>}
+        </p>
+      )}
+      {post.tip && <p className="mt-1.5 line-clamp-2 px-1.5 text-sm leading-relaxed text-foreground/80">{post.tip}</p>}
+      {post.tags.length > 0 && (
+        <div className="mt-2.5 flex flex-wrap gap-1.5 px-1.5">
+          {post.tags.slice(0, 3).map((t) => (
+            <TagPill key={t} kind={p.kind} tag={t} small />
           ))}
+          {post.tags.length > 3 && <span className="font-num self-center text-[11px] text-stone">+{post.tags.length - 3}</span>}
         </div>
       )}
-
-      <footer className="mt-3 flex items-center">
-        <button
-          onClick={() => onLike(post)}
-          aria-pressed={post.likedByMe}
-          className={cn(
-            "flex h-9 items-center gap-1.5 rounded-full border px-3 text-[13px] font-semibold transition-colors",
-            post.likedByMe ? "border-primary bg-primary-soft text-primary" : "border-line text-stone",
-          )}
-        >
-          <ThumbsUp size={14} fill={post.likedByMe ? "currentColor" : "none"} />
-          나도 추천 <span className="font-num">{formatCount(post.likes)}</span>
-        </button>
-      </footer>
-
-      {zoom && (
-        <button className="fixed inset-0 z-[70] flex items-center justify-center bg-black/85 p-4" onClick={() => setZoom(null)} aria-label="사진 닫기">
-          {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img src={zoom} alt="" className="max-h-full max-w-full rounded-xl object-contain" />
-        </button>
-      )}
-    </article>
+      <div className="font-num mt-3 flex items-center gap-3 px-1.5 text-[12px] text-stone/80">
+        <span className={cn("flex items-center gap-1", post.likedByMe && "text-primary")}>
+          <ThumbsUp size={14} fill={post.likedByMe ? "currentColor" : "none"} /> {formatCount(post.likes)}
+        </span>
+        <span className="flex items-center gap-1">
+          <MessageCircle size={14} /> {formatCount(post.comments)}
+        </span>
+        <span className={cn("flex items-center gap-1", post.savedByMe && "text-primary")}>
+          <Bookmark size={14} fill={post.savedByMe ? "currentColor" : "none"} /> {formatCount(post.saves)}
+        </span>
+        <span className="ml-auto min-w-0 truncate">
+          by {post.author.nickname} · {timeAgo(post.createdAt)}
+        </span>
+      </div>
+    </Link>
   );
 }
 

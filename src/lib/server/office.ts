@@ -4,17 +4,21 @@
  * - 모아보기(OfficePlace)는 글을 쓰거나 지울 때 장소마다 다시 세고, AI 요약은 글이 쌓이면 다시 써요
  * 서버 전용.
  */
-import type { Prisma } from "@/generated/prisma/client";
+import { Prisma } from "@/generated/prisma/client";
 import { haversineMeters } from "@/lib/itinerary";
 import {
   MIN_PLACE_POSTS,
+  OFFICE_TIP_MAX,
   OFFICE_CATEGORIES,
   authorLabel,
+  autoOfficeTitle,
   chipOfOffice,
+  cleanOfficeMeta,
   officeCategoryOf,
   officeKindOf,
   type OfficeCategory,
   type OfficeKind,
+  type OfficeMeta,
   type OfficePlaceDto,
   type OfficePostDto,
 } from "@/lib/office";
@@ -112,26 +116,134 @@ export async function verifyOfficePlace(p: { id: string; name: string; x: number
 export const postInclude = {
   user: { select: { nickname: true, workplace: { select: { showCompany: true, companyName: true, areaName: true } } } },
 } satisfies Prisma.OfficePostInclude;
-type PostRow = Prisma.OfficePostGetPayload<{ include: typeof postInclude }>;
+// meta는 기본 조회에서 빠져 있어요 (db.ts omit)
+type PostRow = Omit<Prisma.OfficePostGetPayload<{ include: typeof postInclude }>, "meta">;
 
 const asCategory = (c: string): OfficeCategory => ((OFFICE_CATEGORIES as readonly string[]).includes(c) ? (c as OfficeCategory) : "기타");
 const asKind = (k: string): OfficeKind => (k === "cafe" ? "cafe" : "restaurant");
 
-export function toPostDto(r: PostRow, viewerId: string | null, liked: Set<string>, center?: { x: number; y: number } | null): OfficePostDto {
+/** 글 하나에 붙는 것들 (12단계 SQL 전이면 비어 있어요) */
+export interface PostExtras {
+  liked: Set<string>;
+  metas: Map<string, OfficeMeta>;
+  comments: Map<string, number>;
+  saves: Map<string, number>;
+  saved: Set<string>;
+}
+
+export function toPostDto(r: PostRow, viewerId: string | null, x: Partial<PostExtras> = {}, center?: { x: number; y: number } | null): OfficePostDto {
   const kind = asKind(r.placeKind);
+  const tags = r.tags.filter((t) => chipOfOffice(kind, t));
+  const meta = x.metas?.get(r.id) ?? {};
   return {
     id: r.id,
+    title: meta.title || autoOfficeTitle(kind, tags, r.placeName),
+    meta,
     place: { id: r.placeId, name: r.placeName, kind, category: asCategory(r.category), address: r.address, x: r.lng, y: r.lat },
-    tags: r.tags.filter((t) => chipOfOffice(kind, t)),
+    tags,
     tip: r.tip,
     photos: r.photos,
     likes: r.likesCount,
-    likedByMe: liked.has(r.id),
+    likedByMe: !!x.liked?.has(r.id),
+    comments: x.comments?.get(r.id) ?? 0,
+    saves: x.saves?.get(r.id) ?? 0,
+    savedByMe: !!x.saved?.has(r.id),
     mine: !!viewerId && r.userId === viewerId,
     author: { nickname: r.user.nickname ?? "직장인", label: authorLabel(r.user.workplace) },
     createdAt: r.createdAt.toISOString(),
     ...(center ? { distance: haversineMeters(center, { x: r.lng, y: r.lat }) } : {}),
   };
+}
+
+/** 소개글: 줄바꿈은 두 줄까지 살리고 300자 */
+export function cleanOfficeBody(v: unknown) {
+  if (typeof v !== "string") return "";
+  return v
+    .replace(/\r/g, "")
+    .replace(/[ \t]+/g, " ")
+    .replace(/ *\n */g, "\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim()
+    .slice(0, OFFICE_TIP_MAX);
+}
+
+/** 꾸미기 읽기 (12단계 SQL 전이면 빈 Map) */
+export async function readOfficeMetas(ids: string[]): Promise<Map<string, OfficeMeta>> {
+  const out = new Map<string, OfficeMeta>();
+  if (!ids.length) return out;
+  try {
+    const rows = await db().officePost.findMany({ where: { id: { in: ids } }, select: { id: true, meta: true } });
+    for (const r of rows) if (r.meta) out.set(r.id, cleanOfficeMeta(r.meta));
+  } catch {
+    // 칸이 아직 없어요
+  }
+  return out;
+}
+
+/** 꾸미기 저장 (12단계 SQL 전이면 false) */
+export async function writeOfficeMeta(id: string, meta: OfficeMeta): Promise<boolean> {
+  try {
+    const value = Object.keys(meta).length ? (meta as Prisma.InputJsonObject) : Prisma.DbNull;
+    await db().officePost.update({ where: { id }, data: { meta: value }, select: { id: true } });
+    return true;
+  } catch (e) {
+    console.warn("[office] 꾸미기 저장 실패 (supabase-upgrade-12.sql 실행 필요?)", e instanceof Error ? e.message : e);
+    return false;
+  }
+}
+
+/** 12단계(댓글·저장·꾸미기) 표가 있는지 (서버마다 한 번 확인하고 기억, 없으면 1분 뒤 다시) */
+let socialReadyAt: { ok: boolean; at: number } | null = null;
+export async function officeSocialReady(): Promise<boolean> {
+  if (socialReadyAt && (socialReadyAt.ok || Date.now() - socialReadyAt.at < 60_000)) return socialReadyAt.ok;
+  let ok = false;
+  try {
+    await db().officeSave.findFirst({ select: { id: true } });
+    ok = true;
+  } catch {
+    ok = false;
+  }
+  socialReadyAt = { ok, at: Date.now() };
+  return ok;
+}
+
+/** 나도 추천·꾸미기·댓글 수·저장 수·내가 저장했는지를 한 번에 */
+export async function postExtras(ids: string[], me: string | null): Promise<PostExtras> {
+  const prisma = db();
+  const empty: PostExtras = { liked: new Set(), metas: new Map(), comments: new Map(), saves: new Map(), saved: new Set() };
+  if (!ids.length) return empty;
+  const ready = await officeSocialReady();
+  const [liked, metas, social] = await Promise.all([
+    me
+      ? prisma.officePostLike.findMany({ where: { userId: me, postId: { in: ids } }, select: { postId: true } }).then((l) => new Set(l.map((x) => x.postId)))
+      : Promise.resolve(new Set<string>()),
+    ready ? readOfficeMetas(ids) : Promise.resolve(new Map<string, OfficeMeta>()),
+    ready
+      ? Promise.all([
+          prisma.officeComment.groupBy({ by: ["postId"], where: { postId: { in: ids } }, _count: { _all: true } }),
+          prisma.officeSave.groupBy({ by: ["postId"], where: { postId: { in: ids } }, _count: { _all: true } }),
+          me ? prisma.officeSave.findMany({ where: { userId: me, postId: { in: ids } }, select: { postId: true } }) : Promise.resolve([]),
+        ]).catch(() => null)
+      : Promise.resolve(null),
+  ]);
+  if (!social) return { ...empty, liked, metas };
+  const [c, s, mine] = social;
+  return {
+    liked,
+    metas,
+    comments: new Map(c.map((r) => [r.postId, r._count._all])),
+    saves: new Map(s.map((r) => [r.postId, r._count._all])),
+    saved: new Set(mine.map((r) => r.postId)),
+  };
+}
+
+/** 목록·상세 공용: 행 → 화면 모양 */
+export async function toPostDtos(rows: PostRow[], me: string | null, center?: { x: number; y: number } | null) {
+  const x = await postExtras(
+    rows.map((r) => r.id),
+    me,
+  );
+  return rows.map((r) => toPostDto(r, me, x, center));
 }
 
 /* ---------- 모아보기 집계 ---------- */
@@ -220,7 +332,7 @@ export function needsSummary(r: Pick<PlaceRow, "postCount" | "summaryPosts" | "s
 }
 
 const SUMMARY_SYSTEM =
-  "너는 직장인 점심 커뮤니티의 편집자야. 실제 직장인들이 남긴 칩 집계와 한줄 꿀팁만 근거로, 점심시간에 이 가게를 고를 때 도움이 되는 요약을 써. 없는 사실(메뉴 이름·가격)을 지어내지 마. 과장·광고 문구 금지. 존댓말 '~요'체. JSON으로만 답해.";
+  "너는 직장인 점심 커뮤니티의 편집자야. 실제 직장인들이 남긴 칩 집계와 소개글만 근거로, 점심시간에 이 가게를 고를 때 도움이 되는 요약을 써. 없는 사실(메뉴 이름·가격)을 지어내지 마. 과장·광고 문구 금지. 존댓말 '~요'체. JSON으로만 답해.";
 
 /** 응답 뒤(after)에: 요약이 필요한 곳을 몇 곳만 AI로 다시 써요 (AI가 안 되면 건너뜀 → 화면은 칩 요약) */
 export async function refreshSummaries(rows: PlaceRow[]) {
@@ -244,7 +356,7 @@ export async function refreshSummaries(rows: PlaceRow[]) {
         `가게: ${r.name} (${r.categoryName}, ${kind === "cafe" ? "카페" : "식당"})`,
         `추천한 직장인 수: ${r.postCount}명`,
         `칩 집계: ${tags || "없음"}`,
-        `한줄 꿀팁:\n${tips.map((t) => `- ${t.tip}`).join("\n") || "- 없음"}`,
+        `직장인들이 쓴 소개글:\n${tips.map((t) => `- ${(t.tip ?? "").replace(/\s+/g, " ").slice(0, 160)}`).join("\n") || "- 없음"}`,
         "",
         '위 내용만 보고 두 문장 이내(80자 안팎)로 요약해. 형식: JSON {"summary": "..."}',
       ].join("\n");

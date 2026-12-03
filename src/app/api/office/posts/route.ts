@@ -2,13 +2,14 @@
  * 직장인 점심 추천 글
  * GET  /api/office/posts?x=&y=&r=1000&kind=restaurant|cafe&tag=fast&sort=latest|popular|near&cursor=0&placeId=
  *      로그인 없이 볼 수 있어요. 기준 좌표가 없으면 전국 최신순
- * POST /api/office/posts { place: { id, name, x, y }, tags[1~5], tip?, photos? } (로그인 + 내 직장 등록)
+ * POST /api/office/posts { place: { id, name, x, y }, tags[1~5], tip?(소개글 300자), photos?, meta?(제목·별점·메뉴·해시태그·상황) } (로그인 + 내 직장 등록)
+ *      → { post, updated, metaSaved } (metaSaved false = 12단계 SQL 전이라 꾸미기만 저장 못 함)
  *      같은 가게에 이미 쓴 글이 있으면 그 글을 고쳐요 (한 사람이 한 가게에 글 1개)
  */
 import { after, NextResponse } from "next/server";
 import type { Prisma } from "@/generated/prisma/client";
 import { haversineMeters } from "@/lib/itinerary";
-import { OFFICE_PHOTO_MAX, OFFICE_TIP_MAX, cleanOfficeTags, type OfficeKind } from "@/lib/office";
+import { OFFICE_PHOTO_MAX, cleanOfficeMeta, cleanOfficeTags, type OfficeKind } from "@/lib/office";
 import { db } from "@/lib/server/db";
 import {
   boxWhere,
@@ -17,9 +18,10 @@ import {
   parseRadius,
   postInclude,
   refreshOfficePlace,
-  toPostDto,
+  cleanOfficeBody,
+  toPostDtos,
   verifyOfficePlace,
-
+  writeOfficeMeta,
 } from "@/lib/server/office";
 import { isOwnUploadUrl } from "@/lib/server/s3";
 import { dbErrorText, jsonError, withUser } from "@/lib/server/session";
@@ -75,10 +77,7 @@ export async function GET(req: Request) {
         nextCursor = rows.length > PAGE ? skip + PAGE : null;
         list = rows.slice(0, PAGE);
       }
-      const liked = me
-        ? new Set((await prisma.officePostLike.findMany({ where: { userId: me, postId: { in: list.map((r) => r.id) } }, select: { postId: true } })).map((l) => l.postId))
-        : new Set<string>();
-      return NextResponse.json({ posts: list.map((r) => toPostDto(r, me, liked, center)), nextCursor });
+      return NextResponse.json({ posts: await toPostDtos(list, me, center), nextCursor });
     });
   } catch (e) {
     console.error("[office/posts]", e);
@@ -107,7 +106,8 @@ export const POST = withUser<unknown>(async (user, _ctx, req) =>
     if (typeof place === "string") return jsonError(422, place);
     const tags = cleanOfficeTags(place.kind as OfficeKind, b?.tags);
     if (!tags.length) return jsonError(400, "칩을 1개 이상 골라 주세요");
-    const tip = clean(b?.tip, OFFICE_TIP_MAX) || null;
+    const tip = cleanOfficeBody(b?.tip) || null;
+    const meta = cleanOfficeMeta(b?.meta);
     const photos = (Array.isArray(b?.photos) ? b.photos : []).filter((u): u is string => isOwnUploadUrl(u, user.id)).slice(0, OFFICE_PHOTO_MAX);
 
     const existing = await prisma.officePost.findUnique({ where: { userId_placeId: { userId: user.id, placeId: place.id } }, select: { id: true } });
@@ -127,7 +127,9 @@ export const POST = withUser<unknown>(async (user, _ctx, req) =>
     const row = existing
       ? await prisma.officePost.update({ where: { id: existing.id }, data, include: postInclude })
       : await prisma.officePost.create({ data: { userId: user.id, placeId: place.id, ...data }, include: postInclude });
+    const metaSaved = await writeOfficeMeta(row.id, meta);
     after(() => refreshOfficePlace(place.id));
-    return NextResponse.json({ post: toPostDto(row, user.id, new Set()), updated: !!existing });
+    const [post] = await toPostDtos([row], user.id);
+    return NextResponse.json({ post, updated: !!existing, metaSaved });
   }),
 );

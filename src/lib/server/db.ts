@@ -23,7 +23,8 @@ function makeClient() {
     max: Number(process.env.DATABASE_POOL_MAX ?? 3),
   });
   // publishMeta는 8단계 DB 업그레이드 전에는 없는 칸이라 기본 조회에서 빼요 (필요한 곳에서만 select로 따로 읽고, 실패하면 기본값)
-  return new PrismaClient({ adapter, omit: { course: { publishMeta: true } } });
+  // OfficePost.meta도 12단계 업그레이드 전에는 없는 칸이라 같은 방식이에요 (lib/server/office.ts의 readOfficeMetas)
+  return new PrismaClient({ adapter, omit: { course: { publishMeta: true }, officePost: { meta: true } } });
 }
 
 /** 게시 꾸미기 읽기 (DB 업그레이드 전이면 null) */

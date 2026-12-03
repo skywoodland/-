@@ -1,13 +1,13 @@
 /**
  * 내 추천 글 하나
  * GET    /api/office/posts/[id] → { post } (로그인 없이, 숨긴 글은 글쓴이만)
- * PATCH  /api/office/posts/[id] { tags, tip, photos } (글쓴이만)
+ * PATCH  /api/office/posts/[id] { tags, tip, photos, meta } (글쓴이만) → { post, metaSaved }
  * DELETE /api/office/posts/[id] (글쓴이만)
  */
 import { after, NextResponse } from "next/server";
-import { OFFICE_PHOTO_MAX, OFFICE_TIP_MAX, cleanOfficeTags, type OfficeKind } from "@/lib/office";
+import { OFFICE_PHOTO_MAX, cleanOfficeMeta, cleanOfficeTags, type OfficeKind } from "@/lib/office";
 import { db } from "@/lib/server/db";
-import { officeGuard, postInclude, refreshOfficePlace, toPostDto } from "@/lib/server/office";
+import { cleanOfficeBody, officeGuard, officeSocialReady, postInclude, refreshOfficePlace, toPostDtos, writeOfficeMeta } from "@/lib/server/office";
 import { isOwnUploadUrl } from "@/lib/server/s3";
 import { dbErrorText, jsonError, withUser } from "@/lib/server/session";
 import { viewerIdOf } from "@/lib/server/viewer";
@@ -25,15 +25,14 @@ export async function GET(_req: Request, { params }: Ctx) {
       const me = await viewerIdOf();
       const row = await db().officePost.findUnique({ where: { id }, include: postInclude });
       if (!row || (row.hidden && row.userId !== me)) return jsonError(404, "글을 찾을 수 없어요");
-      const liked = me ? !!(await db().officePostLike.findUnique({ where: { userId_postId: { userId: me, postId: id } } })) : false;
-      return NextResponse.json({ post: toPostDto(row, me, liked ? new Set([id]) : new Set()) });
+      const [[post], social] = await Promise.all([toPostDtos([row], me), officeSocialReady()]);
+      return NextResponse.json({ post, social });
     });
   } catch (e) {
     return jsonError(500, dbErrorText(e), "DB_ERROR");
   }
 }
 
-const clean = (v: unknown, max: number) => (typeof v === "string" ? v.replace(/\s+/g, " ").trim().slice(0, max) : "");
 
 export const PATCH = withUser<Ctx>(async (user, { params }, req) =>
   officeGuard(async () => {
@@ -47,11 +46,13 @@ export const PATCH = withUser<Ctx>(async (user, { params }, req) =>
     const photos = (Array.isArray(b?.photos) ? b.photos : []).filter((u): u is string => isOwnUploadUrl(u, user.id)).slice(0, OFFICE_PHOTO_MAX);
     const row = await prisma.officePost.update({
       where: { id },
-      data: { tags, tip: clean(b?.tip, OFFICE_TIP_MAX) || null, photos },
+      data: { tags, tip: cleanOfficeBody(b?.tip) || null, photos },
       include: postInclude,
     });
+    const metaSaved = await writeOfficeMeta(id, cleanOfficeMeta(b?.meta));
     after(() => refreshOfficePlace(own.placeId));
-    return NextResponse.json({ post: toPostDto(row, user.id, new Set()) });
+    const [post] = await toPostDtos([row], user.id);
+    return NextResponse.json({ post, metaSaved });
   }),
 );
 

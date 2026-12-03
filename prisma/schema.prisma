@@ -40,6 +40,8 @@ model User {
   workplace     Workplace?
   officePosts   OfficePost[]
   officeLikes   OfficePostLike[]
+  officeComments OfficeComment[]
+  officeSaves   OfficeSave[]
 
   @@unique([authProvider, authProviderId])
   @@index([email])
@@ -324,11 +326,15 @@ model OfficePost {
   reportsCount Int      @default(0)
   /// 신고가 쌓여 숨긴 글
   hidden       Boolean  @default(false)
+  /// 글 꾸미기 { title, rating, menus[{name, price}], hashtags[], situations[] } (12단계 SQL 전에는 없는 칸이라 기본 조회에서 빼요)
+  meta         Json?
   createdAt    DateTime @default(now())
   updatedAt    DateTime @updatedAt
 
-  user  User             @relation(fields: [userId], references: [id], onDelete: Cascade)
-  likes OfficePostLike[]
+  user     User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  likes    OfficePostLike[]
+  comments OfficeComment[]
+  saves    OfficeSave[]
 
   @@unique([userId, placeId])
   @@index([lat, lng])
@@ -347,6 +353,34 @@ model OfficePostLike {
   post OfficePost @relation(fields: [postId], references: [id], onDelete: Cascade)
 
   @@unique([userId, postId])
+}
+
+/// 추천 글 댓글 (300자)
+model OfficeComment {
+  id        String   @id @default(cuid())
+  userId    String
+  postId    String
+  text      String
+  createdAt DateTime @default(now())
+
+  user User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  post OfficePost @relation(fields: [postId], references: [id], onDelete: Cascade)
+
+  @@index([postId, createdAt])
+}
+
+/// 저장한 점심 (북마크, 글당 한 번)
+model OfficeSave {
+  id        String   @id @default(cuid())
+  userId    String
+  postId    String
+  createdAt DateTime @default(now())
+
+  user User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  post OfficePost @relation(fields: [postId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, postId])
+  @@index([userId, createdAt])
 }
 
 /// 신고 (글당 한 번, 3번이면 숨겨요)

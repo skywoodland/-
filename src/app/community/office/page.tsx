@@ -7,7 +7,7 @@ import { useApp } from "@/components/AppProvider";
 import { CommunityTabs } from "@/components/CommunityTabs";
 import { HScroll } from "@/components/DesktopScroll";
 import { PlaceCard, PostCard } from "@/components/office/cards";
-import { CenterSheet, PostMenuSheet, WorkplaceSheet } from "@/components/office/sheets";
+import { CenterSheet, WorkplaceSheet } from "@/components/office/sheets";
 import { centerQuery, useOfficeCenter, useWorkplace } from "@/components/office/hooks";
 import { api } from "@/lib/api";
 import {
@@ -161,7 +161,6 @@ function Feed({
   const [next, setNext] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [more, setMore] = useState(false);
-  const [menuPost, setMenuPost] = useState<OfficePostDto | null>(null);
 
   const query = useCallback(
     (cursor: number) => {
@@ -204,20 +203,6 @@ function Feed({
       setMore(false);
     }
   };
-
-  const like = (p: OfficePostDto) =>
-    app.requireLogin(async () => {
-      // 화면 먼저 바꾸고, 실패하면 되돌려요
-      const flip = (l: OfficePostDto[] | null, liked: boolean, likes: number) => l?.map((x) => (x.id === p.id ? { ...x, likedByMe: liked, likes } : x)) ?? null;
-      setPosts((l) => flip(l, !p.likedByMe, p.likes + (p.likedByMe ? -1 : 1)));
-      try {
-        const r = await api<{ liked: boolean; likes: number }>(`/api/office/posts/${p.id}/like`, "POST");
-        setPosts((l) => flip(l, r.liked, r.likes));
-      } catch (e) {
-        setPosts((l) => flip(l, p.likedByMe, p.likes));
-        app.toast(e instanceof Error ? e.message : "나도 추천을 누르지 못했어요");
-      }
-    });
 
   const quick = QUICK_FILTERS[kind];
 
@@ -290,7 +275,7 @@ function Feed({
         </div>
       )}
       {posts && (
-        <ul className="flex flex-col gap-3 px-4 pt-3 pb-28">
+        <ul className="flex flex-col gap-4 px-4 pt-3 pb-28">
           {!center && (
             <li>
               <button onClick={onPickCenter} className="flex w-full items-center gap-3 rounded-2xl border border-dashed border-line-strong px-4 py-3 text-left">
@@ -304,7 +289,7 @@ function Feed({
           )}
           {posts.map((p) => (
             <li key={p.id}>
-              <PostCard post={p} onLike={like} onMore={setMenuPost} />
+              <PostCard post={p} />
             </li>
           ))}
           {posts.length === 0 && (
@@ -326,12 +311,6 @@ function Feed({
           )}
         </ul>
       )}
-      <PostMenuSheet
-        post={menuPost}
-        onClose={() => setMenuPost(null)}
-        onDeleted={(id) => setPosts((l) => l?.filter((x) => x.id !== id) ?? null)}
-        onHidden={(id) => setPosts((l) => l?.filter((x) => x.id !== id) ?? null)}
-      />
     </>
   );
 }

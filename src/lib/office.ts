@@ -18,7 +18,8 @@ export interface OfficeChipGroup {
 
 /** 칩은 글 하나에 최대 5개 */
 export const MAX_OFFICE_TAGS = 5;
-export const OFFICE_TIP_MAX = 100;
+/** 소개글 (예전 '한줄 꿀팁' 칸을 넓혀 써요) */
+export const OFFICE_TIP_MAX = 300;
 export const OFFICE_PHOTO_MAX = 5;
 
 export const OFFICE_CHIPS: Record<OfficeKind, OfficeChipGroup[]> = {
@@ -195,8 +196,107 @@ export interface WorkplaceDto {
   y: number;
 }
 
+/* ---------- 글 꾸미기 (OfficePost.meta) ---------- */
+
+export const OFFICE_TITLE_MAX = 40;
+export const MAX_OFFICE_HASHTAGS = 5;
+export const MAX_OFFICE_MENUS = 3;
+export const OFFICE_MENU_NAME_MAX = 20;
+export const OFFICE_COMMENT_MAX = 300;
+
+/** 이럴 때 추천 (여러 개) */
+export const OFFICE_SITUATIONS = [
+  { id: "solo", emoji: "🙋", label: "혼밥" },
+  { id: "team", emoji: "👥", label: "팀 점심" },
+  { id: "guest", emoji: "🤝", label: "손님 접대" },
+  { id: "quick", emoji: "⚡", label: "빠른 점심" },
+  { id: "treat", emoji: "🎉", label: "기분 내는 날" },
+  { id: "after", emoji: "☕", label: "점심 후 카페" },
+] as const;
+export type OfficeSituation = (typeof OFFICE_SITUATIONS)[number]["id"];
+
+export interface OfficeMenu {
+  name: string;
+  /** 원 (없으면 가격 모름) */
+  price?: number;
+}
+
+export interface OfficeMeta {
+  title?: string;
+  /** 1~5 */
+  rating?: number;
+  menus?: OfficeMenu[];
+  hashtags?: string[];
+  situations?: OfficeSituation[];
+}
+
+const oneLine = (v: unknown, max: number) => (typeof v === "string" ? v.replace(/s+/g, " ").trim().slice(0, max) : "");
+
+/** "#점심 맛집!" → "점심맛집" (한글·영어·숫자·_ 만, 15자) */
+export function cleanOfficeHashtag(v: string) {
+  return v.replace(/^#+/, "").replace(/[^0-9A-Za-z가-힣ㄱ-ㅎㅏ-ㅣ_]/g, "").slice(0, 15);
+}
+
+/** 화면·서버 공용: 알 수 없는 값·범위 밖은 빼요. 비어 있으면 {} */
+export function cleanOfficeMeta(raw: unknown): OfficeMeta {
+  const b = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : {};
+  const out: OfficeMeta = {};
+  const title = oneLine(b.title, OFFICE_TITLE_MAX);
+  if (title) out.title = title;
+  const rating = Math.round(Number(b.rating));
+  if (rating >= 1 && rating <= 5) out.rating = rating;
+  if (Array.isArray(b.menus)) {
+    const menus: OfficeMenu[] = [];
+    for (const m of b.menus) {
+      const o = m && typeof m === "object" ? (m as Record<string, unknown>) : {};
+      const name = oneLine(o.name, OFFICE_MENU_NAME_MAX);
+      if (!name) continue;
+      const price = Math.round(Number(o.price));
+      menus.push(price > 0 && price <= 1_000_000 ? { name, price } : { name });
+      if (menus.length >= MAX_OFFICE_MENUS) break;
+    }
+    if (menus.length) out.menus = menus;
+  }
+  if (Array.isArray(b.hashtags)) {
+    const tags = [...new Set(b.hashtags.filter((t): t is string => typeof t === "string").map(cleanOfficeHashtag).filter(Boolean))].slice(0, MAX_OFFICE_HASHTAGS);
+    if (tags.length) out.hashtags = tags;
+  }
+  if (Array.isArray(b.situations)) {
+    const ids = OFFICE_SITUATIONS.map((s) => s.id as string);
+    const sits = [...new Set(b.situations.filter((s): s is OfficeSituation => typeof s === "string" && ids.includes(s)))];
+    if (sits.length) out.situations = sits;
+  }
+  return out;
+}
+
+/** 제목을 비워 두면 칩으로 만들어요: "빨리 나와요 · 진국밥" */
+export function autoOfficeTitle(kind: OfficeKind, tags: string[], placeName: string) {
+  const c = tags.map((t) => chipOfOffice(kind, t)).find(Boolean);
+  return c ? `${c.label} · ${placeName}` : placeName;
+}
+
+export function priceText(won: number) {
+  return `${won.toLocaleString("ko-KR")}원`;
+}
+
+export interface OfficeCommentDto {
+  id: string;
+  nickname: string;
+  label: string;
+  text: string;
+  createdAt: string;
+  mine: boolean;
+}
+
 export interface OfficePostDto {
   id: string;
+  /** 보여 줄 제목 (직접 쓴 제목, 없으면 칩으로 만든 제목) */
+  title: string;
+  /** 꾸미기 원본 (글쓰기 고치기에서 씀) */
+  meta: OfficeMeta;
+  comments: number;
+  saves: number;
+  savedByMe: boolean;
   place: { id: string; name: string; kind: OfficeKind; category: OfficeCategory; address: string; x: number; y: number };
   tags: string[];
   tip: string | null;
