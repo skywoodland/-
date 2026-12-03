@@ -292,6 +292,8 @@ export interface GenerateCourseRequest {
   region: string;
   /** 고른 지역 (최대 2곳). 서버는 지역마다 따로 장소를 찾아 섞어요 */
   regions?: string[];
+  /** regions와 같은 순서의 중심 좌표 ([📍 내 위치]로 고른 지역처럼 좌표를 아는 곳). 없으면 서버가 이름으로 찾아요 */
+  regionCoords?: ({ x: number; y: number } | null)[];
   day: string; // 월~일
   timeSlot: string; // "10:00~21:00" (예전 코스는 오전/오후/저녁/하루 종일)
   mustVisit: string[];

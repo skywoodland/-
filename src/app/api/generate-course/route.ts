@@ -36,6 +36,17 @@ function mustPlacesOf(v: unknown): MustPlace[] | undefined {
   });
 }
 
+/** 지역 중심 좌표 (한국 범위 밖이거나 이상한 값은 null) */
+function regionCoordsOf(v: unknown): ({ x: number; y: number } | null)[] | undefined {
+  if (!Array.isArray(v)) return undefined;
+  return v.slice(0, 2).map((c) => {
+    const o = (c ?? {}) as Record<string, unknown>;
+    const x = typeof o.x === "number" && o.x >= 124 && o.x <= 132 ? o.x : undefined;
+    const y = typeof o.y === "number" && o.y >= 33 && o.y <= 39 ? o.y : undefined;
+    return x && y ? { x, y } : null;
+  });
+}
+
 function validate(body: unknown): GenerateCourseRequest | string {
   const b = (body ?? {}) as Record<string, unknown>;
   const req: GenerateCourseRequest = {
@@ -43,6 +54,7 @@ function validate(body: unknown): GenerateCourseRequest | string {
     tasteCards: strList(b.tasteCards, 12, 20),
     title: str(b.title, 30),
     regions: strList(b.regions, 2, 30),
+    regionCoords: regionCoordsOf(b.regionCoords),
     region: "",
     day: str(b.day, 1),
     timeSlot: str(b.timeSlot, 20),
@@ -56,6 +68,8 @@ function validate(body: unknown): GenerateCourseRequest | string {
   };
   // 지역은 최대 2곳. 예전 화면처럼 region 하나만 보내도 돼요
   if (!req.regions?.length) req.regions = str(b.region, 30) ? [str(b.region, 30)] : [];
+  // 좌표는 지역 이름과 짝이 맞을 때만 써요 (같은 지역이 두 번 오면 짝이 어긋나니 버려요)
+  if (req.regionCoords && (req.regionCoords.length !== req.regions.length || new Set(req.regions).size !== req.regions.length)) req.regionCoords = undefined;
   req.regions = [...new Set(req.regions)];
   req.region = req.regions.join(", ");
   if (!req.region) return "지역을 입력해 주세요";

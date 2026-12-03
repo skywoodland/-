@@ -3,8 +3,9 @@
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Bell, CalendarDays, Check, ChevronDown, CircleCheck, Loader2, Minus, Pencil, Plus, RefreshCw, RotateCcw, Search, Sparkles, TriangleAlert, X } from "lucide-react";
+import { Bell, CalendarDays, Check, ChevronDown, CircleCheck, Loader2, LocateFixed, Minus, Pencil, Plus, RefreshCw, RotateCcw, Search, Sparkles, TriangleAlert, X } from "lucide-react";
 import { api } from "@/lib/api";
+import { LOOSE_ACCURACY_M, findMySpot } from "@/lib/geo";
 import { TIME_SLOTS } from "@/lib/mock";
 import { MAX_REGION_GAP_KM, WARN_REGION_GAP_KM, cleanRegionName, exampleTitle, kmBetween, pickRegions, regionCoord } from "@/lib/regions";
 import { HScroll } from "@/components/DesktopScroll";
@@ -81,6 +82,8 @@ interface Draft {
   mustPlaces?: Record<string, MustPlace>;
   /** 고른 지역 이름 → 중심 좌표 */
   centers?: Record<string, XY>;
+  /** [📍 내 위치]로 고른 지역 이름 */
+  here?: string | null;
   mustInput: string;
   /** 코스 구성 (직접 바꿨을 때만) */
   mix?: CourseMix | null;
@@ -176,6 +179,10 @@ function NewCourseForm() {
   const [centers, setCenters] = useState<Record<string, XY>>({});
   /** 근처 지역을 찾는 중 (추천 칩 자리에 표시) */
   const [nearLoading, setNearLoading] = useState(false);
+  /** [📍 내 위치]로 고른 지역 이름 (좌표를 서버에 함께 보내요) */
+  const [hereName, setHereName] = useState<string | null>(null);
+  const [locating, setLocating] = useState(false);
+  const [locError, setLocError] = useState<string | null>(null);
   const [modes, setModes] = useState<MoveMode[]>(["walk", "transit"]);
   /** 이번 코스에서 이동 수단을 직접 바꿨는지 (안 바꿨으면 프로필 기본값을 따라가요) */
   const [modesTouched, setModesTouched] = useState(false);
@@ -230,6 +237,7 @@ function NewCourseForm() {
       setMustVisit(d.mustVisit ?? []);
       setMustPlaces(d.mustPlaces ?? {});
       setCenters(d.centers ?? {});
+      setHereName(typeof d.here === "string" ? d.here : null);
       setMustInput(d.mustInput ?? "");
       if (d.mix) {
         setMix(clampMix(d.mix, d.startMin ?? DEFAULT_START, d.endMin ?? DEFAULT_END));
@@ -298,6 +306,7 @@ function NewCourseForm() {
         mustVisit,
         mustPlaces,
         centers,
+        here: hereName,
         mustInput,
         mix: mixTouched ? mix : null,
         noteOn,
@@ -305,7 +314,7 @@ function NewCourseForm() {
       };
       localStorage.setItem(DRAFT_KEY, JSON.stringify(draft));
     } catch {}
-  }, [ready, dirty, profileId, title, regions, picked, date, startMin, endMin, modes, modesTouched, mustVisit, mustPlaces, centers, mustInput, mix, mixTouched, noteOn, note]);
+  }, [ready, dirty, profileId, title, regions, picked, date, startMin, endMin, modes, modesTouched, mustVisit, mustPlaces, centers, hereName, mustInput, mix, mixTouched, noteOn, note]);
 
   /* ---- 시간대가 바뀌면 코스 구성도 맞춰요 (직접 바꿨으면 최대값 안으로만) ---- */
   useEffect(() => {
@@ -327,6 +336,8 @@ function NewCourseForm() {
     setMustVisit([]);
     setMustPlaces({});
     setCenters({});
+    setHereName(null);
+    setLocError(null);
     setMustInput("");
     setModesTouched(false);
     setModes(defaultModes(profile?.taste));
@@ -393,16 +404,17 @@ function NewCourseForm() {
     else setRegions(pickRegions(REGION_CHIPS));
   };
   /** 지역 고르기/빼기 (최대 2곳). at은 검색으로 고른 곳의 좌표 */
-  const toggleRegion = (r: string, at?: XY) => {
+  const toggleRegion = (r: string, at?: XY): boolean => {
     const v = cleanRegionName(r);
-    if (!v) return;
+    if (!v) return false;
     if (picked.includes(v)) {
       setPicked(picked.filter((x) => x !== v));
-      return;
+      if (v === hereName) setHereName(null);
+      return false;
     }
     if (picked.length >= MAX_REGIONS) {
       app.toast(`지역은 ${MAX_REGIONS}곳까지 고를 수 있어요. 하나를 빼고 골라 주세요`);
-      return;
+      return false;
     }
     const here = at ?? centers[v] ?? regionCoord(v);
     // 두 번째 지역이 너무 멀면 막아요 (하루 코스로 오갈 수 없는 거리)
@@ -412,7 +424,7 @@ function NewCourseForm() {
       const km = kmBetween(here, there);
       if (km > MAX_REGION_GAP_KM) {
         app.toast(`${first}와(과) ${v}은(는) 약 ${Math.round(km)}km 떨어져 있어 한 코스로 묶을 수 없어요. 가까운 지역을 골라 주세요`);
-        return;
+        return false;
       }
     }
     if (here) setCenters((c) => ({ ...c, [v]: here }));
@@ -422,7 +434,44 @@ function NewCourseForm() {
     if (!picked.length) loadNearby(v, here, [v]);
     // 지역을 고를 때마다 그 지역 이름이 들어간 다른 제목 예시를 보여 줘요
     setTitleSeed((s) => s + 1 + Math.floor(Math.random() * 7));
+    return true;
   };
+  // 위치를 찾는 동안 다른 지역을 고를 수 있어서, 찾은 뒤에는 그때의 최신 함수로 넣어요
+  const toggleRef = useRef(toggleRegion);
+  toggleRef.current = toggleRegion;
+
+  /** [📍 내 위치]: 위치 권한 → 동네 이름(가까운 역 우선) → 고른 지역으로. 이미 골랐으면 다시 누를 때 빠져요 */
+  const pickHere = async () => {
+    if (locating) return;
+    if (hereName && picked.includes(hereName)) {
+      toggleRegion(hereName);
+      return;
+    }
+    if (picked.length >= MAX_REGIONS) {
+      app.toast(`지역은 ${MAX_REGIONS}곳까지 고를 수 있어요. 하나를 빼고 골라 주세요`);
+      return;
+    }
+    setLocError(null);
+    setLocating(true);
+    try {
+      const spot = await findMySpot();
+      const at = { x: spot.x, y: spot.y };
+      const name = cleanRegionName(spot.name);
+      if (picked.includes(name)) {
+        // 같은 이름을 이미 골랐으면 중심만 내 위치로 맞춰요
+        setCenters((c) => ({ ...c, [name]: at }));
+        setHereName(name);
+      } else if (toggleRef.current(name, at)) {
+        setHereName(name);
+      }
+      if (spot.accuracy > LOOSE_ACCURACY_M) app.toast(`위치 오차가 약 ${(spot.accuracy / 1000).toFixed(1)}km라 정확하지 않을 수 있어요`);
+    } catch (e) {
+      setLocError(e instanceof Error ? e.message : "지금 위치를 찾지 못했어요");
+    } finally {
+      setLocating(false);
+    }
+  };
+  const hereOn = !!hereName && picked.includes(hereName);
   /** 고른 두 지역 사이 거리 (km, 모르면 undefined) */
   const regionGapKm = (() => {
     if (picked.length < 2) return undefined;
@@ -497,6 +546,8 @@ function NewCourseForm() {
       title: finalTitle,
       region,
       regions: picked,
+      // 내 위치로 고른 지역은 그 좌표를 중심으로 (나머지는 서버가 이름으로 찾아요)
+      ...(hereOn ? { regionCoords: picked.map((p) => (p === hereName ? centers[p] ?? null : null)) } : {}),
       day,
       timeSlot,
       mustVisit: must,
@@ -683,50 +734,39 @@ function NewCourseForm() {
 
         {/* 3. 지역/날짜/시간대 */}
         <Field ref={regionRef} step={3} label="언제, 어디로 가나요?" flash={flash === "region"} flashText="어디로 갈지 골라 주세요">
-          <div className="mb-2 flex items-center justify-between">
-            <p className="text-xs font-medium text-gray-500">
-              지역 <span className="text-gray-400">· 최대 {MAX_REGIONS}곳</span>
-            </p>
-            <button onClick={shuffleRegions} className="flex h-8 items-center gap-1 text-xs font-medium text-gray-500">
-              <RefreshCw size={12} /> 다른 지역 보기
+          <p className="mb-2 text-xs font-medium text-gray-500">
+            지역 <span className="text-gray-400">· 최대 {MAX_REGIONS}곳</span>
+          </p>
+          {/* 내가 정하는 방법 두 가지 (내 위치 · 직접 입력) → 아래에 추천 지역 3곳 */}
+          <div className="grid grid-cols-2 gap-2">
+            <button
+              onClick={pickHere}
+              aria-pressed={hereOn}
+              aria-busy={locating}
+              className={cn(
+                "flex h-11 min-w-0 items-center justify-center gap-1.5 rounded-2xl border px-3 text-sm font-semibold transition-colors",
+                hereOn ? "border-primary bg-primary-soft text-primary" : "border-line bg-sand text-foreground",
+              )}
+            >
+              {locating ? <Loader2 size={16} className="shrink-0 animate-spin" /> : <LocateFixed size={16} className={cn("shrink-0", !hereOn && "text-primary")} />}
+              <span className="truncate">{locating ? "위치 찾는 중…" : hereOn ? `내 위치 · ${hereName}` : "내 위치"}</span>
             </button>
-          </div>
-          {/* 직접 고른 지역(추천 칩에 없는 곳)을 앞에, 이어서 추천 지역, 마지막은 [직접 입력] */}
-          <div className="flex flex-wrap gap-2">
-            {[...picked, ...regions.filter((r) => !picked.includes(r))].map((r) => {
-              const on = picked.includes(r);
-              return (
-                <button
-                  key={r}
-                  onClick={() => toggleRegion(r)}
-                  aria-pressed={on}
-                  aria-label={on ? `${r} 빼기` : r}
-                  className={cn(
-                    "flex h-10 items-center gap-1 rounded-full border px-4 text-sm font-semibold",
-                    on ? "border-primary bg-primary text-white" : "border-gray-200 text-gray-600",
-                  )}
-                >
-                  {r}
-                  {on && <X size={14} className="-mr-1" />}
-                </button>
-              );
-            })}
-            {nearLoading && (
-              <span className="flex h-10 items-center gap-1 px-2 text-xs text-gray-400">
-                <Loader2 size={13} className="animate-spin" /> 근처 지역 찾는 중
-              </span>
-            )}
             <button
               onClick={() => setCustomOpen((v) => !v)}
               aria-expanded={customOpen}
               className={cn(
-                "flex h-10 items-center gap-1 rounded-full border px-4 text-sm font-semibold",
-                customOpen ? "border-foreground bg-foreground text-white" : "border-gray-200 text-gray-600",
+                "flex h-11 items-center justify-center gap-1.5 rounded-2xl border px-3 text-sm font-semibold transition-colors",
+                customOpen ? "border-foreground bg-foreground text-white" : "border-line bg-sand text-foreground",
               )}
             >
-              <Search size={14} /> 직접 입력
+              <Search size={16} className="shrink-0" /> 직접 입력
             </button>
           </div>
+          {locError && (
+            <p className="mt-1.5 flex items-start gap-1 text-xs leading-relaxed text-primary-strong">
+              <TriangleAlert size={12} className="mt-0.5 shrink-0" /> {locError}
+            </p>
+          )}
           {customOpen && (
             <div className="mt-2">
               <PlaceSearch
@@ -744,12 +784,41 @@ function NewCourseForm() {
               />
             </div>
           )}
+          <div className="mt-3 mb-1.5 flex items-center justify-between">
+            <p className="text-[11px] font-medium text-gray-400">{picked.length ? "고른 지역 · 추천" : "추천 지역"}</p>
+            <button onClick={shuffleRegions} className="-my-1 flex h-8 items-center gap-1 text-xs font-medium text-gray-500">
+              <RefreshCw size={12} className={cn(nearLoading && "animate-spin")} /> 다른 지역 보기
+            </button>
+          </div>
+          {/* 고른 지역(추천 칩에 없는 곳)을 앞에, 이어서 추천 지역 */}
+          <div className="flex flex-wrap gap-2">
+            {[...picked, ...regions.filter((r) => !picked.includes(r))].map((r) => {
+              const on = picked.includes(r);
+              const mine = on && r === hereName;
+              return (
+                <button
+                  key={r}
+                  onClick={() => toggleRegion(r)}
+                  aria-pressed={on}
+                  aria-label={on ? `${r} 빼기` : r}
+                  className={cn(
+                    "flex h-10 items-center gap-1 rounded-full border px-4 text-sm font-semibold",
+                    on ? "border-primary bg-primary text-white" : "border-line bg-surface text-gray-600",
+                  )}
+                >
+                  {mine && <LocateFixed size={13} className="-ml-1" aria-label="내 위치" />}
+                  {r}
+                  {on && <X size={14} className="-mr-1" />}
+                </button>
+              );
+            })}
+          </div>
           <p className="mt-1.5 text-xs text-gray-500">
             {picked.length >= MAX_REGIONS
               ? `${picked.join(", ")} 두 곳을 오가며 코스를 짜요. 바꾸려면 하나를 눌러 빼 주세요`
               : picked.length === 1
                 ? `${picked[0]} 근처 지역을 추천해 드렸어요. 한 곳 더 고르면 두 지역을 이어서 코스를 짜요`
-                : "추천 지역을 누르거나, [직접 입력]으로 역·동네를 검색해 골라 주세요"}
+                : "내 위치나 추천 지역을 누르거나, [직접 입력]으로 역·동네를 검색해 골라 주세요"}
           </p>
           {regionGapKm !== undefined && regionGapKm > WARN_REGION_GAP_KM && (
             <p className="mt-1 flex items-center gap-1 text-xs font-semibold text-primary">

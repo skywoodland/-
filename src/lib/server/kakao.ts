@@ -170,6 +170,11 @@ const AREA_SWEEP: { code: string; bucket: TasteQuery["bucket"]; label: string; p
   { code: "CT1", bucket: "play", label: "놀거리", pages: 1 },
 ];
 
+/** 좌표만 아는 지역 중심을 장소 모양으로 (거리 계산·중심 잡기에만 써요) */
+function coordPlace(name: string, x: number, y: number): KakaoPlace {
+  return { id: `here-${x.toFixed(4)},${y.toFixed(4)}`, name, categoryName: "", groupCode: "", address: "", phone: "", x, y, url: "", bucket: "play", slot: "ACTIVITY" };
+}
+
 /** "IBK연금보험 파스타" → "파스타" (검색어 앞에 붙은 지역 이름 떼기) */
 function stripRegion(keywordText: string, region: string) {
   return keywordText.startsWith(`${region} `) ? keywordText.slice(region.length + 1).trim() : keywordText;
@@ -278,6 +283,8 @@ export async function collectPlaces(input: {
   region: string;
   /** 고른 지역 (최대 2곳). 2곳이면 지역마다 따로 찾아 고르게 섞어요. 없으면 region 하나 */
   regions?: string[];
+  /** regions와 같은 순서의 중심 좌표 ([📍 내 위치]처럼 좌표를 아는 지역은 이름으로 다시 찾지 않아요) */
+  regionCoords?: ({ x: number; y: number } | null)[];
   tasteCards: string[];
   timeSlot: string;
   mustVisit: string[];
@@ -329,7 +336,14 @@ export async function collectPlaces(input: {
   };
   const [hits, regionCenters] = await Promise.all([
     Promise.all(input.mustVisit.map((name, i) => findMust(name, i))),
-    Promise.all(regions.map((r) => keyword(key, r, { size: 1 }).then((x) => x[0] as KakaoPlace | undefined))),
+    Promise.all(
+      regions.map((r, i) => {
+        // 좌표를 아는 지역(내 위치)은 그 자리를 중심으로 (역 이름으로 다시 찾으면 몇백 m 어긋나요)
+        const at = input.regionCoords?.[i];
+        if (at) return Promise.resolve<KakaoPlace | undefined>(coordPlace(r, at.x, at.y));
+        return keyword(key, r, { size: 1 }).then((x) => x[0] as KakaoPlace | undefined);
+      }),
+    ),
   ]);
   input.mustVisit.forEach((name, i) => {
     const hit = hits[i];
