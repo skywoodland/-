@@ -1,4 +1,5 @@
-import { NextResponse } from "next/server";
+import { NextResponse, after } from "next/server";
+import { publishEvents, recordPlaceEvents } from "@/lib/server/placeEvents";
 import type { Prisma } from "@/generated/prisma/client";
 import { db, writePublishMeta } from "@/lib/server/db";
 import { cleanPublishMeta } from "@/lib/server/publishMeta";
@@ -97,6 +98,16 @@ export const POST = withUser<Ctx>(async (user, { params }, req) => {
     return { updated, reward };
   });
   const metaSaved = await writePublishMeta(id, meta);
+  // 행동 기록: 남은 장소 kept · 사진 올린 장소 verified · 별점 rated (같은 코스에서는 장소·종류마다 한 번만, 응답 뒤에)
+  const ratings = Object.fromEntries(
+    Object.entries(meta.stops ?? {}).flatMap(([k, m]) => (typeof m.rating === "number" ? [[Number(k), m.rating]] : [])),
+  ) as Record<number, number>;
+  after(() =>
+    recordPlaceEvents(
+      publishEvents(stops, photos.map((p) => p.stopIndex), ratings),
+      { courseId: id, userId: user.id, region: course.region },
+    ),
+  );
 
   return NextResponse.json({
     course: toMyCourse(result.updated),

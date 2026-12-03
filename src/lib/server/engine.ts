@@ -34,6 +34,7 @@ import { enforceQualityAndHours } from "./verify";
 import { courseSeed, rngFor } from "./rng";
 import { buildShortlists, prefetchOrder, scorePlace, type ScoreContext } from "./score";
 import { prefetchPlaceStats } from "./placeStats";
+import { readPlaceFeedback } from "./placeEvents";
 
 // 예전 위치에서 가져다 쓰는 곳(alternatives·places/nearby)을 위해 그대로 내보내요
 export { toPlace } from "./toPlace";
@@ -166,14 +167,19 @@ export async function generateRealCourse(
     avoidIds: opts.avoidIds,
   };
   const tQ = Date.now();
-  const pre = await prefetchPlaceStats(
-    prefetchOrder(blueprint.slots, candidates, scoreCtx).map((k) => ({ id: k.id, name: k.name, address: k.address, x: k.x, y: k.y })),
-    placesEnabled() ? {} : { maxCalls: 0 },
-  );
+  // 행동 집계(3단계: 바꾸기·우승·인증·별점·최근 노출)는 구글 미리 조회와 함께 읽어요 (표가 없으면 빈 값)
+  const [pre, feedback] = await Promise.all([
+    prefetchPlaceStats(
+      prefetchOrder(blueprint.slots, candidates, scoreCtx).map((k) => ({ id: k.id, name: k.name, address: k.address, x: k.x, y: k.y })),
+      placesEnabled() ? {} : { maxCalls: 0 },
+    ),
+    readPlaceFeedback(candidates.map((k) => k.id)),
+  ]);
   scoreCtx.stats = pre.stats;
+  scoreCtx.feedback = feedback;
   const shortlists = buildShortlists(blueprint.slots, candidates, scoreCtx, rngFor(seed, "shortlist"));
   lap(
-    `후보 품질 (캐시 ${pre.hits}곳 · 미리 조회 ${pre.calls}곳${pre.late ? ` · 늦어서 못 씀 ${pre.late}곳` : ""} · 칸별 후보 ${shortlists.map((s) => s.places.length).join("/")})`,
+    `후보 품질 (캐시 ${pre.hits}곳 · 행동 기록 ${feedback.size}곳 · 미리 조회 ${pre.calls}곳${pre.late ? ` · 늦어서 못 씀 ${pre.late}곳` : ""} · 칸별 후보 ${shortlists.map((s) => s.places.length).join("/")})`,
     tQ,
   );
 

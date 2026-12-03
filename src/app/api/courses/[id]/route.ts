@@ -1,4 +1,6 @@
-import { NextResponse } from "next/server";
+import { NextResponse, after } from "next/server";
+import type { EditorStop } from "@/lib/types";
+import { diffCourseEvents, recordPlaceEvents } from "@/lib/server/placeEvents";
 import { db } from "@/lib/server/db";
 import { toMyCourse } from "@/lib/server/mappers";
 import { jsonError, withUser } from "@/lib/server/session";
@@ -26,9 +28,15 @@ export const PATCH = withUser<Ctx>(async (user, { params }, req) => {
   if (validDay(b.day)) data.dayOfWeek = b.day;
   if (Number.isInteger(b.startMin) && (b.startMin as number) >= 0 && (b.startMin as number) < 24 * 60) data.startMin = b.startMin as number;
   const prisma = db();
-  const own = await prisma.course.findFirst({ where: { id, userId: user.id }, select: { id: true } });
+  const own = await prisma.course.findFirst({ where: { id, userId: user.id }, select: { id: true, spots: true, region: true } });
   if (!own) return jsonError(404, "코스를 찾을 수 없어요");
   const row = await prisma.course.update({ where: { id }, data });
+  // 행동 기록: 이전 장소 목록과 비교해 바뀜·빠짐·월드컵 우승·새로 들어감 (응답 뒤에, 실패해도 저장에는 영향 없음)
+  if (data.spots) {
+    const prev = (Array.isArray(own.spots) ? own.spots : []) as unknown as EditorStop[];
+    const events = diffCourseEvents(prev, data.spots as unknown as EditorStop[]);
+    if (events.length) after(() => recordPlaceEvents(events, { courseId: id, userId: user.id, region: own.region }));
+  }
   return NextResponse.json({ course: toMyCourse(row) });
 });
 

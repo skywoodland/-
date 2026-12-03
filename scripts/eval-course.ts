@@ -7,6 +7,7 @@
  *  ③ 영업 안 하는 곳 비율 (구글 영업시간이 있을 때만)
  *  ④ 평균 생성 시간 · 카카오 호출 수
  *  ⑤ 장소 품질 (2026-12-03, 2단계): 평균 구글 평점 · 평점 4.2 이상 비율 · 구글 호출 수 · PlaceStat 캐시 적중률
+ *  ⑥ 노출 쏠림 (2026-12-03, 3단계): 노출 상위 10곳 비중 = 가장 자주 나온 10곳이 전체 코스 장소 자리에서 차지하는 비율
  *
  * 실행 (프로젝트 폴더에서):
  *   npx vite-node --config vitest.config.ts scripts/eval-course.ts -- --n 20 --no-ai
@@ -18,6 +19,8 @@
  *   --mock-google        구글 장소 조회도 가짜 동네의 결정적 평점·리뷰·영업시간으로 (--mock-kakao와 함께). --google-latency 250
  *   --rating any         취향의 '가게 고르는 기준' (any | high | proven | hidden)
  *   --warm 40            측정 전에 다른 사용자 코스 40개로 PlaceStat 캐시를 데워요 (한동안 운영한 동네 흉내, 측정에는 안 넣음)
+ *   --feedback           행동 보정(3단계)을 켜요: 만든 코스마다 shown을 메모리 집계에 기록해 다음 코스의 노출 패널티에 반영 (DB는 안 건드려요).
+ *                        빼면 PLACE_FEEDBACK=off로 행동 보정 없이 (= 보정 전 숫자)
  *   --region 성수동 --time 11:00~20:00 --day 토
  *   --json out.json      코스별 결과 저장
  *   --verbose            서버 로그 보기
@@ -54,6 +57,13 @@ const MOCK_GOOGLE = flag("mock-google");
 const GOOGLE_LATENCY = Number(opt("google-latency", "250"));
 const RATING = opt("rating", "any") as NonNullable<TasteDetail["ratingMode"]>;
 const WARM = Number(opt("warm", "0"));
+const FEEDBACK = flag("feedback");
+if (FEEDBACK) {
+  // 행동 집계는 메모리만 (측정용으로 DB를 건드리지 않게)
+  delete process.env.DATABASE_URL;
+} else {
+  process.env.PLACE_FEEDBACK = "off";
+}
 
 /* ------------------------------ 고정 입력 ------------------------------ */
 
@@ -392,6 +402,20 @@ async function statCounters(): Promise<{ hits: number; misses: number } | undefi
   }
 }
 
+/** --feedback: 만든 코스를 행동 집계에 shown으로 기록 (3단계 전 엔진이면 아무것도 안 해요) */
+async function recordShown(courseId: string, course: MyCourse) {
+  if (!FEEDBACK) return;
+  try {
+    const mod = (await import("@/lib/server/placeEvents")) as {
+      recordPlaceEvents?: (e: unknown[], c: { courseId: string }) => Promise<number>;
+      shownEvents?: (s: EditorStop[]) => unknown[];
+    };
+    if (mod.recordPlaceEvents && mod.shownEvents) await mod.recordPlaceEvents(mod.shownEvents(course.stops), { courseId });
+  } catch {
+    /* 3단계 전 엔진 */
+  }
+}
+
 async function main() {
   if (!process.env.KAKAO_REST_API_KEY) {
     console.error("KAKAO_REST_API_KEY가 없어요. --mock-kakao로 가짜 동네에서 돌리거나 .env를 불러와 주세요");
@@ -406,7 +430,8 @@ async function main() {
   // --warm N: 다른 사용자 코스 N개를 먼저 만들어 캐시를 데워 둬요 (서비스를 한동안 운영한 동네 흉내). 측정에는 안 넣어요
   const gen = generateRealCourse as unknown as (r: GenerateCourseRequest, o?: unknown) => Promise<{ course: MyCourse; notices?: string[] }>;
   for (let i = 0; i < WARM; i++) {
-    await gen(structuredClone(REQ), { seed: `warm-user-${i}|${date}|0` }).catch(() => undefined);
+    const w = await gen(structuredClone(REQ), { seed: `warm-user-${i}|${date}|0` }).catch(() => undefined);
+    if (w) await recordShown(`warm-${i}`, w.course);
     process.stdout.write(`\r캐시 데우기 ${i + 1}/${WARM}`);
   }
   if (WARM) process.stdout.write("\n");
@@ -421,6 +446,7 @@ async function main() {
       // 개편 전 엔진은 두 번째 인자를 무시해요 (그때는 늘 무작위)
       const { course, notices } = await gen(structuredClone(REQ), { seed });
       runs.push({ seed, ms: Date.now() - t0, kakao: kakaoCalls - k0, google: googleCalls - g0, course, notices });
+      await recordShown(`eval-${i}`, course);
     } catch (e) {
       runs.push({ seed, ms: Date.now() - t0, kakao: kakaoCalls - k0, google: googleCalls - g0, error: e instanceof Error ? e.message : String(e) });
     }
@@ -450,6 +476,8 @@ async function main() {
       freq.set(p.id, f);
     }
   const top = [...freq.values()].sort((a, b) => b.n - a.n).slice(0, 10);
+  const slotsTotal = [...freq.values()].reduce((a, f) => a + f.n, 0);
+  const top10Share = slotsTotal ? top.reduce((a, f) => a + f.n, 0) / slotsTotal : 0;
   // ② 체인 비율 · ③ 영업 안 하는 곳
   let total = 0, chains = 0, withHours = 0, closed = 0;
   for (const r of ok) {
@@ -494,6 +522,7 @@ async function main() {
       }
     console.log(`   후보 목록 쌍별 Jaccard 평균: ${(s / n).toFixed(3)} (코스당 후보 ${avg(promptCandidateIds.map((l) => l.length)).toFixed(0)}곳)`);
   }
+  console.log(`⑥ 노출 상위 10곳 비중: ${(top10Share * 100).toFixed(1)}% (전체 장소 자리 ${slotsTotal}개 중, 낮을수록 고르게 · 행동 보정 ${FEEDBACK ? "켬" : "끔"})`);
   console.log(`② 체인 비율: ${pct(chains, total)} (${chains}/${total})`);
   console.log(`③ 영업 안 하는 곳 비율: ${pct(closed, withHours)}${withHours ? ` (영업시간 확인된 ${withHours}곳 중)` : " (구글 영업시간 없음 — GOOGLE_PLACES_API_KEY가 있어야 측정돼요)"}`);
   console.log(`④ 평균 생성 시간: ${Math.round(avg(runs.map((r) => r.ms)))}ms · 코스당 카카오 호출 ${avg(runs.map((r) => r.kakao)).toFixed(1)}번${NO_AI ? "" : ` · AI 호출 ${aiCalls}`}${googleCalls ? ` · 코스당 구글 ${avg(runs.map((r) => r.google)).toFixed(1)}번` : ""}`);

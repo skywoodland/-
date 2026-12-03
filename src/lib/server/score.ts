@@ -1,7 +1,8 @@
 /**
  * 후보 장소 점수 + 칸별 shortlist (2026-12-03, 후보 품질 2단계). 서버 전용, 순수 함수.
  *
- * 점수(0~1 근처) = 품질 + 취향 적합도 + 동선 + 화제성 − 개인 기록 감점
+ * 점수(0~1 근처) = 품질 + 취향 적합도 + 동선 + 화제성 − 개인 기록 감점 + 행동 점수 − 노출 패널티
+ * - 행동 점수·노출 패널티(3단계, 2026-12-03): 모든 사용자의 장소 행동 집계(PlaceFeedback)로 보정. 가중치는 BEHAVIOR 한 곳에
  * - 품질: 구글 평점을 베이지안 평균 (v·R + m·C)/(v+m)으로 줄이고(리뷰 2개에 5.0점이 1등 하지 않게), 리뷰 수는 log로 보정.
  *   값이 없는 곳(구글에 없음·리뷰 5개 미만)은 0.5 = 중간값 → 동네 가게가 불리하지 않아요
  * - 가게 고르는 기준(ratingMode)마다 가중치가 달라요. '숨은 로컬'은 리뷰가 많은 곳(300개 넘음)을 감점
@@ -127,6 +128,78 @@ export function routePart(k: { x: number; y: number }, anchors: { x: number; y: 
   return clamp(1 - d / radius);
 }
 
+/* ------------------------------ 행동 보정 (3단계) ------------------------------ */
+
+/** 장소 행동 집계 (PlaceFeedback, 최근 노출은 지금 시점으로 감쇠한 값) */
+export interface FeedbackStat {
+  shown: number;
+  kept: number;
+  swapped: number;
+  removed: number;
+  won: number;
+  verified: number;
+  ratingSum: number;
+  ratingCount: number;
+  /** 최근 7일 노출 (시간상수 7일 감쇠) */
+  recentShown7d: number;
+}
+
+/**
+ * 행동 보정 가중치 — 여기 한 곳에서 조절해요 (2026-12-03).
+ * 비율은 모두 가상 표본(prior)으로 당겨서, 표본이 적은 곳은 영향이 작아요.
+ */
+export const BEHAVIOR = {
+  /** 가상 표본 수: 노출이 이만큼 쌓여야 실제 비율이 절반쯤 반영돼요 */
+  prior: 10,
+  /** 사전 비율 (기록이 없을 때 이렇게 본다고 가정) */
+  keepPrior: 0.3,
+  swapPrior: 0.2,
+  /** 빼기는 바꾸기의 절반 무게로 감점 (일정이 빡빡해서 뺀 경우도 많아서) */
+  removedWeight: 0.5,
+  /** 별점: 사전 평균 4.0, 가상 별점 3개 */
+  ratingPrior: 4.0,
+  ratingPriorN: 3,
+  /** 항목별 최대 영향 (점수 단위, 전체 점수는 0~1 근처) */
+  keep: 0.05,
+  won: 0.04,
+  verified: 0.03,
+  rating: 0.05,
+  swap: 0.08,
+  /** 행동 점수 합의 상한 (±) */
+  cap: 0.1,
+  /** 노출 패널티: 최근 7일 노출이 free회를 넘으면 1회당 per씩, 최대 max */
+  exposureFree: 3,
+  exposurePer: 0.005,
+  exposureMax: 0.05,
+};
+
+/**
+ * 행동 점수 (기록이 없으면 0, −cap~+cap).
+ * ① 끝까지 남음(kept)·월드컵 우승·사진 인증은 가점만 (사전 비율보다 높을 때)
+ * ② 바꾸기·빼기 비율이 사전 비율보다 높으면 감점
+ * ③ 게시 별점은 사전 평균 4.0 기준 위아래 (가상 별점 3개로 당겨요)
+ */
+export function behaviorPart(f: FeedbackStat | undefined, b = BEHAVIOR): number {
+  if (!f || (f.shown <= 0 && f.ratingCount <= 0)) return 0;
+  const n = Math.max(0, f.shown) + b.prior;
+  const keepRate = (f.kept + b.prior * b.keepPrior) / n;
+  const keep = clamp((keepRate - b.keepPrior) / (1 - b.keepPrior));
+  const won = clamp(f.won / n);
+  const verified = clamp(f.verified / n);
+  const swapRate = (f.swapped + b.removedWeight * f.removed + b.prior * b.swapPrior) / n;
+  const swap = clamp((swapRate - b.swapPrior) / (1 - b.swapPrior));
+  const avgRating = (f.ratingSum + b.ratingPriorN * b.ratingPrior) / (f.ratingCount + b.ratingPriorN);
+  const rating = clamp((avgRating - b.ratingPrior) / 1, -1, 1);
+  const total = b.keep * keep + b.won * won + b.verified * verified + b.rating * rating - b.swap * swap;
+  return clamp(total, -b.cap, b.cap);
+}
+
+/** 노출 패널티 (0 이상): 최근 7일 노출이 많은 곳을 살짝 내려 인기 몇 곳 쏠림을 막아요 */
+export function exposurePenalty(f: FeedbackStat | undefined, b = BEHAVIOR): number {
+  const r = f?.recentShown7d ?? 0;
+  return clamp((r - b.exposureFree) * b.exposurePer, 0, b.exposureMax);
+}
+
 /* ------------------------------ 합치기 ------------------------------ */
 
 export interface Weights {
@@ -157,6 +230,8 @@ export interface ScoreContext {
   stats?: Map<string, QualityStat>;
   /** 지난 코스에 들어간 카카오 id */
   avoidIds?: Set<string>;
+  /** 카카오 id → 행동 집계 (PlaceFeedback, 3단계). 없으면 행동 보정 없음 */
+  feedback?: Map<string, FeedbackStat>;
 }
 
 export interface PlaceScore {
@@ -165,6 +240,10 @@ export interface PlaceScore {
   taste: number;
   route: number;
   buzz: number;
+  /** 행동 점수 (−0.1~+0.1, 기록 없으면 0) */
+  behavior: number;
+  /** 노출 패널티 (0~0.05) */
+  exposure: number;
   /** 폐업·임시 휴업으로 알려진 곳 (shortlist에서 빼요) */
   closed: boolean;
 }
@@ -185,8 +264,12 @@ export function scorePlace(k: KakaoPlace, ctx: ScoreContext, slot?: BlueprintSlo
   let total = w.quality * quality + w.taste * taste + w.route * route + w.buzz * buzz;
   if (ctx.avoidIds?.has(k.id)) total -= HISTORY_PENALTY;
   if (k.requested) total += REQUEST_BONUS;
+  const fb = ctx.feedback?.get(k.id);
+  const behavior = behaviorPart(fb);
+  const exposure = exposurePenalty(fb);
+  total += behavior - exposure;
   const closed = stat?.status === "closedPermanently" || stat?.status === "closedTemporarily";
-  return { total: closed ? -1 : total, quality, taste, route, buzz, closed };
+  return { total: closed ? -1 : total, quality, taste, route, buzz, behavior, exposure, closed };
 }
 
 /* ------------------------------ 소프트맥스 샘플링 ------------------------------ */

@@ -233,3 +233,45 @@ model PlaceStat {
   @@index([fetchedAt])
 }
 
+/// 장소 행동 기록 (2026-12-03, 행동 기반 보정 3단계, supabase-upgrade-10.sql).
+/// 코스에 들어감·바뀜·빠짐·월드컵 우승·인증·별점을 한 줄씩. 사람은 userId로만 잇고(선택), 집계·리포트에는 쓰지 않아요
+model PlaceEvent {
+  id        String   @id @default(cuid())
+  /// 카카오 장소 id (숫자 문자열, "kakao-" 없이)
+  placeId   String
+  courseId  String
+  userId    String?
+  /// shown | kept | swapped_out | won | removed | verified | rated
+  type      String
+  /// rated일 때 별점 1~5
+  value     Float?
+  createdAt DateTime @default(now())
+
+  @@index([courseId])
+  @@index([placeId, type])
+  @@index([createdAt])
+}
+
+/// 장소 행동 집계 (PlaceEvent를 쓸 때마다 증분 갱신). 장소 단위만, 사람 정보 없음
+model PlaceFeedback {
+  /// 카카오 장소 id
+  id            String   @id
+  /// 리포트용 (마지막으로 본 이름·분류·코스 지역)
+  name          String?
+  category      String?
+  region        String?
+  shownCount    Int      @default(0)
+  keptCount     Int      @default(0)
+  swappedCount  Int      @default(0)
+  removedCount  Int      @default(0)
+  wonCount      Int      @default(0)
+  verifiedCount Int      @default(0)
+  ratingSum     Float    @default(0)
+  ratingCount   Int      @default(0)
+  /// 최근 노출 수 (시간상수 7일 지수 감쇠 = 꾸준한 노출이면 '최근 7일 노출 수'와 같아요). recentAt 기준 값
+  recentShown7d Float    @default(0)
+  recentAt      DateTime @default(now())
+  updatedAt     DateTime @default(now())
+
+  @@index([recentShown7d])
+}

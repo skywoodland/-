@@ -55,6 +55,7 @@
 - 가로로 넘기는 목록(`no-scrollbar` + `overflow-x-auto`)은 PC에서도 마우스로 끌고 휠로 넘길 수 있어요(`DesktopDragScroll`, 앱 전체). 프로필·날짜 줄은 `HScroll`로 PC에서 좌우 화살표도 보여요
 - DB 접근은 Prisma를 통해서만 합니다.
 - 장소 품질(구글 평점·리뷰·영업시간·네이버 블로그 글 수)은 `PlaceStat` 표에 카카오 id로 30일 캐시해요 (`src/lib/server/placeStats.ts`, 서버 메모리 → DB 두 겹, `prisma/supabase-upgrade-9.sql`). 표가 없는 DB에서도 캐시 없이 동작해요 (2026-12-03)
+- 장소 행동 기록은 `PlaceEvent`(한 줄씩) + `PlaceFeedback`(장소별 누적, 쓸 때 증분 갱신)에 남겨요 (`src/lib/server/placeEvents.ts`, `prisma/supabase-upgrade-10.sql`). 기록은 기존 API 안에서 `after()`로 응답 뒤에 하고, 표가 없거나 실패해도 저장·생성을 막지 않아요. 집계·리포트·점수에는 userId를 쓰지 않고 장소 단위만 봐요 (2026-12-03)
 - 이미지 업로드는 서버를 거치지 않고, 서버에서 발급한 S3 Presigned URL로 클라이언트가 직접 업로드합니다.
 - 로그인은 NextAuth.js의 Kakao, Naver 프로바이더만 사용합니다.
 
@@ -140,7 +141,7 @@
   - `mergeCandidates`: 분류별 목표 수는 그대로, 각 목록 안은 순위 가중 셔플(`rankWeight`, 1위 1 · 3위 0.5 · 9위 0.2). rng를 안 주면 예전처럼 순위 그대로(테스트용)
   - 내 지난 코스(최근 20개)에 들어간 곳은 목록 맨 뒤로 미뤄요 — 빼지는 않아서 모자라면 써요 (`history.ts`, `avoidLast`)
   - AI에 넣는 후보 목록 순서도 시드로 섞어요 (`ai.ts` `promptOrder`, 위치 편향 제거)
-  - 측정: `npx vite-node --config vitest.config.ts scripts/eval-course.ts -- --n 20 --no-ai [--mock-kakao] [--mock-google] [--rating any|high|proven|hidden] [--warm 60]` (장소 겹침 Jaccard·체인 비율·영업 안 하는 곳·생성 시간·카카오·구글 호출 수·평균 구글 평점·4.2 이상 비율·PlaceStat 캐시 적중률)
+  - 측정: `npx vite-node --config vitest.config.ts scripts/eval-course.ts -- --n 20 --no-ai [--mock-kakao] [--mock-google] [--rating any|high|proven|hidden] [--warm 60] [--feedback]` (장소 겹침 Jaccard·체인 비율·영업 안 하는 곳·생성 시간·카카오·구글 호출 수·평균 구글 평점·4.2 이상 비율·PlaceStat 캐시 적중률·노출 상위 10곳 비중)
 - **후보 품질 점수 · 칸별 shortlist** (2026-12-03, 2단계): 카카오 '정확도'는 품질이 아니라서, 후보 단계에서 품질을 봐요
   - 순서: 후보 수집 → PlaceStat 캐시 읽기 + 캐시에 없는 상위 후보를 구글로 미리 조회(`prefetchPlaceStats`, 칸마다 돌아가며 취향·동선 점수 높은 곳부터, 요청당 최대 `GOOGLE_PREFETCH_MAX_CALLS` 10곳, `GOOGLE_PREFETCH_TIMEOUT_MS` 2.5초까지만 기다리고 늦은 결과는 캐시에만) → 점수 → 칸별 shortlist → AI. 네이버 키(`NAVER_SEARCH_CLIENT_ID`·`SECRET`)가 있으면 블로그 글 수도 함께 저장, 없으면 건너뜀
   - 점수(`src/lib/server/score.ts`) = 품질 + 취향 적합도 + 동선 + 화제성 − 개인 기록 감점(0.12) + 직접 입력 요청 가산(0.15). 품질은 베이지안 평균 평점 (v·R + m·C)/(v+m) (C 4.0, m 20 · 검증된 인기 60 · 숨은 로컬 10) + 리뷰 수 log 보정. **값이 없는 곳(구글에 없음·리뷰 5개 미만)은 중간값 0.5**라 동네 가게가 불리하지 않아요. 놀거리는 품질 가중치 절반
@@ -148,6 +149,12 @@
   - 취향 적합도: 식사는 1순위 음식 계열 1 · 2순위 0.85 · 다른 계열 0.3, 놀거리는 고른 취미와 칸 성격(오래 머무는 활동·산책), 카페는 밸런스 게임 카페 선택. 동선은 필수 장소(없으면 검색 중심)에서 검색 반경 안 거리
   - shortlist(`buildShortlists`): 뼈대 칸마다 같은 종류 후보를 점수 소프트맥스(온도 `COURSE_SHORTLIST_TEMP` 0.08, 시드 `rngFor(seed, "shortlist")`)로 3~5곳(`COURSE_SHORTLIST_SIZE` 4). 한 후보는 한 칸에만, 같은 계열은 한 칸에 몰리지 않게, 폐업·휴업으로 알려진 곳은 빼요. AI에는 30곳 전체 대신 칸별 후보만 넘기고(`[실제 매장 목록 — 칸별 후보]`) AI는 고르고 순서·시간·설명만 정해요
   - 가드레일 교체(`pickReplacement`)와 예비안 순서(`orderAlternatives`)·구글 검증 예비 순서도 거리가 비슷하면 점수 높은 곳부터 (가드레일: 점수 0.1 ≈ 60m, 예비안·검증: 150m 단위 안에서)
+- **행동 기반 보정 · 노출 패널티** (2026-12-03, 3단계): 모든 사용자의 장소 행동으로 점수를 계속 보정해요
+  - 기록 종류(`PlaceEvent.type`): shown(코스에 들어감) · kept(게시·인증 때 남아 있음) · swapped_out(바꾸기·월드컵에서 밀려남) · won(월드컵 우승, 지금 장소가 이겨도) · removed(빼기) · verified(사진 인증) · rated(게시 별점, 값 포함). 필수 장소·카카오가 아닌 장소는 안 남기고, 같은 코스·장소·종류는 한 번만
+  - 기록 지점: 코스 저장 `POST /api/courses`(방금 AI가 만든 `my-…` 코스만, 복제는 제외) → shown · 코스 `PATCH`(이전 장소 목록과 자리 key로 비교: 바뀜·빠짐·새 자리·'이미 본 후보'가 늘면 우승. 다시 짜기로 새 자리가 함께 생기면 빠진 곳은 swapped_out) · 게시 `POST /api/courses/[id]/publish` → kept·verified·rated(`publishMeta` 장소별 별점)
+  - 집계 `PlaceFeedback`: 장소마다 노출·남김·바꿈·뺌·우승·인증 수, 별점 합·개수, 최근 7일 노출(`recentShown7d`, 시간상수 7일 지수 감쇠 — 꾸준한 노출이면 7일 노출 수와 같음). 생성 때 구글 미리 조회와 함께 읽어요(서버 메모리 10분)
+  - 점수(`score.ts`, 가중치는 `BEHAVIOR` 한 곳): 행동 점수 = 남김 비율(가상 표본 10, 사전 0.3)·우승·인증·별점(사전 평균 4.0, 가상 3개) 가점 − 바꾸기 비율(빼기는 절반 무게, 사전 0.2) 감점, 합 ±0.1. 표본이 적으면 영향이 작아요. 노출 패널티 = 최근 7일 노출이 3회 넘으면 회당 0.005, 최대 0.05 (인기 몇 곳 쏠림 방지)
+  - 끄기 `PLACE_FEEDBACK=off`. 관찰: `npx vite-node --config vitest.config.ts scripts/place-report.ts -- --min 5` (바꾸기 비율 높은 장소·분류·지역, 노출 쏠림 상위). `eval-course.ts`는 ⑥ 노출 상위 10곳 비중, `--feedback`이면 만든 코스를 메모리 집계에 기록해 노출 패널티까지 측정
 - **서버 가드레일** (2026-12-02, `src/lib/server/guards.ts`, 순서는 `engine.ts`의 `applyGuards`): 종류별 상한·카페 연속 금지·술집은 마지막 → 점심·저녁 같은 계열 금지 → 거리 → 시간 맞추기(`fitSchedule`: 식사를 목표 시각에 고정하고 그 사이 구간마다 범위 안에서 조정, 남으면 여유 시간 최대 30분(식사 앞 60분) → 첫 구간이면 시작을 늦추고 마지막이면 일찍 끝냄) → 식사 시각(07:00~14:00, 17:00~20:30 시작)·시간대 성격(술집 18시 이후, 미술관 17시 전, 카페 21시 전)
 - **구글 검증** (2026-12-02, `src/lib/server/verify.ts`): 코스 장소 + 예비 후보만 동시에 조회 (1차: 코스 + 평점 기준이 있으면 칸마다 예비 1곳, 2차: 못 찾은 칸만 예비 2곳, 코스당 최대 14곳 `GOOGLE_PLACES_MAX_CALLS`). 영업시간·평점·리뷰 수·구글 id·가격대를 한 요청으로 받아요
   - PlaceStat 캐시 (2026-12-03): 30일(임시 휴업 7일, `PLACE_STAT_TTL_DAYS`) 안 된 결과는 다시 묻지 않고 조회 수에도 안 세요. 그만큼 칸마다 캐시에 있는 예비 후보를 최대 2곳 더 판단해요. 새로 조회한 결과는 저장(실패는 저장 안 함). 예비안(`fillHours`)도 같은 캐시를 써요

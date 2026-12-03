@@ -1,9 +1,10 @@
-import { NextResponse } from "next/server";
+import { NextResponse, after } from "next/server";
 import { db } from "@/lib/server/db";
 import { toMyCourse } from "@/lib/server/mappers";
 import { jsonError, withUser } from "@/lib/server/session";
 import { cleanStops, readJson, validDay } from "@/lib/server/validate";
 import { grantInviteReward } from "@/lib/server/rewards";
+import { recordPlaceEvents, shownEvents } from "@/lib/server/placeEvents";
 
 export const runtime = "nodejs";
 
@@ -65,5 +66,9 @@ export const POST = withUser(async (user, _ctx, req) => {
       source === "ai" ? await grantInviteReward(tx, user.id) : 0;
     return { row, inviteReward };
   });
+  // 행동 기록: 방금 AI가 만든 코스(id "my-…")만 shown. 복제·담기는 같은 추천을 다시 센 것이라 빼요. 응답 뒤에 돌고 실패해도 저장에는 영향 없음
+  if (source === "ai" && typeof c.id === "string" && c.id.startsWith("my-")) {
+    after(() => recordPlaceEvents(shownEvents(stops), { courseId: row.id, userId: user.id, region }));
+  }
   return NextResponse.json({ course: toMyCourse(row), inviteReward });
 });
