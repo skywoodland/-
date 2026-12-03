@@ -37,16 +37,44 @@ function defHash(d: OfficialCourseDef) {
 /** 정의의 장소 하나 → 카카오 실제 장소 (이름에 match가 들어간 첫 곳, 없으면 null) */
 async function resolveStop(key: string, s: OfficialStopDef, center: { x: number; y: number }, radius: number): Promise<KakaoPlace | null> {
   const queries = Array.isArray(s.q) ? s.q : [s.q];
-  const must = norm(s.match ?? queries[0]);
+  const avoid = s.avoid ? new RegExp(s.avoid) : null;
   for (const q of queries) {
-    const found = await keyword(key, q, { x: center.x, y: center.y, radius, sort: "accuracy", size: 10 }).catch((e) => {
+    // match가 없으면 검색어마다 그 검색어 자체가 기준
+    const must = norm(s.match ?? q);
+    const found = await keyword(key, q, { x: center.x, y: center.y, radius, sort: "accuracy", size: 15 }).catch((e) => {
       console.warn(`[official] '${q}' 검색 실패`, e instanceof Error ? e.message : e);
       return [] as KakaoPlace[];
     });
-    const hit = found.find((p) => norm(p.name).includes(must) && !isNotDestination(p));
+    const hit = pickMatch(
+      avoid ? found.filter((p) => !avoid.test(p.name)) : found,
+      must,
+      s.strict,
+    );
     if (hit) return hit;
   }
   return null;
+}
+
+/**
+ * 검색 결과에서 정의와 맞는 장소 고르기: 이름이 똑같은 곳 → 이름이 그 말로 시작하는 곳 → 이름에 들어간 곳.
+ * ('서순라길'이 '서울집시 서순라길점'으로, '롯데월드몰'이 그 안의 매장으로 잡히지 않게)
+ * 같은 단계에서는 지점('…점')이 아닌 곳, 이름이 짧은 곳 먼저. strict면 앞의 두 단계만.
+ * 이름이 똑같은 곳은 분류가 빌딩·거리여도 써요 (세운상가처럼)
+ */
+export function pickMatch(found: KakaoPlace[], must: string, strict = false): KakaoPlace | null {
+  const rank = (p: KakaoPlace) => {
+    const n = norm(p.name);
+    if (n === must) return 0;
+    if (isNotDestination(p)) return 9;
+    if (n.startsWith(must)) return 1;
+    if (!strict && n.includes(must)) return 2;
+    return 9;
+  };
+  const scored = found
+    .map((p, i) => ({ p, r: rank(p), branch: /점$/.test(p.name.trim()) ? 1 : 0, len: norm(p.name).length, i }))
+    .filter((x) => x.r < 9)
+    .sort((a, b) => a.r - b.r || a.branch - b.branch || a.len - b.len || a.i - b.i);
+  return scored[0]?.p ?? null;
 }
 
 /** 정의 하나 → 저장할 코스 값 (장소가 모자라면 null) */

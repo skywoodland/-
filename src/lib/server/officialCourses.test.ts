@@ -20,7 +20,21 @@ vi.mock("./kakao", () => ({
 vi.mock("./placePhoto", () => ({ placePhotos: vi.fn(async (ids: string[]) => Object.fromEntries(ids.map((id, i) => [id, i === 0 ? null : `https://t1.kakaocdn.net/${id}.jpg`]))) }));
 vi.mock("./db", () => ({ db: () => ({}), writePublishMeta: async () => true }));
 
-const { buildCourse } = await import("./officialCourses");
+const { buildCourse, pickMatch } = await import("./officialCourses");
+
+const kp = (name: string, groupCode = "AT4", categoryName = "여행 > 관광,명소") =>
+  ({ id: name, name, categoryName, groupCode, address: "", phone: "", x: 127, y: 37.5, url: "", bucket: "play", slot: "ACTIVITY" }) as never;
+
+describe("장소 이름 맞추기", () => {
+  it("이름이 똑같은 곳 → 그 말로 시작하는 곳 → 들어간 곳 순으로 고른다", () => {
+    expect(pickMatch([kp("서울집시 서순라길점"), kp("서순라길")], "서순라길")?.name).toBe("서순라길");
+    expect(pickMatch([kp("무신사 스탠다드 롯데월드몰 잠실점"), kp("롯데월드몰 푸드코트"), kp("롯데월드몰")], "롯데월드몰")?.name).toBe("롯데월드몰");
+    expect(pickMatch([kp("옥동식 서교점")], "옥동식")?.name).toBe("옥동식 서교점");
+  });
+  it("strict면 이름 중간에만 들어간 곳은 고르지 않는다", () => {
+    expect(pickMatch([kp("서울집시 서순라길점")], "서순라길", true)).toBeNull();
+  });
+});
 
 describe("운영 코스 정의", () => {
   it("slug가 겹치지 않고, 지역 좌표·시작 시각·추천 대상이 올바르다", () => {
