@@ -1,4 +1,4 @@
--- DB 점검: 지금까지의 SQL(init, upgrade-5 ~ 10)이 다 반영됐는지 확인해요.
+-- DB 점검: 지금까지의 SQL(init, upgrade-5 ~ 12)이 다 반영됐는지 확인해요.
 -- Supabase > SQL Editor에 붙여넣고 Run. 아무것도 바꾸지 않고 읽기만 해요.
 -- 결과에 '❌'가 있으면 오른쪽에 적힌 파일을 그 번호부터 차례로 Run 하세요.
 
@@ -28,6 +28,15 @@ from (values
   ('10단계: 장소 행동 기록 (PlaceEvent·PlaceFeedback)',
      to_regclass('public."PlaceEvent"') is not null and to_regclass('public."PlaceFeedback"') is not null,
      'supabase-upgrade-10.sql'),
+  ('11단계: 직장인 점심 (Workplace·OfficePost·OfficePostLike·OfficeReport·OfficePlace)',
+     to_regclass('public."Workplace"') is not null and to_regclass('public."OfficePost"') is not null
+     and to_regclass('public."OfficePostLike"') is not null and to_regclass('public."OfficeReport"') is not null
+     and to_regclass('public."OfficePlace"') is not null,
+     'supabase-upgrade-11.sql'),
+  ('12단계: 점심 글 꾸미기·댓글·저장 (OfficePost.meta·OfficeComment·OfficeSave)',
+     exists (select 1 from information_schema.columns where table_schema = 'public' and table_name = 'OfficePost' and column_name = 'meta')
+     and to_regclass('public."OfficeComment"') is not null and to_regclass('public."OfficeSave"') is not null,
+     'supabase-upgrade-12.sql'),
   ('잠금(RLS) 안 켜진 표: ' || coalesce((
      select string_agg(c.relname, ', ') from pg_class c join pg_namespace n on n.oid = c.relnamespace
      where n.nspname = 'public' and c.relkind = 'r' and not c.relrowsecurity), '없음'),
