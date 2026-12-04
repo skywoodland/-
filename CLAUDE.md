@@ -251,6 +251,17 @@
 - DB: `prisma/supabase-upgrade-11.sql` (Workplace·OfficePost·OfficePostLike·OfficeReport·OfficePlace). 실행 전에는 "준비 중" 안내만 (`officeGuard`)
   - `prisma/supabase-upgrade-12.sql` (OfficePost.meta·OfficeComment·OfficeSave). 실행 전 DB에서도 멈추지 않게 `meta`는 Prisma 기본 조회에서 빼고(`db.ts` omit) `readOfficeMetas`·`writeOfficeMeta`로만, 댓글·저장 수는 `officeSocialReady`가 표를 확인한 뒤에만 세요. 그 전에는 꾸미기·댓글·저장만 빠지고 "준비 중" 안내
 
+### 3-5-2. 결정장애 해결 미니 게임 (2026-12-04)
+
+- 직장인 피드 맨 위 **[🎲 오늘 뭐 먹지?]** 줄 → 게임 고르기 창(`GamesSheet`) → `/community/office/games/{capsule|wheel|swipe|ladder}` (탭바 숨김, 머리 [다른 게임]). 로그인 없이 할 수 있어요. 정의·계산은 `src/lib/games.ts`, 화면은 `src/components/games/`
+- 기준 위치는 직장인 피드와 같은 값(`useOfficeCenter`, 이 기기에 기억). [전체 보기] 상태면 내 직장, 그것도 없으면 "기준 위치 고르기" 안내 (`useGameCenter`)
+- 근처 가게 API `GET /api/games/lunch?x=&y=&r=[&q=][&avoid=]` (로그인 없이, 좌표 100m 단위, 서버 메모리 10분): q 없으면 반경 안 카카오 음식점(FD6) 3쪽에서 술집·카페·제외 음식(첫 프로필 `avoidFoods`) 빼고, q 있으면 그 메뉴의 식당·카페를 가까운 순 20곳(반경 안에 3곳 미만이면 3km까지). 직장인 추천 글 수(`OfficePlace.postCount`)를 `recs`로 붙여요
+- **점심 뽑기 기계**(`CapsuleGame`): 유리 돔의 공 = 반경 안 실제 식당(최대 30개, 추천 받은 곳 먼저). 직장인 추천이 많을수록 큰 공·높은 확률(`ballWeight`). 레버를 돌리면 1.8초 섞고 캡슐이 떨어지고, 눌러 열면 가게 카드(길찾기·카카오맵·직장인 추천). **처음 뽑기 + 다시 뽑기 3번**(`CAPSULE_REDRAWS`), 같은 날·같은 위치는 이 기기에 기억(`mamdaero:lunch-capsule:v1`), 뽑힌 곳은 돔에서 빠져요
+- **메뉴 돌림판**(`WheelGame`): 기본 8칸(음식 종류), 칸은 2~12개 직접 넣고 빼요(12자, 이 기기에 기억). 칸을 지날 때 바늘이 '틱'. 결과 → 근처 그 종류 가게(`wheelQuery`)
+- **싫은 것부터 빼기**(`SwipeGame`): 메뉴 카드 **32장**(`MENU_CARDS`에서 제외 음식에 걸리는 메뉴를 먼저 빼고 뽑음)을 왼쪽=별로·오른쪽=좋아로 밀어 **16장만** 남겨요(한쪽이 16장이 되면 나머지는 자동). 남긴 16장을 무작위로 짝지어 **16강 → 8강 → 4강 → 결승**(라운드마다 다시 무작위 매칭, [이전 대결로]). 우승 메뉴는 기준 위치 근처 실제 가게를 가까운 순으로 쭉
+- **사다리 타기**(`LadderGame`): 2~6명, 이름(8자)·결과(12자) 직접 입력(이 기기에 기억). 이름을 누르면 길이 그려지며 내려가고 도착하면 결과가 열려요, [모두 공개]·[다시 섞기]·[결과 보내기](`navigator.share` → 복사). 같은 높이에 붙은 가로줄 없음, 이웃 세로줄 사이마다 가로줄 1개 이상(`buildLadder`)
+- 코스 슬롯머신(지역 × 분위기 × 할 것 → [이 조합으로 코스 만들기])은 다음 차례
+
 ### 3-6. 화폐: '발자국'
 
 - 무료 발자국 유효기간: **60일**

@@ -299,6 +299,48 @@
   animation: shake-x 0.32s ease-in-out;
 }
 
+/* 미니 게임: 캡슐이 굴러 떨어져 통통 튀기 */
+@keyframes capsule-drop {
+  0% {
+    transform: translateY(-90px) rotate(-120deg);
+    opacity: 0;
+  }
+  55% {
+    transform: translateY(0) rotate(10deg);
+    opacity: 1;
+  }
+  72% {
+    transform: translateY(-14px) rotate(-4deg);
+  }
+  86% {
+    transform: translateY(0) rotate(2deg);
+  }
+  93% {
+    transform: translateY(-4px);
+  }
+  100% {
+    transform: translateY(0) rotate(0);
+  }
+}
+.animate-capsule-drop {
+  animation: capsule-drop 0.9s cubic-bezier(0.3, 0.7, 0.4, 1) both;
+}
+/* 미니 게임: 돌림판 칸을 지날 때 바늘이 '틱' */
+@keyframes wheel-tick {
+  0% {
+    transform: rotate(0);
+  }
+  35% {
+    transform: rotate(-16deg);
+  }
+  100% {
+    transform: rotate(0);
+  }
+}
+.animate-wheel-tick {
+  animation: wheel-tick 0.12s ease-out;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .animate-swipe-hint,
   .animate-nudge-left,

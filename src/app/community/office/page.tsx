@@ -6,6 +6,7 @@ import { Building2, ChevronDown, Globe, Loader2, MapPin, Plus, SlidersHorizontal
 import { useApp } from "@/components/AppProvider";
 import { CommunityHeader, HeaderPill, Segmented, ToggleChip } from "@/components/CommunityHeader";
 import { PostCard } from "@/components/office/cards";
+import { GamesEntry } from "@/components/games/common";
 import { CenterSheet, ChipFilterSheet, WorkplaceSheet } from "@/components/office/sheets";
 import { centerQuery, useOfficeCenter, useWorkplace } from "@/components/office/hooks";
 import { api } from "@/lib/api";
@@ -312,6 +313,10 @@ function Feed({
         </div>
       </div>
 
+      {/* 결정장애 해결 미니 게임 (글을 못 받아도 보여요) */}
+      <div className="px-4 pt-3">
+        <GamesEntry />
+      </div>
       {error && <p className="mx-5 mt-3 rounded-2xl bg-primary-soft px-3 py-2.5 text-sm text-primary-strong">{error}</p>}
       {!posts && !error && (
         <div className="flex justify-center py-24">
