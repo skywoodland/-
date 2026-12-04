@@ -14,7 +14,8 @@ import {
   type OfficePostDto,
 } from "@/lib/office";
 import { markBroken, photoSrc, usePlacePhoto } from "@/lib/placePhoto";
-import { OfficialMark } from "@/components/ui";
+import { NewDot, OfficialMark, ReadBadge } from "@/components/ui";
+import type { SeenStatus } from "@/lib/feedSeen";
 import { cn, formatCount } from "@/lib/utils";
 
 /** 가게 사진: 카카오맵 대표 사진 → 없으면 분류 이모지 */
@@ -91,20 +92,27 @@ export function Stars({ value, size = 14, className }: { value: number; size?: n
 export function PostCard({
   post,
   hidePlace,
+  status = null,
+  onOpen,
 }: {
   post: OfficePostDto;
   /** 가게 상세 화면처럼 이미 가게를 보고 있으면 가게 줄을 빼요 */
   hidePlace?: boolean;
+  /** 피드의 읽음 · 새 글 · 업데이트 (src/lib/feedSeen.ts) */
+  status?: SeenStatus;
+  onOpen?: () => void;
 }) {
   const p = post.place;
   const badge = [p.category, post.distance !== undefined ? distanceText(post.distance) : ""].filter(Boolean).join(" · ");
   return (
-    <Link href={`/community/office/post/${post.id}`} className="card block p-2.5 pb-4">
+    <Link href={`/community/office/post/${post.id}`} onClick={onOpen} className="card relative block p-2.5 pb-4">
+      {(status === "new" || status === "updated") && <NewDot status={status} />}
       <PostCover post={post} className="aspect-[4/3] rounded-xl">
         <span className="absolute top-2.5 left-2.5 rounded-full border border-line bg-white/92 px-2.5 py-1 text-[11px] font-medium text-stone">
           {p.kind === "cafe" ? "☕" : "🍚"} {badge}
         </span>
         {post.official && <OfficialMark className="absolute top-2.5 right-2.5" />}
+        {status === "read" && <ReadBadge className="absolute bottom-2.5 left-2.5" />}
         {post.photos.length > 1 && (
           <span className="font-num absolute right-2.5 bottom-2.5 flex items-center gap-1 rounded-full bg-black/45 px-2 py-0.5 text-[11px] font-medium text-white">
             <Images size={12} /> {post.photos.length}

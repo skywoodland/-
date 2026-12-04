@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { markBroken, photoSrc, usePlacePhoto } from "@/lib/placePhoto";
 import { useRouter } from "next/navigation";
-import { ChevronLeft, Pencil } from "lucide-react";
+import { Check, ChevronLeft, Pencil } from "lucide-react";
 import type { Place } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
@@ -570,6 +570,27 @@ export function OfficialMark({ className, size = "sm" }: { className?: string; s
     >
       <span className="h-1.5 w-1.5 rounded-full bg-primary" aria-hidden />
       맘대로 에디터
+    </span>
+  );
+}
+
+/** 커뮤니티 카드 오른쪽 위 빨간 점: 새 글 · 읽은 뒤 바뀐 글 (유튜브 구독의 새 글 점처럼, `src/lib/feedSeen.ts`) */
+export function NewDot({ status, className }: { status: "new" | "updated"; className?: string }) {
+  const label = status === "new" ? "새 글" : "업데이트된 글";
+  return (
+    <span className={cn("absolute -top-1 -right-1 z-10 flex h-3.5 w-3.5", className)} title={label}>
+      <span className="absolute inset-0 rounded-full bg-alert ring-[3px] ring-background" aria-hidden />
+      <span className="sr-only">{label}</span>
+    </span>
+  );
+}
+
+/** 이미 읽은 글 표시 (카드 사진 왼쪽 아래) */
+export function ReadBadge({ className }: { className?: string }) {
+  return (
+    <span className={cn("flex items-center gap-0.5 rounded-full bg-black/45 py-0.5 pr-2 pl-1.5 text-[11px] font-medium text-white", className)}>
+      <Check size={12} strokeWidth={2.6} aria-hidden />
+      읽음
     </span>
   );
 }

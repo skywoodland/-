@@ -9,6 +9,8 @@
   --primary: #e85d3f;
   --primary-strong: #d14d31;
   --primary-soft: #fcefea;
+  /* 새 글·업데이트 알림 점 (유튜브 구독 점처럼) */
+  --alert: #ef3b2d;
 
   /* 종이·잉크 */
   --background: #faf8f5; /* 페이지 배경: 종이 크림 */
@@ -26,6 +28,7 @@
   --color-primary: var(--primary);
   --color-primary-strong: var(--primary-strong);
   --color-primary-soft: var(--primary-soft);
+  --color-alert: var(--alert);
   --color-background: var(--background);
   --color-paper: var(--background);
   --color-surface: var(--surface);

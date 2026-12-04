@@ -1,7 +1,8 @@
 /**
  * 직장인 점심 추천 글
- * GET  /api/office/posts?x=&y=&r=1000&kind=restaurant|cafe&tag=fast&sort=latest|popular|near&cursor=0&placeId=
- *      로그인 없이 볼 수 있어요. 기준 좌표가 없으면 전국 최신순
+ * GET  /api/office/posts?x=&y=&r=1000&kind=restaurant|cafe&tag=fast&sort=mix|latest|popular|near&seed=&cursor=0&placeId=
+ *      로그인 없이 볼 수 있어요. 기준 좌표가 없으면 전국
+ *      sort=mix(둘러보기): 시드마다 다른 가중 무작위 순서 (`src/lib/server/feedMix.ts`), 기준 위치가 있으면 그 반경 안에서만
  * POST /api/office/posts { place: { id, name, x, y }, tags[1~5], tip?(소개글 300자), photos?, meta?(제목·별점·메뉴·해시태그·상황) } (로그인 + 내 직장 등록)
  *      → { post, updated, metaSaved } (metaSaved false = 12단계 SQL 전이라 꾸미기만 저장 못 함)
  *      같은 가게에 이미 쓴 글이 있으면 그 글을 고쳐요 (한 사람이 한 가게에 글 1개)
@@ -24,6 +25,7 @@ import {
   writeOfficeMeta,
 } from "@/lib/server/office";
 import { ensureOfficialLunch } from "@/lib/server/officialOffice";
+import { cleanSeed, mixOrder } from "@/lib/server/feedMix";
 import { isOwnUploadUrl } from "@/lib/server/s3";
 import { dbErrorText, jsonError, withUser } from "@/lib/server/session";
 import { viewerIdOf } from "@/lib/server/viewer";
@@ -44,7 +46,9 @@ export async function GET(req: Request) {
   const radius = parseRadius(q);
   const kind = q.get("kind") === "cafe" ? "cafe" : q.get("kind") === "restaurant" ? "restaurant" : null;
   const tag = (q.get("tag") ?? "").slice(0, 20);
-  const sort = q.get("sort") === "popular" ? "popular" : q.get("sort") === "near" && center ? "near" : "latest";
+  const sortQ = q.get("sort");
+  const sort = sortQ === "popular" ? "popular" : sortQ === "near" && center ? "near" : sortQ === "mix" ? "mix" : "latest";
+  const seed = cleanSeed(q.get("seed"));
   const skip = Math.max(0, Number(q.get("cursor")) || 0);
   const placeId = (q.get("placeId") ?? "").replace(/^kakao-/, "").slice(0, 20);
   // 운영팀 에디터 점심 글을 응답 뒤에 확인 (서버마다 6시간에 한 번)
@@ -62,20 +66,23 @@ export async function GET(req: Request) {
       const orderBy: Prisma.OfficePostOrderByWithRelationInput[] =
         sort === "popular" ? [{ likesCount: "desc" }, { createdAt: "desc" }] : [{ createdAt: "desc" }];
       const [rows, me] = await Promise.all([
-        center && !placeId
+        (center || sort === "mix") && !placeId
           ? prisma.officePost.findMany({ where, include: postInclude, orderBy, take: SCAN })
           : prisma.officePost.findMany({ where, include: postInclude, orderBy, skip, take: PAGE + 1 }),
         viewerIdOf(),
       ]);
       let list = rows;
       let nextCursor: number | null = null;
-      if (center && !placeId) {
+      if ((center || sort === "mix") && !placeId) {
         // 상자 안에서 정확한 거리로 한 번 더 거르고, 가까운 순이면 거리로 정렬
-        const inRange = rows.map((r) => ({ r, d: haversineMeters(center, { x: r.lng, y: r.lat }) })).filter((o) => o.d <= radius);
-        if (sort === "near") inRange.sort((a, b) => a.d - b.d);
-        const page = inRange.slice(skip, skip + PAGE);
+        let inRange = center ? rows.filter((r) => haversineMeters(center, { x: r.lng, y: r.lat }) <= radius) : rows;
+        if (sort === "near" && center) {
+          const d = (r: (typeof rows)[number]) => haversineMeters(center, { x: r.lng, y: r.lat });
+          inRange = [...inRange].sort((a, b) => d(a) - d(b));
+        }
+        if (sort === "mix") inRange = mixOrder(inRange, seed, (r) => ({ id: r.id, popularity: r.likesCount * 2, at: r.createdAt }));
         nextCursor = inRange.length > skip + PAGE ? skip + PAGE : null;
-        list = page.map((o) => o.r);
+        list = inRange.slice(skip, skip + PAGE);
       } else {
         nextCursor = rows.length > PAGE ? skip + PAGE : null;
         list = rows.slice(0, PAGE);

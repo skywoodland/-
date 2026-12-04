@@ -8,6 +8,7 @@ import { useApp } from "./AppProvider";
 import { BottomSheet } from "./ui";
 import { DesktopDragScroll } from "./DesktopScroll";
 import { lastCommunityPath } from "./CommunityTabs";
+import { TAB_RETAP_EVENT } from "./PullToRefresh";
 import { cn } from "@/lib/utils";
 
 const TABS = [
@@ -60,6 +61,15 @@ function BottomNav({ pathname }: { pathname: string }) {
             <li key={href}>
               <Link
                 href={href === "/community" && !active ? communityHref : href}
+                onClick={(e) => {
+                  // 지금 보고 있는 탭 첫 화면에서 한 번 더 누르면 이동 대신 맨 위로 + 새로고침
+                  // (커뮤니티는 코스·직장인 점심 둘 다 탭 첫 화면)
+                  const home = href === "/community" ? pathname === "/community" || pathname === "/community/office" : pathname === href;
+                  if (!home) return;
+                  e.preventDefault();
+                  window.scrollTo({ top: 0, behavior: "smooth" });
+                  window.dispatchEvent(new Event(TAB_RETAP_EVENT));
+                }}
                 className={cn(
                   "flex h-16 flex-col items-center justify-center gap-1 text-[11px] font-semibold tracking-[-0.02em]",
                   active ? "text-primary" : "text-stone/70",

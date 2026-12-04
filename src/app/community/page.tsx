@@ -14,8 +14,14 @@ import { AreaPicker } from "@/components/AreaPicker";
 import { areaLabel, areaParam, type AreaPick, type AreaSido } from "@/lib/areas";
 import { photoSrc } from "@/lib/placePhoto";
 import { cn, formatCount } from "@/lib/utils";
+import { PullToRefresh, RefreshButton } from "@/components/PullToRefresh";
+import { contentVersion, markRead, newFeedSeed, unreadFirst, useFeedSeen, type SeenStatus } from "@/lib/feedSeen";
+import { NewDot, ReadBadge } from "@/components/ui";
 
-type Sort = "popular" | "latest";
+/** mix = 둘러보기(기본): 들어올 때·새로고침할 때마다 다른 순서, 안 읽은 글 먼저 */
+type Sort = "mix" | "popular" | "latest";
+const seenKey = (c: FeedCourse) => `c:${c.id}`;
+const versionOf = (c: FeedCourse) => contentVersion([c.title, c.summary, c.coverPhotoUrl, c.points.map((p) => p.name).join(",")]);
 const NO_AREA: AreaPick = {};
 interface FeedResponse {
   courses: FeedCourse[];
@@ -28,7 +34,9 @@ export default function CommunityPage() {
   const router = useRouter();
   const [area, setArea] = useState<AreaPick>({});
   const [pickerOpen, setPickerOpen] = useState(false);
-  const [sort, setSort] = useState<Sort>("popular");
+  const [sort, setSort] = useState<Sort>("mix");
+  const [seed, setSeed] = useState(newFeedSeed);
+  const seen = useFeedSeen();
   const [verifiedOnly, setVerifiedOnly] = useState(false);
   const [list, setList] = useState<FeedCourse[] | null>(null);
   const [areas, setAreas] = useState<AreaSido[]>([]);
@@ -39,8 +47,8 @@ export default function CommunityPage() {
   const [near, setNear] = useState<{ x: number; y: number; name: string } | null>(null);
   const [locating, setLocating] = useState(false);
 
-  const query = (cursor = 0) =>
-    `/api/community?sort=${sort}${near ? `&near=${near.x},${near.y}` : `&area=${encodeURIComponent(areaParam(area))}`}${verifiedOnly ? "&verified=1" : ""}&cursor=${cursor}`;
+  const query = (cursor = 0, s = seed) =>
+    `/api/community?sort=${sort}&seed=${s}${near ? `&near=${near.x},${near.y}` : `&area=${encodeURIComponent(areaParam(area))}`}${verifiedOnly ? "&verified=1" : ""}&cursor=${cursor}`;
 
   const toggleNear = () => {
     if (near) {
@@ -70,7 +78,7 @@ export default function CommunityPage() {
     api<FeedResponse>(query())
       .then((d) => {
         if (!alive) return;
-        setList(d.courses);
+        setList(arrange(d.courses));
         setNext(d.nextCursor);
         if (d.areas) setAreas(d.areas);
       })
@@ -81,12 +89,33 @@ export default function CommunityPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [area, near, sort, verifiedOnly]);
 
+  /** 둘러보기면 받은 쪽 안에서 이미 읽은 글을 뒤로 */
+  const arrange = (courses: FeedCourse[]) => (sort === "mix" ? unreadFirst(courses, seenKey, versionOf) : courses);
+
+  /** 새로고침 (버튼·탭 다시 누르기·당겨서): 새 시드로 첫 쪽부터. 보던 목록은 받을 때까지 그대로 */
+  const refresh = async () => {
+    const s = newFeedSeed();
+    setSeed(s);
+    try {
+      const d = await api<FeedResponse>(query(0, s));
+      setError(null);
+      setList(arrange(d.courses));
+      setNext(d.nextCursor);
+      if (d.areas) setAreas(d.areas);
+    } catch (e) {
+      app.toast(e instanceof Error ? e.message : "새로고침하지 못했어요");
+    }
+  };
+
   const loadMore = async () => {
     if (next === null) return;
     setLoadingMore(true);
     try {
       const d = await api<FeedResponse>(query(next));
-      setList((l) => [...(l ?? []), ...d.courses]);
+      setList((l) => {
+        const have = new Set((l ?? []).map((c) => c.id));
+        return [...(l ?? []), ...arrange(d.courses.filter((c) => !have.has(c.id)))];
+      });
       setNext(d.nextCursor);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
@@ -97,6 +126,7 @@ export default function CommunityPage() {
 
   return (
     <div>
+      <PullToRefresh onRefresh={refresh} />
       <header className="sticky top-0 z-20 border-b border-line/70 bg-background/90 px-5 pt-4 pb-3 backdrop-blur">
         <div className="flex items-center justify-between">
           <h1 className="flex items-baseline gap-1 text-[24px] font-extrabold tracking-[-0.04em] text-foreground">
@@ -129,13 +159,15 @@ export default function CommunityPage() {
           </button>
           </div>
         </div>
-        <div className="mt-2.5">
+        <div className="mt-2.5 flex items-center justify-between">
           <CommunityTabs active="course" />
+          <RefreshButton className="-mt-1.5" />
         </div>
         <div className="mt-2.5 flex items-center gap-2">
           <div className="flex rounded-full bg-sand p-1 text-[13px] font-semibold">
             {(
               [
+                ["mix", "둘러보기"],
                 ["popular", "인기순"],
                 ["latest", "최신순"],
               ] as const
@@ -187,7 +219,7 @@ export default function CommunityPage() {
         <ul className="flex flex-col gap-4 px-4 pt-4 pb-8">
           {list.map((c) => (
             <li key={c.id}>
-              <FeedCard c={c} />
+              <FeedCard c={c} status={seen.statusOf(seenKey(c), c.publishedAt, versionOf(c))} onOpen={() => markRead(seenKey(c), versionOf(c))} />
             </li>
           ))}
           {list.length === 0 && (
@@ -233,9 +265,10 @@ export default function CommunityPage() {
   );
 }
 
-function FeedCard({ c }: { c: FeedCourse }) {
+function FeedCard({ c, status, onOpen }: { c: FeedCourse; status: SeenStatus; onOpen: () => void }) {
   return (
-    <Link href={`/community/${c.id}`} className="card block p-2.5 pb-4">
+    <Link href={`/community/${c.id}`} onClick={onOpen} className="card relative block p-2.5 pb-4">
+      {(status === "new" || status === "updated") && <NewDot status={status} />}
       <RouteThumb points={c.points} className="aspect-[4/3] rounded-xl">
         {c.coverPhotoUrl && (
           // eslint-disable-next-line @next/next/no-img-element
@@ -251,6 +284,7 @@ function FeedCard({ c }: { c: FeedCourse }) {
           {c.region} · 장소 <span className="font-num">{c.points.length}</span>곳
         </span>
         {c.official && <OfficialMark className="absolute top-2.5 right-2.5" />}
+        {status === "read" && <ReadBadge className="absolute bottom-2.5 left-2.5" />}
         {c.official && c.coverPhotoUrl && (
           <span className="absolute right-2.5 bottom-2.5 rounded-full bg-black/45 px-2 py-0.5 text-[10px] font-medium text-white">카카오맵</span>
         )}
