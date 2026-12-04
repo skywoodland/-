@@ -7,7 +7,7 @@ import { SubHeader } from "@/components/ui";
 import { GamesSheet } from "@/components/games/common";
 import { CapsuleGame } from "@/components/games/CapsuleGame";
 import { WheelGame } from "@/components/games/WheelGame";
-import { SwipeGame } from "@/components/games/SwipeGame";
+import { WorldCupGame } from "@/components/games/WorldCupGame";
 import { LadderGame } from "@/components/games/LadderGame";
 import { gameOf } from "@/lib/games";
 
@@ -28,7 +28,7 @@ export default function GamePage() {
       />
       {g?.id === "capsule" && <CapsuleGame />}
       {g?.id === "wheel" && <WheelGame />}
-      {g?.id === "swipe" && <SwipeGame />}
+      {g?.id === "worldcup" && <WorldCupGame />}
       {g?.id === "ladder" && <LadderGame />}
       {!g && (
         <div className="px-8 py-20 text-center">

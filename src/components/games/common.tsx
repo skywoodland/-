@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { Building2, ChevronDown, ChevronRight, Footprints, Globe, Loader2, LocateFixed, MapPin, ThumbsUp } from "lucide-react";
 import { useApp } from "@/components/AppProvider";
@@ -26,7 +26,7 @@ export function GamesEntry() {
         </span>
         <span className="min-w-0 flex-1">
           <span className="block text-[15px] font-bold">오늘 뭐 먹지?</span>
-          <span className="block truncate text-[12px] text-stone">뽑기·돌림판·메뉴 월드컵·사다리로 정해요</span>
+          <span className="block truncate text-[12px] text-stone">뽑기·돌림판·음식 월드컵·사다리로 정해요</span>
         </span>
         <ChevronRight size={18} className="shrink-0 text-stone" />
       </button>
@@ -64,8 +64,12 @@ export function GamesSheet({ open, onClose }: { open: boolean; onClose: () => vo
 export function useGameCenter() {
   const wp = useWorkplace();
   const c = useOfficeCenter(wp.workplace, wp.loading);
-  const center: OfficeCenter | null =
-    c.center ?? (wp.workplace ? { source: "workplace", name: wp.workplace.areaName, x: wp.workplace.x, y: wp.workplace.y } : null);
+  const w = wp.workplace;
+  // 값이 같으면 같은 객체를 돌려줘요 (그리기마다 새 객체면 근처 식당을 끝없이 다시 받아요)
+  const center = useMemo<OfficeCenter | null>(
+    () => c.center ?? (w ? { source: "workplace", name: w.areaName, x: w.x, y: w.y } : null),
+    [c.center, w?.areaName, w?.x, w?.y], // eslint-disable-line react-hooks/exhaustive-deps
+  );
   const [centerOpen, setCenterOpen] = useState(false);
   const [workplaceOpen, setWorkplaceOpen] = useState(false);
   const sheets = (
@@ -125,10 +129,21 @@ export function NeedCenter({ onPick, what = "근처 식당" }: { onPick: () => v
 
 /* ---------- 근처 가게 ---------- */
 
-export function gameQuery(center: OfficeCenter, radius: number, extra: Record<string, string> = {}) {
-  const p = new URLSearchParams(centerQuery(center, radius));
+export function gameQuery(center: Pick<OfficeCenter, "x" | "y">, radius: number, extra: Record<string, string> = {}) {
+  const p = new URLSearchParams(centerQuery({ source: "area", name: "", x: center.x, y: center.y }, radius));
   for (const [k, v] of Object.entries(extra)) if (v) p.set(k, v);
   return `/api/games/lunch?${p}`;
+}
+
+/** 같은 주소는 10분 동안 다시 받지 않아요 (게임을 오가도 바로 보여요). 실패한 요청은 기억하지 않아요 */
+const placeCache = new Map<string, { at: number; p: Promise<GamePlace[]> }>();
+export function fetchGamePlaces(url: string): Promise<GamePlace[]> {
+  const hit = placeCache.get(url);
+  if (hit && Date.now() - hit.at < 10 * 60_000) return hit.p;
+  const p = api<{ places: GamePlace[] }>(url).then((d) => d.places);
+  placeCache.set(url, { at: Date.now(), p });
+  p.catch(() => placeCache.delete(url));
+  return p;
 }
 
 /** 가게 한 줄: 사진 · 이름 · 분류 · 거리 · 직장인 추천 · [길찾기]·[카카오맵] */
@@ -182,18 +197,19 @@ export function NearbyStores({ center, radius, query, title }: { center: OfficeC
   const [places, setPlaces] = useState<GamePlace[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [showAll, setShowAll] = useState(false);
+  const url = gameQuery(center, radius, { q: query });
   useEffect(() => {
     let alive = true;
     setPlaces(null);
     setError(null);
     setShowAll(false);
-    api<{ places: GamePlace[] }>(gameQuery(center, radius, { q: query }))
-      .then((d) => alive && setPlaces(d.places))
+    fetchGamePlaces(url)
+      .then((list) => alive && setPlaces(list))
       .catch((e: Error) => alive && setError(e.message));
     return () => {
       alive = false;
     };
-  }, [center, radius, query]);
+  }, [url]);
 
   const shown = places ? (showAll ? places : places.slice(0, 6)) : [];
   const far = places?.length ? places[0].distance > radius : false;

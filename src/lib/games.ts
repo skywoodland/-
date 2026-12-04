@@ -1,20 +1,21 @@
 /**
  * 결정장애 해결 미니 게임 (직장인 점심 [🎲 오늘 뭐 먹지?])
- *  - 점심 뽑기 기계(capsule) · 메뉴 돌림판(wheel) · 싫은 것부터 빼기(swipe) · 사다리 타기(ladder)
+ *  - 점심 뽑기 기계(capsule) · 메뉴 돌림판(wheel) · 음식 월드컵(worldcup) · 사다리 타기(ladder)
  * 화면·서버가 같이 쓰는 정의와 계산만 둬요 (서버 전용 코드는 없음).
  */
 import type { OfficeCategory } from "@/lib/office";
 
-export type GameId = "capsule" | "wheel" | "swipe" | "ladder";
+export type GameId = "capsule" | "wheel" | "worldcup" | "ladder";
 
 export const GAMES: { id: GameId; emoji: string; title: string; desc: string }[] = [
   { id: "capsule", emoji: "🎰", title: "점심 뽑기 기계", desc: "근처 실제 식당이 든 공 중 하나가 굴러 나와요" },
   { id: "wheel", emoji: "🎡", title: "메뉴 돌림판", desc: "음식 종류나 직접 넣은 메뉴로 돌려요" },
-  { id: "swipe", emoji: "🃏", title: "싫은 것부터 빼기", desc: "32장 중 16장만 남기고 월드컵으로 결승까지" },
-  { id: "ladder", emoji: "🔀", title: "사다리 타기", desc: "누가 고르고 누가 커피 살지 사다리로" },
+  { id: "worldcup", emoji: "🏆", title: "음식 월드컵", desc: "두 메뉴 중 하나씩 골라 32강부터 결승까지" },
+  { id: "ladder", emoji: "🔀", title: "사다리 타기", desc: "커피 내기·밥값·역할 나누기를 타이핑 없이" },
 ];
 
-export const gameOf = (id: string) => GAMES.find((g) => g.id === id);
+/** 예전 주소(swipe)도 음식 월드컵으로 열어요 */
+export const gameOf = (id: string) => GAMES.find((g) => g.id === (id === "swipe" ? "worldcup" : id));
 
 /* ---------- 근처 식당 (GET /api/games/lunch) ---------- */
 
@@ -71,7 +72,7 @@ export function todayKst(now = Date.now()) {
 export const kakaoWalkLink = (p: Pick<GamePlace, "name" | "x" | "y">) =>
   `https://map.kakao.com/link/to/${encodeURIComponent(p.name)},${p.y},${p.x}`;
 
-/* ---------- 메뉴 카드 (싫은 것부터 빼기) ---------- */
+/* ---------- 메뉴 카드 (음식 월드컵) ---------- */
 
 /** 제외 음식(취향 프로필 avoidFoods)과 같은 id */
 type Avoid = "seafood" | "raw" | "spicy" | "herb" | "offal" | "meat" | "dairy" | "greasy";
@@ -111,7 +112,7 @@ export const MENU_CARDS: MenuCard[] = [
   { id: "udon", label: "우동", emoji: "🍥", group: "일식", query: "우동" },
   { id: "gyudon", label: "규동·덮밥", emoji: "🍚", group: "일식", query: "덮밥", avoid: ["meat"] },
   { id: "soba", label: "소바", emoji: "🥢", group: "일식", query: "소바" },
-  { id: "shabu", label: "샤브샤브", emoji: "🫕", group: "일식", query: "샤브샤브", avoid: ["meat"] },
+  { id: "shabu", label: "샤브샤브", emoji: "🍲", group: "일식", query: "샤브샤브", avoid: ["meat"] },
   { id: "jjajang", label: "짜장면", emoji: "🍝", group: "중식", query: "짜장면", avoid: ["greasy"] },
   { id: "jjamppong", label: "짬뽕", emoji: "🌶️", group: "중식", query: "짬뽕", avoid: ["spicy", "seafood"] },
   { id: "tangsuyuk", label: "탕수육", emoji: "🍖", group: "중식", query: "탕수육", avoid: ["meat", "greasy"] },
@@ -136,16 +137,15 @@ export const MENU_CARDS: MenuCard[] = [
   { id: "sandwich", label: "샌드위치", emoji: "🥪", group: "간편", query: "샌드위치" },
 ];
 
-/** 한 판에 32장, 그중 16장만 남겨 16강부터 월드컵 */
-export const SWIPE_DECK = 32;
-export const SWIPE_KEEP = 16;
+/** 32강: 두 장씩 16판 → 16강 8판 → 8강 4판 → 4강 2판 → 결승 */
+export const WORLDCUP_SIZE = 32;
 
-/** 32장 뽑기: 제외 음식에 걸리는 메뉴를 먼저 빼고, 모자라면 걸리는 것도 채워요. 같은 갈래가 몰리지 않게 섞어요 */
+/** 32장 고르기: 제외 음식에 걸리는 메뉴를 먼저 빼고, 모자라면 걸리는 것도 채워요. 순서(짝)는 무작위 */
 export function buildDeck(avoid: string[] = [], rnd = Math.random): MenuCard[] {
   const hit = (m: MenuCard) => (m.avoid ?? []).some((a) => avoid.includes(a));
   const ok = shuffle(MENU_CARDS.filter((m) => !hit(m)), rnd);
   const rest = shuffle(MENU_CARDS.filter(hit), rnd);
-  return shuffle([...ok, ...rest].slice(0, SWIPE_DECK), rnd);
+  return shuffle([...ok, ...rest].slice(0, WORLDCUP_SIZE), rnd);
 }
 
 /** 월드컵 라운드 이름 (남은 카드 수 기준) */
@@ -168,10 +168,8 @@ export const WHEEL_DEFAULTS: WheelItem[] = [
   { label: "양식", emoji: "🍝" },
   { label: "아시안", emoji: "🍜" },
   { label: "분식", emoji: "🍙" },
-  { label: "샐러드", emoji: "🥗" },
-  { label: "국밥", emoji: "🍲" },
 ];
-export const WHEEL_MIN = 2;
+/** 칸은 0개부터 12개까지 (0개면 돌리지 않고 넣으라고 안내) */
 export const WHEEL_MAX = 12;
 export const WHEEL_LABEL_MAX = 12;
 
@@ -189,7 +187,52 @@ export const LADDER_LEVELS = 9;
 export const LADDER_NAME_MAX = 8;
 export const LADDER_RESULT_MAX = 12;
 
-export const LADDER_RESULT_DEFAULTS = ["메뉴 고르기", "커피 사기", "자리 맡기", "통과", "통과", "통과"];
+export const LADDER_PASS = "통과";
+
+/** 참가자 기본 이름 (타이핑 없이 바로 시작하고, 누르면 바꿀 수 있어요) */
+export const LADDER_PEOPLE = [
+  { emoji: "🐶", name: "멍멍이" },
+  { emoji: "🐱", name: "냥이" },
+  { emoji: "🐰", name: "토끼" },
+  { emoji: "🐻", name: "곰돌이" },
+  { emoji: "🦊", name: "여우" },
+  { emoji: "🐼", name: "판다" },
+];
+
+export type LadderModeId = "coffee" | "pay" | "menu" | "roles" | "order" | "custom";
+
+export interface LadderMode {
+  id: LadderModeId;
+  emoji: string;
+  title: string;
+  desc: string;
+  /** 있으면 '당첨 몇 명'을 고를 수 있어요 (나머지는 통과) */
+  prize?: string;
+}
+
+/** 사다리를 타는 이유별 모드: 고르기만 하면 결과가 채워져요 */
+export const LADDER_MODES: LadderMode[] = [
+  { id: "coffee", emoji: "☕", title: "커피 내기", desc: "당첨된 사람이 커피 쏘기", prize: "커피 쏘기" },
+  { id: "pay", emoji: "💳", title: "밥값 몰아주기", desc: "당첨된 사람이 오늘 밥값", prize: "밥값 쏘기" },
+  { id: "menu", emoji: "🍽️", title: "메뉴 고를 사람", desc: "오늘 메뉴는 당첨자 마음대로", prize: "메뉴 고르기" },
+  { id: "roles", emoji: "📋", title: "역할 나누기", desc: "식당 고르기·줄 서기·주문·계산" },
+  { id: "order", emoji: "🔢", title: "순서 정하기", desc: "줄 서는 순서·발표 순서" },
+  { id: "custom", emoji: "✏️", title: "직접 쓰기", desc: "결과를 내 마음대로" },
+];
+
+const LADDER_ROLES = ["식당 고르기", "줄 서기·예약", "주문하기", "계산하기", "수저·물 챙기기", "자리 맡기"];
+
+/** 모드·인원·당첨 수로 결과 목록 만들기 (직접 쓰기는 써 둔 그대로, 빈 칸은 통과) */
+export function ladderResults(mode: LadderModeId, n: number, winners = 1, custom: string[] = []): string[] {
+  const m = LADDER_MODES.find((x) => x.id === mode);
+  if (m?.prize) {
+    const k = Math.min(Math.max(1, winners), n - 1);
+    return Array.from({ length: n }, (_, i) => (i < k ? m.prize! : LADDER_PASS));
+  }
+  if (mode === "roles") return LADDER_ROLES.slice(0, n);
+  if (mode === "order") return Array.from({ length: n }, (_, i) => `${i + 1}번째`);
+  return Array.from({ length: n }, (_, i) => (custom[i] ?? "").replace(/\s+/g, " ").trim().slice(0, LADDER_RESULT_MAX) || LADDER_PASS);
+}
 
 /**
  * 가로줄 만들기: rungs[level][col] = col과 col+1 사이에 가로줄이 있는지.

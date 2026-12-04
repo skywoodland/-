@@ -3,8 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Loader2 } from "lucide-react";
 import { useApp } from "@/components/AppProvider";
-import { CenterBar, NeedCenter, StoreRow, gameQuery, useGameCenter } from "@/components/games/common";
-import { api } from "@/lib/api";
+import { CenterBar, NeedCenter, StoreRow, fetchGamePlaces, gameQuery, useGameCenter } from "@/components/games/common";
 import { CAPSULE_REDRAWS, ballWeight, pickWeighted, shuffle, todayKst, type GamePlace } from "@/lib/games";
 import { CATEGORY_EMOJI } from "@/lib/office";
 import { cn } from "@/lib/utils";
@@ -74,18 +73,24 @@ export function CapsuleGame() {
     } catch {}
   };
 
+  // 위치·반경·제외 음식이 실제로 바뀔 때만 다시 받아요 (주소 문자열로 비교). 받는 동안에도 지금 공은 그대로
+  const url = center ? gameQuery(center, radius, { avoid }) : "";
+  const lastCk = useRef("");
   useEffect(() => {
-    if (!center) return;
+    if (!url) return;
     let alive = true;
-    setPlaces(null);
+    // 다른 위치로 바뀌었을 때만 돔을 비워요 (제외 음식만 바뀌면 있던 공은 그대로 두고 바꿔 끼워요)
+    if (lastCk.current !== ck) setPlaces(null);
+    lastCk.current = ck;
     setError(null);
-    api<{ places: GamePlace[] }>(gameQuery(center, radius, { avoid }))
-      .then((d) => alive && setPlaces(d.places))
+    fetchGamePlaces(url)
+      .then((list) => alive && setPlaces(list))
       .catch((e: Error) => alive && setError(e.message));
     return () => {
       alive = false;
     };
-  }, [center, radius, avoid]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [url]);
 
   /** 돔에 들어갈 공 (이미 뽑은 곳은 빼요). 많으면 추천 많은 곳을 먼저 넣고 나머지는 무작위 */
   const pool = useMemo(() => {
@@ -110,77 +115,103 @@ export function CapsuleGame() {
     const next = pool.map((p) => {
       const old = prev.get(p.id);
       if (old) return old;
+      // 새 공은 돔 위쪽에서 하나씩 떨어져 쌓여요
       const r = 15 + Math.min(4, p.recs) * 2;
-      const a = Math.random() * Math.PI * 2;
-      const d = Math.random() * (R - r - 10);
-      return { id: p.id, r, x: Math.cos(a) * d, y: Math.sin(a) * d, vx: 0, vy: 0, hue: hueOf(p.id), emoji: CATEGORY_EMOJI[p.officeCategory] };
+      return { id: p.id, r, x: (Math.random() - 0.5) * R, y: -R * (0.3 + Math.random() * 0.5), vx: 0, vy: 0, hue: hueOf(p.id), emoji: CATEGORY_EMOJI[p.officeCategory] };
     });
     balls.current = next;
+    sleeping.current = false;
     setBallList(next);
   }, [pool]);
 
+  /** 공이 다 멈추면 계산을 쉬어요 (쌓인 공이 떨리지 않게, 배터리도 아끼게). 섞거나 새 공이 들어오면 다시 움직여요 */
+  const sleeping = useRef(false);
   useEffect(() => {
     let raf = 0;
+    let still = 0;
+    /** 마지막으로 섞거나 새 공이 들어온 뒤 지난 프레임 수 */
+    let idle = 0;
     const step = () => {
+      raf = requestAnimationFrame(step);
       const list = balls.current;
       const mix = mixing.current;
-      for (const b of list) {
-        b.vy += 0.38;
-        // 섞을 때: 아래에서 바람이 불어 공이 돔 안을 휘젓듯 날아다녀요
-        if (mix && Math.random() < (b.y > 0 ? 0.45 : 0.15)) {
-          b.vy -= 3 + Math.random() * 7;
-          b.vx += (Math.random() - 0.5) * 10;
-        }
-        b.vx *= 0.99;
-        b.vy *= 0.99;
-        const sp = Math.hypot(b.vx, b.vy);
-        if (sp > 15) {
-          b.vx *= 15 / sp;
-          b.vy *= 15 / sp;
-        }
-        b.x += b.vx;
-        b.y += b.vy;
+      if (sleeping.current && !mix) {
+        idle = 0;
+        return;
       }
-      for (let i = 0; i < list.length; i++) {
-        for (let j = i + 1; j < list.length; j++) {
-          const a = list[i], c = list[j];
-          const dx = c.x - a.x, dy = c.y - a.y;
-          const d = Math.hypot(dx, dy) || 0.01;
-          const min = a.r + c.r;
-          if (d >= min) continue;
-          const nx = dx / d, ny = dy / d;
-          const push = (min - d) / 2;
-          a.x -= nx * push;
-          a.y -= ny * push;
-          c.x += nx * push;
-          c.y += ny * push;
-          const rv = (c.vx - a.vx) * nx + (c.vy - a.vy) * ny;
-          if (rv < 0) {
-            const imp = (-1.4 * rv) / 2;
-            a.vx -= imp * nx;
-            a.vy -= imp * ny;
-            c.vx += imp * nx;
-            c.vy += imp * ny;
+      idle = mix ? 0 : idle + 1;
+      const before = list.map((b) => [b.x, b.y]);
+      // 한 프레임을 3번으로 나눠 계산해서 겹침·튕김이 부드러워요
+      for (let sub = 0; sub < 3; sub++) {
+        for (const b of list) {
+          b.vy += 0.13;
+          // 섞을 때: 아래에서 바람이 불어 공이 돔 안을 휘젓듯 날아다녀요
+          if (mix && sub === 0 && Math.random() < (b.y > 0 ? 0.45 : 0.15)) {
+            b.vy -= 3 + Math.random() * 7;
+            b.vx += (Math.random() - 0.5) * 10;
+          }
+          const damp = mix ? 0.997 : 0.985;
+          b.vx *= damp;
+          b.vy *= damp;
+          const sp = Math.hypot(b.vx, b.vy);
+          if (sp > 15) {
+            b.vx *= 15 / sp;
+            b.vy *= 15 / sp;
+          }
+          b.x += b.vx / 3;
+          b.y += b.vy / 3;
+        }
+        for (let i = 0; i < list.length; i++) {
+          for (let j = i + 1; j < list.length; j++) {
+            const a = list[i], c = list[j];
+            const dx = c.x - a.x, dy = c.y - a.y;
+            const min = a.r + c.r;
+            if (Math.abs(dx) >= min || Math.abs(dy) >= min) continue;
+            const d = Math.hypot(dx, dy) || 0.01;
+            if (d >= min) continue;
+            const nx = dx / d, ny = dy / d;
+            const push = (min - d) / 2;
+            a.x -= nx * push;
+            a.y -= ny * push;
+            c.x += nx * push;
+            c.y += ny * push;
+            const rv = (c.vx - a.vx) * nx + (c.vy - a.vy) * ny;
+            if (rv < 0) {
+              const imp = (-(mix ? 1.4 : 1.1) * rv) / 2;
+              a.vx -= imp * nx;
+              a.vy -= imp * ny;
+              c.vx += imp * nx;
+              c.vy += imp * ny;
+            }
+          }
+        }
+        for (const b of list) {
+          const d = Math.hypot(b.x, b.y) || 0.01;
+          const lim = R - b.r;
+          if (d > lim) {
+            const nx = b.x / d, ny = b.y / d;
+            b.x = nx * lim;
+            b.y = ny * lim;
+            const vn = b.vx * nx + b.vy * ny;
+            if (vn > 0) {
+              b.vx -= (mix ? 1.55 : 1.3) * vn * nx;
+              b.vy -= (mix ? 1.55 : 1.3) * vn * ny;
+            }
           }
         }
       }
       for (const b of list) {
-        const d = Math.hypot(b.x, b.y) || 0.01;
-        const lim = R - b.r;
-        if (d > lim) {
-          const nx = b.x / d, ny = b.y / d;
-          b.x = nx * lim;
-          b.y = ny * lim;
-          const vn = b.vx * nx + b.vy * ny;
-          if (vn > 0) {
-            b.vx -= 1.55 * vn * nx;
-            b.vy -= 1.55 * vn * ny;
-          }
-        }
         const el = nodes.current.get(b.id);
         if (el) el.style.transform = `translate(${R + b.x - b.r}px, ${R + b.y - b.r}px)`;
       }
-      raf = requestAnimationFrame(step);
+      // 공이 거의 안 움직이는 프레임이 이어지거나, 섞은 뒤 4초(약 240프레임)가 지나면 잠들어요 (쌓인 공이 떨리지 않게)
+      const moved = list.reduce((m, b, i) => Math.max(m, Math.abs(b.x - before[i][0]), Math.abs(b.y - before[i][1])), 0);
+      still = !mix && moved < 0.25 ? still + 1 : 0;
+      if (still > 30 || idle > 240) {
+        for (const b of list) b.vx = b.vy = 0;
+        sleeping.current = true;
+        still = 0;
+      }
     };
     raf = requestAnimationFrame(step);
     return () => cancelAnimationFrame(raf);
@@ -196,6 +227,7 @@ export function CapsuleGame() {
     setPhase("mixing");
     setTurns((t) => t + 2);
     mixing.current = true;
+    sleeping.current = false;
     navigator.vibrate?.(20);
     setTimeout(() => {
       mixing.current = false;
@@ -242,6 +274,8 @@ export function CapsuleGame() {
                   <span
                     key={b.id}
                     ref={(el) => {
+                      // 위치는 그리기 때 넣지 않고 움직임 계산이 직접 써요 (다시 그려도 공이 튀지 않게)
+                      if (el && !nodes.current.has(b.id)) el.style.transform = `translate(${R + b.x - b.r}px, ${R + b.y - b.r}px)`;
                       if (el) nodes.current.set(b.id, el);
                       else nodes.current.delete(b.id);
                     }}
@@ -252,7 +286,6 @@ export function CapsuleGame() {
                       background: ballBg(b.hue),
                       boxShadow: `inset 0 -2px 0 hsl(${b.hue} 30% 66% / 0.6), 0 1px 2px rgba(30,29,27,0.12)`,
                       fontSize: b.r * 0.95,
-                      transform: `translate(${R + b.x - b.r}px, ${R + b.y - b.r}px)`,
                     }}
                     aria-hidden
                   >

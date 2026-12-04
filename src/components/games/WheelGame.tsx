@@ -1,13 +1,14 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { Plus, RotateCcw, X } from "lucide-react";
+import { Plus, RotateCcw, Trash2, X } from "lucide-react";
 import { useApp } from "@/components/AppProvider";
 import { CenterBar, NearbyStores, NeedCenter, useGameCenter } from "@/components/games/common";
-import { WHEEL_DEFAULTS, WHEEL_LABEL_MAX, WHEEL_MAX, WHEEL_MIN, wheelQuery, type WheelItem } from "@/lib/games";
+import { WHEEL_DEFAULTS, WHEEL_LABEL_MAX, WHEEL_MAX, wheelQuery, type WheelItem } from "@/lib/games";
 import { cn } from "@/lib/utils";
 
-const STORE_KEY = "mamdaero:menu-wheel:v1";
+/** v2: 기본 6칸으로 바뀌면서 새 키 (0칸도 그대로 기억) */
+const STORE_KEY = "mamdaero:menu-wheel:v2";
 const SPIN_MS = 4600;
 /** 칸 색 (종이 톤 네 가지를 돌려 써요) */
 const FILLS = ["#FFFFFF", "#F2EFE9", "#FBE3DC", "#EDF2EC"];
@@ -22,7 +23,7 @@ function readItems(): WheelItem[] {
         .filter((i) => i && typeof i.label === "string" && i.label.trim())
         .map((i) => ({ label: String(i.label).slice(0, WHEEL_LABEL_MAX), emoji: typeof i.emoji === "string" ? i.emoji : undefined }))
         .slice(0, WHEEL_MAX);
-      if (list.length >= WHEEL_MIN) return list;
+      return list;
     }
   } catch {}
   return WHEEL_DEFAULTS;
@@ -35,7 +36,7 @@ const pt = (deg: number, r: number) => {
 };
 
 /**
- * 메뉴 돌림판: 기본은 음식 종류 8칸, 칸은 직접 넣고 뺄 수 있어요 (2~12칸, 이 기기에 기억).
+ * 메뉴 돌림판: 기본은 음식 종류 6칸, 칸은 직접 넣고 뺄 수 있어요 (0~12칸, 이 기기에 기억). [초기화]는 기본 6칸으로.
  * 멈출 때 칸을 지날 때마다 바늘이 '틱' 하고 튕겨요. 결과는 근처 실제 가게로 이어져요.
  */
 export function WheelGame() {
@@ -63,7 +64,7 @@ export function WheelGame() {
   const indexAt = (a: number) => Math.floor((((360 - (a % 360)) % 360) / seg)) % n;
 
   const spin = () => {
-    if (spinning || n < WHEEL_MIN) return;
+    if (spinning || n === 0) return;
     setSpinning(true);
     setResult(null);
     const k = Math.floor(Math.random() * n);
@@ -129,13 +130,17 @@ export function WheelGame() {
               const fill = FILLS[i === n - 1 && n % FILLS.length === 1 ? 2 : i % FILLS.length];
               return (
                 <g key={`${it.label}-${i}`}>
-                  <path
-                    d={n === 1 ? "" : `M${SIZE / 2} ${SIZE / 2} L${x0} ${y0} A${RAD} ${RAD} 0 ${seg > 180 ? 1 : 0} 1 ${x1} ${y1} Z`}
-                    fill={fill}
-                    stroke="#1E1D1B"
-                    strokeWidth="1.2"
-                    strokeLinejoin="round"
-                  />
+                  {n === 1 ? (
+                    <circle cx={SIZE / 2} cy={SIZE / 2} r={RAD} fill={fill} stroke="#1E1D1B" strokeWidth="1.2" />
+                  ) : (
+                    <path
+                      d={`M${SIZE / 2} ${SIZE / 2} L${x0} ${y0} A${RAD} ${RAD} 0 ${seg > 180 ? 1 : 0} 1 ${x1} ${y1} Z`}
+                      fill={fill}
+                      stroke="#1E1D1B"
+                      strokeWidth="1.2"
+                      strokeLinejoin="round"
+                    />
+                  )}
                   <text
                     x={tx}
                     y={ty}
@@ -157,11 +162,19 @@ export function WheelGame() {
               );
             })}
           </g>
+          {n === 0 && (
+            <>
+              <circle cx={SIZE / 2} cy={SIZE / 2} r={RAD} fill="#FFFFFF" stroke="#DDD7CD" strokeWidth="1.4" strokeDasharray="5 5" />
+              <text x={SIZE / 2} y={SIZE / 2 + 46} textAnchor="middle" fontSize="14" fontWeight="600" fill="#78736A">
+                아래에서 메뉴를 넣어 주세요
+              </text>
+            </>
+          )}
           <circle cx={SIZE / 2} cy={SIZE / 2} r="22" fill="#FAF8F5" stroke="#1E1D1B" strokeWidth="1.6" />
         </svg>
         <button
           onClick={spin}
-          disabled={spinning}
+          disabled={spinning || n === 0}
           aria-label="돌림판 돌리기"
           className="absolute left-1/2 z-10 flex h-11 w-11 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full bg-primary text-[12px] font-extrabold text-white"
           style={{ top: 14 + SIZE / 2 }}
@@ -172,10 +185,10 @@ export function WheelGame() {
 
       <button
         onClick={spin}
-        disabled={spinning}
+        disabled={spinning || n === 0}
         className="mt-6 h-12 w-full rounded-2xl bg-primary text-[15px] font-bold text-white active:bg-primary-strong disabled:bg-line-strong disabled:text-stone"
       >
-        {spinning ? "돌아가는 중…" : result ? "한 번 더 돌리기" : "돌림판 돌리기"}
+        {n === 0 ? "메뉴를 먼저 넣어 주세요" : spinning ? "돌아가는 중…" : result ? "한 번 더 돌리기" : "돌림판 돌리기"}
       </button>
 
       {result && (
@@ -203,21 +216,31 @@ export function WheelGame() {
           <h3 className="text-[15px] font-bold">
             돌림판 칸 <span className="font-num text-[13px] font-semibold text-stone">{n}/{WHEEL_MAX}</span>
           </h3>
-          <button
-            onClick={() => saveItems(WHEEL_DEFAULTS)}
-            disabled={spinning}
-            className="flex h-9 items-center gap-1 rounded-full px-2 text-[12px] font-semibold text-stone active:bg-sand"
-          >
-            <RotateCcw size={13} /> 기본으로
-          </button>
+          <div className="flex items-center">
+            <button
+              onClick={() => saveItems([])}
+              disabled={spinning || n === 0}
+              className="flex h-9 items-center gap-1 rounded-full px-2 text-[12px] font-semibold text-stone active:bg-sand disabled:opacity-40"
+            >
+              <Trash2 size={13} /> 모두 지우기
+            </button>
+            <button
+              onClick={() => saveItems(WHEEL_DEFAULTS)}
+              disabled={spinning}
+              className="flex h-9 items-center gap-1 rounded-full px-2 text-[12px] font-semibold text-stone active:bg-sand disabled:opacity-40"
+            >
+              <RotateCcw size={13} /> 초기화
+            </button>
+          </div>
         </div>
-        <p className="mt-0.5 text-[12px] text-stone">팀원들이 말한 메뉴를 넣고 돌려 보세요</p>
-        <div className="mt-3 flex flex-wrap gap-1.5">
+        <p className="mt-0.5 text-[12px] text-stone">팀원들이 말한 메뉴를 넣고 돌려 보세요 · [초기화]는 기본 6칸으로</p>
+        {n === 0 && <p className="mt-3 rounded-2xl border border-dashed border-line-strong px-3 py-3 text-center text-[13px] text-stone">아직 칸이 없어요. 아래에 메뉴를 넣어 보세요</p>}
+        <div className={cn("flex flex-wrap gap-1.5", n > 0 && "mt-3")}>
           {items.map((it, i) => (
             <span key={`${it.label}-${i}`} className="flex h-9 items-center gap-1 rounded-full bg-sand pr-1 pl-3 text-[13px] font-medium">
               {it.emoji} {it.label}
               <button
-                onClick={() => (n <= WHEEL_MIN ? app.toast(`칸은 ${WHEEL_MIN}개는 있어야 해요`) : saveItems(items.filter((_, j) => j !== i)))}
+                onClick={() => saveItems(items.filter((_, j) => j !== i))}
                 disabled={spinning}
                 aria-label={`${it.label} 빼기`}
                 className="flex h-7 w-7 items-center justify-center rounded-full text-stone active:bg-white"
