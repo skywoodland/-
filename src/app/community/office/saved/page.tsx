@@ -6,12 +6,16 @@ import { Loader2 } from "lucide-react";
 import { useApp } from "@/components/AppProvider";
 import { SubHeader } from "@/components/ui";
 import { PostCard } from "@/components/office/cards";
+import { useWorkplace } from "@/components/office/hooks";
 import { api } from "@/lib/api";
 import type { OfficePostDto } from "@/lib/office";
 
 /** 저장한 점심 (최근 저장 순) */
 export default function SavedLunchPage() {
   const app = useApp();
+  const wp = useWorkplace();
+  /** 내 직장에서 몇 m인지 글마다 */
+  const origin = wp.workplace ? { source: "workplace" as const, name: wp.workplace.areaName, x: wp.workplace.x, y: wp.workplace.y } : null;
   const [posts, setPosts] = useState<OfficePostDto[] | null>(null);
   const [next, setNext] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -76,7 +80,7 @@ export default function SavedLunchPage() {
         <ul className="flex flex-col gap-4 px-4 pt-4 pb-10">
           {posts.map((p) => (
             <li key={p.id}>
-              <PostCard post={p} />
+              <PostCard post={p} origin={origin} />
             </li>
           ))}
           {next !== null && (

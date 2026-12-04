@@ -1,7 +1,8 @@
 "use client";
 
 import Link from "next/link";
-import { Bookmark, Images, MessageCircle, Star, ThumbsUp } from "lucide-react";
+import { Bookmark, Building2, Images, LocateFixed, MapPin, MessageCircle, Star, ThumbsUp } from "lucide-react";
+import { haversineMeters } from "@/lib/itinerary";
 import {
   CATEGORY_EMOJI,
   anyChip,
@@ -9,6 +10,7 @@ import {
   timeAgo,
   walkMinutes,
   type OfficeCategory,
+  type OfficeCenter,
   type OfficeKind,
   type OfficePlaceDto,
   type OfficePostDto,
@@ -45,6 +47,27 @@ export function TagPill({ kind, tag, count, className, small }: { kind?: OfficeK
       <span aria-hidden>{c.emoji}</span>
       {c.label}
       {count !== undefined && <span className="font-num ml-0.5 font-semibold text-primary">{count}</span>}
+    </span>
+  );
+}
+
+/** 거리 기준 이름: 내 직장 · 내 위치 · 고른 동네 */
+export const originLabel = (o: OfficeCenter) => (o.source === "workplace" ? "내 직장" : o.source === "here" ? "내 위치" : o.name);
+/** 350m · 1.2km (10m 단위) */
+export const meterText = (m: number) => (m < 1000 ? `${Math.max(10, Math.round(m / 10) * 10)}m` : `${(m / 1000).toFixed(1)}km`);
+
+/** 글 카드의 "🏢 내 직장에서 350m · 도보 5분" (기준 위치에서 가게까지, 화면에서 계산) */
+export function OriginDistance({ origin, place, className }: { origin: OfficeCenter; place: { x: number; y: number }; className?: string }) {
+  const m = haversineMeters(origin, place);
+  const Icon = origin.source === "workplace" ? Building2 : origin.source === "here" ? LocateFixed : MapPin;
+  return (
+    <span className={cn("flex min-w-0 items-center gap-1 text-[12px] font-medium text-foreground/70", className)}>
+      <Icon size={12} className="shrink-0 text-primary" />
+      <span className="truncate">{originLabel(origin)}에서</span>
+      <span className="font-num shrink-0">
+        {meterText(m)}
+        {m < 2000 && ` · 도보 ${walkMinutes(m)}분`}
+      </span>
     </span>
   );
 }
@@ -94,8 +117,11 @@ export function PostCard({
   hidePlace,
   status = null,
   onOpen,
+  origin,
 }: {
   post: OfficePostDto;
+  /** 거리 기준 (내 직장·내 위치·고른 동네). 있으면 가게 줄에 "내 직장에서 350m" */
+  origin?: OfficeCenter | null;
   /** 가게 상세 화면처럼 이미 가게를 보고 있으면 가게 줄을 빼요 */
   hidePlace?: boolean;
   /** 피드의 읽음 · 새 글 · 업데이트 (src/lib/feedSeen.ts) */
@@ -103,7 +129,7 @@ export function PostCard({
   onOpen?: () => void;
 }) {
   const p = post.place;
-  const badge = [p.category, post.distance !== undefined ? distanceText(post.distance) : ""].filter(Boolean).join(" · ");
+  const badge = [p.category, !origin && post.distance !== undefined ? distanceText(post.distance) : ""].filter(Boolean).join(" · ");
   return (
     <Link href={`/community/office/post/${post.id}`} onClick={onOpen} className="card relative block p-2.5 pb-4">
       {(status === "new" || status === "updated") && <NewDot status={status} />}
@@ -124,10 +150,13 @@ export function PostCard({
         {post.meta.rating && <Stars value={post.meta.rating} size={13} className="mt-1 shrink-0" />}
       </div>
       {!hidePlace && (
-        <p className="mt-0.5 truncate px-1.5 text-[13px] text-stone">
-          📍 {p.name}
-          {post.mine && <span className="ml-1 text-[11px] font-medium text-primary">· 내 글</span>}
-        </p>
+        <div className="mt-0.5 flex items-center gap-2 px-1.5 text-[13px] text-stone">
+          <p className="min-w-0 truncate">
+            📍 {p.name}
+            {post.mine && <span className="ml-1 text-[11px] font-medium text-primary">· 내 글</span>}
+          </p>
+          {origin && <OriginDistance origin={origin} place={p} className="ml-auto max-w-[60%] shrink-0" />}
+        </div>
       )}
       {post.tip && <p className="mt-1.5 line-clamp-2 px-1.5 text-sm leading-relaxed text-foreground/80">{post.tip}</p>}
       {post.tags.length > 0 && (

@@ -9,7 +9,7 @@ import { PostCard } from "@/components/office/cards";
 import { CenterSheet, ChipFilterSheet, WorkplaceSheet } from "@/components/office/sheets";
 import { centerQuery, useOfficeCenter, useWorkplace } from "@/components/office/hooks";
 import { api } from "@/lib/api";
-import { chipOfOffice, radiusLabel, type OfficePostDto } from "@/lib/office";
+import { chipOfOffice, radiusLabel, type OfficeCenter, type OfficePostDto } from "@/lib/office";
 import { cn } from "@/lib/utils";
 import { PullToRefresh } from "@/components/PullToRefresh";
 import { contentVersion, markRead, newFeedSeed, unreadFirst, useFeedSeen } from "@/lib/feedSeen";
@@ -35,6 +35,9 @@ function OfficeCommunity() {
   const search = useSearchParams();
   const wp = useWorkplace();
   const { ready, center, radius, all, setCenter, setRadius } = useOfficeCenter(wp.workplace, wp.loading);
+  /** 글마다 보여 줄 거리의 기준: 고른 기준 위치, [전체 보기]면 내 직장(등록했을 때) */
+  const origin: OfficeCenter | null =
+    center ?? (wp.workplace ? { source: "workplace", name: wp.workplace.areaName, x: wp.workplace.x, y: wp.workplace.y } : null);
   const [kind, setKind] = useState<KindFilter>("all");
   /** 고른 칩 (모두 가진 글만) */
   const [tags, setTags] = useState<string[]>([]);
@@ -103,7 +106,7 @@ function OfficeCommunity() {
         }
         toggle={
           <ToggleChip on={usersOnly} onClick={() => setUsersOnly((v) => !v)}>
-            🙋 사용자 글만 보기
+            👥 직장인 추천만
           </ToggleChip>
         }
       >
@@ -127,10 +130,12 @@ function OfficeCommunity() {
         <Empty emoji="🛠️" title="직장인 점심 커뮤니티를 준비하고 있어요" body="조금만 기다려 주세요. 곧 열려요!" />
       ) : !ready ? null : (
         <Feed
-          key={`${center?.x},${center?.y},${radius}`}
+          // 기준 위치(내 직장·내 위치·동네)가 있을 때만 위치·반경이 바뀌면 다시 받아요. [전체 보기]는 전국이라 반경을 바꿔도 글이 그대로
+          key={center ? `${center.x},${center.y},${radius}` : "all"}
           tick={tick}
           onLoaded={onLoaded}
           center={center}
+          origin={origin}
           all={all}
           radius={radius}
           kind={kind}
@@ -192,6 +197,7 @@ function Feed({
   onClearFilters,
   onPickCenter,
   onWrite,
+  origin,
 }: {
   tick: number;
   onLoaded: () => void;
@@ -204,6 +210,7 @@ function Feed({
   onClearFilters: () => void;
   onPickCenter: () => void;
   onWrite: () => void;
+  origin: OfficeCenter | null;
 }) {
   const app = useApp();
   const tagKey = tags.join(",");
@@ -225,9 +232,11 @@ function Feed({
   const [error, setError] = useState<string | null>(null);
   const [more, setMore] = useState(false);
 
+  /** 반경은 기준 위치가 있을 때만 의미가 있어요 ([전체 보기]에서 반경을 바꿔도 다시 받지 않게) */
+  const r = center ? radius : 0;
   const query = useCallback(
     (cursor: number) => {
-      const p = new URLSearchParams(centerQuery(center, radius));
+      const p = new URLSearchParams(centerQuery(center, r));
       if (kind !== "all") p.set("kind", kind);
       if (tagKey) p.set("tags", tagKey);
       if (usersOnly) p.set("users", "1");
@@ -236,7 +245,7 @@ function Feed({
       p.set("cursor", String(cursor));
       return `/api/office/posts?${p}`;
     },
-    [center, radius, kind, tagKey, usersOnly, sort, seed],
+    [center, r, kind, tagKey, usersOnly, sort, seed],
   );
 
   useEffect(() => {
@@ -284,7 +293,7 @@ function Feed({
     <>
       <div className="flex items-center justify-between px-5 pt-3">
         <p className="min-w-0 truncate text-[12px] text-stone">
-          {center ? `${center.name} ${radiusLabel(radius)} 안` : "전체 지역"}
+          {center ? `${center.name} ${radiusLabel(radius)} 안` : all ? "전국 직장인 추천" : "전체 지역"}
           {tags.length > 0 && ` · 칩 ${tags.length}개`}
         </p>
         <div className="flex shrink-0 gap-3 text-[12px] font-semibold">
@@ -324,7 +333,7 @@ function Feed({
           )}
           {posts.map((p) => (
             <li key={p.id}>
-              <PostCard post={p} status={seen.statusOf(seenKey(p), p.createdAt, versionOf(p))} onOpen={() => markRead(seenKey(p), versionOf(p))} />
+              <PostCard post={p} origin={origin} status={seen.statusOf(seenKey(p), p.createdAt, versionOf(p))} onOpen={() => markRead(seenKey(p), versionOf(p))} />
             </li>
           ))}
           {posts.length === 0 && (
