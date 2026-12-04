@@ -1,33 +1,22 @@
 "use client";
 
-import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
-import { Building2, ChevronDown, Globe, Loader2, MapPin, Plus } from "lucide-react";
+import { Building2, ChevronDown, Globe, Loader2, MapPin, Plus, SlidersHorizontal } from "lucide-react";
 import { useApp } from "@/components/AppProvider";
-import { CommunityTabs } from "@/components/CommunityTabs";
-import { HScroll } from "@/components/DesktopScroll";
-import { PlaceCard, PostCard } from "@/components/office/cards";
-import { CenterSheet, WorkplaceSheet } from "@/components/office/sheets";
+import { CommunityHeader, HeaderPill, Segmented, ToggleChip } from "@/components/CommunityHeader";
+import { PostCard } from "@/components/office/cards";
+import { CenterSheet, ChipFilterSheet, WorkplaceSheet } from "@/components/office/sheets";
 import { centerQuery, useOfficeCenter, useWorkplace } from "@/components/office/hooks";
 import { api } from "@/lib/api";
-import {
-  CATEGORY_EMOJI,
-  OFFICE_CATEGORIES,
-  QUICK_FILTERS,
-  anyChip,
-  radiusLabel,
-  type OfficeCategory,
-  type OfficePlaceDto,
-  type OfficePostDto,
-} from "@/lib/office";
+import { chipOfOffice, radiusLabel, type OfficePostDto } from "@/lib/office";
 import { cn } from "@/lib/utils";
-import { PullToRefresh, RefreshButton } from "@/components/PullToRefresh";
+import { PullToRefresh } from "@/components/PullToRefresh";
 import { contentVersion, markRead, newFeedSeed, unreadFirst, useFeedSeen } from "@/lib/feedSeen";
 
 const seenKey = (p: OfficePostDto) => `o:${p.id}`;
 const versionOf = (p: OfficePostDto) => contentVersion([p.title, p.tip, p.tags.join(","), p.photos[0], p.photos.length, p.meta.rating]);
 
-type View = "feed" | "places";
 type KindFilter = "all" | "restaurant" | "cafe";
 /** mix = 둘러보기(기본): 기준 위치 안에서 들어올 때·새로고침할 때마다 다른 순서, 안 읽은 글 먼저 */
 type Sort = "mix" | "latest" | "popular" | "near";
@@ -46,10 +35,20 @@ function OfficeCommunity() {
   const search = useSearchParams();
   const wp = useWorkplace();
   const { ready, center, radius, all, setCenter, setRadius } = useOfficeCenter(wp.workplace, wp.loading);
-  const [view, setView] = useState<View>("feed");
+  const [kind, setKind] = useState<KindFilter>("all");
+  /** 고른 칩 (모두 가진 글만) */
+  const [tags, setTags] = useState<string[]>([]);
+  /** '맘대로 에디터'(운영팀) 글을 빼고 사용자가 올린 글만 */
+  const [usersOnly, setUsersOnly] = useState(false);
+  const [filterOpen, setFilterOpen] = useState(false);
+  /** 종류를 바꾸면 그 종류에 없는 칩은 빼요 */
+  const pickKind = (k: KindFilter) => {
+    setKind(k);
+    if (k !== "all") setTags((t) => t.filter((key) => chipOfOffice(k, key)));
+  };
   const [centerOpen, setCenterOpen] = useState(false);
   const [workplaceOpen, setWorkplaceOpen] = useState(false);
-  // 새로고침 (버튼·탭 다시 누르기·당겨서): tick을 올리면 보고 있는 피드·모아보기가 다시 받고 onLoaded로 알려 줘요
+  // 새로고침 (버튼·탭 다시 누르기·당겨서): tick을 올리면 피드가 다시 받고 onLoaded로 알려 줘요
   const [tick, setTick] = useState(0);
   const doneRef = useRef<(() => void) | null>(null);
   const refresh = () =>
@@ -86,15 +85,10 @@ function OfficeCommunity() {
   return (
     <div>
       <PullToRefresh onRefresh={refresh} />
-      <header className="sticky top-0 z-20 border-b border-line/70 bg-background/90 px-5 pt-4 pb-3 backdrop-blur">
-        <div className="flex items-center justify-between gap-3">
-          <h1 className="flex shrink-0 items-baseline gap-1 text-[24px] font-extrabold tracking-[-0.04em] text-foreground">
-            맘대로<span className="h-1.5 w-1.5 rounded-full bg-primary" aria-hidden />
-          </h1>
-          <button
-            onClick={() => setCenterOpen(true)}
-            className="flex min-w-0 items-center gap-1 rounded-full border border-line bg-surface py-1.5 pr-2.5 pl-3 text-sm font-semibold"
-          >
+      <CommunityHeader
+        active="office"
+        place={
+          <HeaderPill onClick={() => setCenterOpen(true)} aria-label="기준 위치 고르기" on={!!center}>
             {center?.source === "workplace" ? (
               <Building2 size={15} className="shrink-0 text-primary" />
             ) : all ? (
@@ -102,42 +96,54 @@ function OfficeCommunity() {
             ) : (
               <MapPin size={15} className="shrink-0 text-primary" />
             )}
-            <span className="truncate">{center ? center.name : all ? "전체" : "어디 근처?"}</span>
+            <span className="max-w-36 truncate">{center ? center.name : all ? "전체" : "어디 근처?"}</span>
             {center && <span className="shrink-0 text-xs font-medium text-stone">· {radiusLabel(radius)}</span>}
-            <ChevronDown size={15} className="shrink-0 text-gray-500" />
-          </button>
-        </div>
-        <div className="mt-2.5 flex items-end justify-between">
-          <div className="flex items-center gap-1">
-            <CommunityTabs active="office" />
-            <RefreshButton className="-mt-1.5" />
-          </div>
-          <div className="mb-1 flex rounded-full bg-sand p-0.5 text-[12px] font-semibold">
-            {(
-              [
-                ["feed", "피드"],
-                ["places", "모아보기"],
-              ] as const
-            ).map(([k, label]) => (
-              <button
-                key={k}
-                onClick={() => setView(k)}
-                aria-pressed={view === k}
-                className={cn("rounded-full px-3 py-1 transition", view === k ? "bg-surface text-foreground shadow-sm" : "text-stone")}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
-        </div>
-      </header>
+            <ChevronDown size={15} className="shrink-0 text-stone" />
+          </HeaderPill>
+        }
+        toggle={
+          <ToggleChip on={usersOnly} onClick={() => setUsersOnly((v) => !v)}>
+            🙋 사용자 글만 보기
+          </ToggleChip>
+        }
+      >
+        <Segmented
+          value={kind}
+          onChange={pickKind}
+          items={[
+            ["all", "전체"],
+            ["restaurant", "식당"],
+            ["cafe", "카페"],
+          ]}
+        />
+        <HeaderPill onClick={() => setFilterOpen(true)} on={tags.length > 0} aria-label="칩으로 거르기" className="ml-auto">
+          <SlidersHorizontal size={14} className="shrink-0" />
+          필터
+          {tags.length > 0 && <span className="font-num flex h-4.5 min-w-4.5 items-center justify-center rounded-full bg-primary px-1 text-[11px] text-white">{tags.length}</span>}
+        </HeaderPill>
+      </CommunityHeader>
 
       {wp.notReady ? (
         <Empty emoji="🛠️" title="직장인 점심 커뮤니티를 준비하고 있어요" body="조금만 기다려 주세요. 곧 열려요!" />
-      ) : !ready ? null : view === "feed" ? (
-        <Feed key={`${center?.x},${center?.y},${radius}`} tick={tick} onLoaded={onLoaded} center={center} all={all} radius={radius} onPickCenter={() => setCenterOpen(true)} onWrite={write} />
-      ) : (
-        <Places key={`${center?.x},${center?.y},${radius}`} tick={tick} onLoaded={onLoaded} center={center} all={all} radius={radius} onPickCenter={() => setCenterOpen(true)} onWrite={write} />
+      ) : !ready ? null : (
+        <Feed
+          key={`${center?.x},${center?.y},${radius}`}
+          tick={tick}
+          onLoaded={onLoaded}
+          center={center}
+          all={all}
+          radius={radius}
+          kind={kind}
+          tags={tags}
+          usersOnly={usersOnly}
+          onClearFilters={() => {
+            setTags([]);
+            setUsersOnly(false);
+            setKind("all");
+          }}
+          onPickCenter={() => setCenterOpen(true)}
+          onWrite={write}
+        />
       )}
 
       {/* 추천 남기기 (탭바 위) */}
@@ -166,6 +172,7 @@ function OfficeCommunity() {
           setWorkplaceOpen(true);
         }}
       />
+      <ChipFilterSheet open={filterOpen} onClose={() => setFilterOpen(false)} kind={kind} value={tags} onApply={setTags} />
       <WorkplaceSheet open={workplaceOpen} onClose={() => setWorkplaceOpen(false)} workplace={wp.workplace} onSave={wp.save} onRemove={wp.remove} />
     </div>
   );
@@ -179,6 +186,10 @@ function Feed({
   center,
   all,
   radius,
+  kind,
+  tags,
+  usersOnly,
+  onClearFilters,
   onPickCenter,
   onWrite,
 }: {
@@ -187,12 +198,16 @@ function Feed({
   center: ReturnType<typeof useOfficeCenter>["center"];
   all: boolean;
   radius: number;
+  kind: KindFilter;
+  tags: string[];
+  usersOnly: boolean;
+  onClearFilters: () => void;
   onPickCenter: () => void;
   onWrite: () => void;
 }) {
   const app = useApp();
-  const [kind, setKind] = useState<KindFilter>("all");
-  const [tag, setTag] = useState<string | null>(null);
+  const tagKey = tags.join(",");
+  const filtered = tags.length > 0 || kind !== "all" || usersOnly;
   const [sort, setSort] = useState<Sort>("mix");
   const [seed, setSeed] = useState(newFeedSeed);
   const seen = useFeedSeen();
@@ -214,13 +229,14 @@ function Feed({
     (cursor: number) => {
       const p = new URLSearchParams(centerQuery(center, radius));
       if (kind !== "all") p.set("kind", kind);
-      if (tag) p.set("tag", tag);
+      if (tagKey) p.set("tags", tagKey);
+      if (usersOnly) p.set("users", "1");
       p.set("sort", sort);
       if (sort === "mix") p.set("seed", seed);
       p.set("cursor", String(cursor));
       return `/api/office/posts?${p}`;
     },
-    [center, radius, kind, tag, sort, seed],
+    [center, radius, kind, tagKey, usersOnly, sort, seed],
   );
 
   useEffect(() => {
@@ -264,56 +280,14 @@ function Feed({
     }
   };
 
-  const quick = QUICK_FILTERS[kind];
-
   return (
     <>
-      <HScroll className="no-scrollbar flex items-center gap-1.5 overflow-x-auto px-4 pt-3">
-        {(
-          [
-            ["all", "전체"],
-            ["restaurant", "🍚 식당"],
-            ["cafe", "☕ 카페"],
-          ] as const
-        ).map(([k, label]) => (
-          <button
-            key={k}
-            onClick={() => {
-              setKind(k);
-              setTag(null);
-            }}
-            aria-pressed={kind === k}
-            className={cn(
-              "h-9 shrink-0 rounded-full border px-3.5 text-[13px] font-semibold",
-              kind === k ? "border-foreground bg-foreground text-white" : "border-line bg-surface text-stone",
-            )}
-          >
-            {label}
-          </button>
-        ))}
-        <span className="mx-1 h-4 w-px shrink-0 bg-line-strong" aria-hidden />
-        {quick.map((k) => {
-          const c = anyChip(k);
-          if (!c) return null;
-          const on = tag === k;
-          return (
-            <button
-              key={k}
-              onClick={() => setTag(on ? null : k)}
-              aria-pressed={on}
-              className={cn(
-                "h-9 shrink-0 rounded-full border px-3 text-[13px] font-medium",
-                on ? "border-primary bg-primary-soft text-primary" : "border-line bg-surface text-stone",
-              )}
-            >
-              {c.emoji} {c.label}
-            </button>
-          );
-        })}
-      </HScroll>
       <div className="flex items-center justify-between px-5 pt-3">
-        <p className="text-[12px] text-stone">{center ? `${center.name} ${radiusLabel(radius)} 안` : "전체 지역"}</p>
-        <div className="flex gap-3 text-[12px] font-semibold">
+        <p className="min-w-0 truncate text-[12px] text-stone">
+          {center ? `${center.name} ${radiusLabel(radius)} 안` : "전체 지역"}
+          {tags.length > 0 && ` · 칩 ${tags.length}개`}
+        </p>
+        <div className="flex shrink-0 gap-3 text-[12px] font-semibold">
           {(
             [
               ["mix", "둘러보기"],
@@ -357,9 +331,9 @@ function Feed({
             <li>
               <Empty
                 emoji="🍱"
-                title={tag || kind !== "all" ? "조건에 맞는 추천이 아직 없어요" : center ? "아직 이 근처 추천이 없어요" : "아직 추천이 없어요"}
-                body={tag || kind !== "all" ? "필터를 바꿔 보세요" : "자주 가는 점심 맛집을 첫 번째로 알려 주세요!"}
-                action={tag || kind !== "all" ? undefined : { label: "첫 추천 남기기", onClick: onWrite }}
+                title={filtered ? "조건에 맞는 추천이 아직 없어요" : center ? "아직 이 근처 추천이 없어요" : "아직 추천이 없어요"}
+                body={filtered ? "필터를 바꿔 보세요" : "자주 가는 점심 맛집을 첫 번째로 알려 주세요!"}
+                action={filtered ? { label: "필터 모두 풀기", onClick: onClearFilters } : { label: "첫 추천 남기기", onClick: onWrite }}
               />
             </li>
           )}
@@ -373,127 +347,6 @@ function Feed({
         </ul>
       )}
     </>
-  );
-}
-
-/* ---------------- 모아보기 ---------------- */
-
-function Places({
-  tick,
-  onLoaded,
-  center,
-  all,
-  radius,
-  onPickCenter,
-  onWrite,
-}: {
-  tick: number;
-  onLoaded: () => void;
-  center: ReturnType<typeof useOfficeCenter>["center"];
-  all: boolean;
-  radius: number;
-  onPickCenter: () => void;
-  onWrite: () => void;
-}) {
-  const [places, setPlaces] = useState<OfficePlaceDto[] | null>(null);
-  const [pending, setPending] = useState(0);
-  const [error, setError] = useState<string | null>(null);
-  const [cat, setCat] = useState<OfficeCategory | "all">("all");
-
-  useEffect(() => {
-    if (!center && !all) return onLoaded();
-    let alive = true;
-    api<{ places: OfficePlaceDto[]; pending: number }>(`/api/office/places?${centerQuery(center, radius)}`)
-      .then((d) => {
-        if (!alive) return;
-        setError(null);
-        setPlaces(d.places);
-        setPending(d.pending);
-      })
-      .catch((e: Error) => alive && setError(e.message))
-      .finally(() => alive && onLoaded());
-    return () => {
-      alive = false;
-    };
-  }, [center, all, radius, tick, onLoaded]);
-
-  const groups = useMemo(() => {
-    const m = new Map<OfficeCategory, OfficePlaceDto[]>();
-    for (const p of places ?? []) m.set(p.category, [...(m.get(p.category) ?? []), p]);
-    return OFFICE_CATEGORIES.filter((c) => m.has(c)).map((c) => ({ cat: c, list: m.get(c)! }));
-  }, [places]);
-
-  if (!center && !all)
-    return (
-      <Empty
-        emoji="🗺️"
-        title="어디 근처를 모아 볼까요?"
-        body="내 직장이나 내 위치를 고르면, 근처 직장인들이 추천한 식당·카페를 종류별로 정리해 보여 줘요"
-        action={{ label: "기준 위치 고르기", onClick: onPickCenter }}
-      />
-    );
-  if (error) return <p className="mx-5 mt-4 rounded-2xl bg-primary-soft px-3 py-2.5 text-sm text-primary-strong">{error}</p>;
-  if (!places)
-    return (
-      <div className="flex justify-center py-24">
-        <Loader2 className="animate-spin text-gray-300" />
-      </div>
-    );
-  if (!places.length)
-    return (
-      <Empty
-        emoji="🌱"
-        title={center ? "이 근처는 아직 데이터가 모이는 중이에요" : "아직 데이터가 모이는 중이에요"}
-        body={
-          pending
-            ? `추천이 1개뿐인 곳이 ${pending}곳 있어요. 2명 이상 추천한 곳부터 여기에 정리돼요`
-            : "직장인 2명 이상이 추천한 곳부터 종류별로 정리돼요"
-        }
-        action={{ label: "추천 남기기", onClick: onWrite }}
-      />
-    );
-
-  const shown = cat === "all" ? groups : groups.filter((g) => g.cat === cat);
-  return (
-    <>
-      <HScroll className="no-scrollbar flex gap-1.5 overflow-x-auto px-4 pt-3">
-        <CatChip on={cat === "all"} onClick={() => setCat("all")} label={`전체 ${places.length}`} />
-        {groups.map((g) => (
-          <CatChip key={g.cat} on={cat === g.cat} onClick={() => setCat(g.cat)} label={`${CATEGORY_EMOJI[g.cat]} ${g.cat} ${g.list.length}`} />
-        ))}
-      </HScroll>
-      <p className="px-5 pt-3 text-[12px] text-stone">
-        {center ? `${center.name} ${radiusLabel(radius)} 안` : "전체 지역"} · 직장인 2명 이상이 추천한 곳
-      </p>
-      <div className="flex flex-col gap-6 px-4 pt-3 pb-28">
-        {shown.map((g) => (
-          <section key={g.cat}>
-            <h2 className="mb-2 px-1 text-[15px] font-bold">
-              {CATEGORY_EMOJI[g.cat]} {g.cat} <span className="font-num text-[13px] font-medium text-stone">{g.list.length}곳</span>
-            </h2>
-            <ul className="flex flex-col gap-2">
-              {g.list.map((p) => (
-                <li key={p.id}>
-                  <PlaceCard place={p} />
-                </li>
-              ))}
-            </ul>
-          </section>
-        ))}
-      </div>
-    </>
-  );
-}
-
-function CatChip({ on, onClick, label }: { on: boolean; onClick: () => void; label: string }) {
-  return (
-    <button
-      onClick={onClick}
-      aria-pressed={on}
-      className={cn("h-9 shrink-0 rounded-full border px-3.5 text-[13px] font-semibold", on ? "border-foreground bg-foreground text-white" : "border-line bg-surface text-stone")}
-    >
-      {label}
-    </button>
   );
 }
 

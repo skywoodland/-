@@ -9,10 +9,13 @@ import { useApp } from "@/components/AppProvider";
 import { api } from "@/lib/api";
 import { findMySpot } from "@/lib/geo";
 import {
+  OFFICE_CHIPS,
   OFFICE_RADII,
   OFFICE_REPORT_REASONS,
   radiusLabel,
   type OfficeCenter,
+  type OfficeChipGroup,
+  type OfficeKind,
   type OfficePostDto,
   type OfficeRadius,
   type WorkplaceDto,
@@ -488,5 +491,86 @@ function MenuRow({ icon, label, onClick, danger }: { icon?: React.ReactNode; lab
       {icon}
       {label}
     </button>
+  );
+}
+
+/* ---------------- 칩으로 거르기 ---------------- */
+
+/** 피드 [필터]: 종류에 맞는 칩을 여러 개 골라 [적용하기]하면 그 칩을 모두 가진 글만 보여 줘요 ('전체'면 식당·카페 칩을 모두) */
+export function ChipFilterSheet({
+  open,
+  onClose,
+  kind,
+  value,
+  onApply,
+}: {
+  open: boolean;
+  onClose: () => void;
+  kind: "all" | OfficeKind;
+  value: string[];
+  onApply: (tags: string[]) => void;
+}) {
+  const [draft, setDraft] = useState<string[]>(value);
+  useEffect(() => {
+    if (open) setDraft(value);
+  }, [open, value]);
+
+  const sections: { title?: string; groups: OfficeChipGroup[] }[] =
+    kind === "all"
+      ? [
+          { title: "🍚 식당", groups: OFFICE_CHIPS.restaurant },
+          { title: "☕ 카페", groups: OFFICE_CHIPS.cafe },
+        ]
+      : [{ groups: OFFICE_CHIPS[kind] }];
+  const toggle = (k: string) => setDraft((d) => (d.includes(k) ? d.filter((x) => x !== k) : [...d, k]));
+
+  return (
+    <BottomSheet open={open} onClose={onClose} title="칩으로 거르기">
+      <div className="px-5 pb-2">
+        <p className="text-[12px] text-stone">고른 칩을 모두 받은 추천만 보여 줘요</p>
+        {sections.map((sec) => (
+          <div key={sec.title ?? "one"} className="mt-4">
+            {sec.title && <p className="mb-1 text-[14px] font-bold">{sec.title}</p>}
+            {sec.groups.map((g) => (
+              <div key={g.title} className="mt-2">
+                <p className="mb-1.5 text-[12px] font-semibold text-stone">{g.title}</p>
+                <div className="flex flex-wrap gap-1.5">
+                  {g.chips.map((c) => {
+                    const on = draft.includes(c.key);
+                    return (
+                      <button
+                        key={c.key}
+                        onClick={() => toggle(c.key)}
+                        aria-pressed={on}
+                        className={cn(
+                          "h-9 rounded-full border px-3 text-[13px] font-medium transition",
+                          on ? "border-primary bg-primary-soft text-primary" : "border-line bg-surface text-foreground/80",
+                        )}
+                      >
+                        {c.emoji} {c.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            ))}
+          </div>
+        ))}
+      </div>
+      <div className="sticky bottom-0 flex gap-2 border-t border-line bg-surface px-5 pt-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))]">
+        <button onClick={() => setDraft([])} disabled={!draft.length} className="h-12 rounded-2xl border border-line px-4 text-sm font-semibold text-stone disabled:opacity-40">
+          초기화
+        </button>
+        <button
+          onClick={() => {
+            onApply(draft);
+            onClose();
+          }}
+          className="h-12 flex-1 rounded-2xl bg-primary text-sm font-bold text-white active:bg-primary-strong"
+        >
+          {draft.length ? `칩 ${draft.length}개로 보기` : "전체 보기"}
+        </button>
+      </div>
+    </BottomSheet>
   );
 }

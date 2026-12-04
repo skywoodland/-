@@ -10,6 +10,7 @@ import { CourseMap } from "@/components/CourseMap";
 import { PostCover, Stars, TagPill } from "@/components/office/cards";
 import { PostMenuSheet } from "@/components/office/sheets";
 import { api } from "@/lib/api";
+import { recordView } from "@/lib/recentViews";
 import {
   CATEGORY_EMOJI,
   OFFICE_COMMENT_MAX,
@@ -42,6 +43,18 @@ export default function OfficePostPage({ params }: { params: Promise<{ id: strin
         if (!alive) return;
         setPost(d.post);
         setSocial(d.social);
+        // [내 계정] > 최근 본 글 (이 기기에만)
+        const p = d.post;
+        recordView({
+          key: `o:${p.id}`,
+          kind: "office",
+          href: `/community/office/post/${p.id}`,
+          title: p.title,
+          sub: `${p.place.name} · ${p.place.category}`,
+          cover: p.photos[0],
+          placeId: p.photos.length ? undefined : p.place.id,
+          emoji: CATEGORY_EMOJI[p.place.category],
+        });
       })
       .catch((e: Error) => alive && setError(e.message));
     return () => {

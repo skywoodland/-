@@ -15,7 +15,7 @@ export function lastCommunityPath(): string {
   }
 }
 
-/** 커뮤니티 머리의 [코스] [직장인 점심] 전환 */
+/** 커뮤니티 머리의 [코스] [직장인] 전환 */
 export function CommunityTabs({ active }: { active: "course" | "office" }) {
   useEffect(() => {
     try {
@@ -24,7 +24,7 @@ export function CommunityTabs({ active }: { active: "course" | "office" }) {
   }, [active]);
   const tabs = [
     { key: "course", href: "/community", label: "코스" },
-    { key: "office", href: "/community/office", label: "직장인 점심" },
+    { key: "office", href: "/community/office", label: "직장인" },
   ] as const;
   return (
     <nav className="flex gap-5" aria-label="커뮤니티 종류">

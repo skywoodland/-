@@ -9,12 +9,12 @@ import { api } from "@/lib/api";
 import { findMySpot, LOOSE_ACCURACY_M } from "@/lib/geo";
 import type { FeedCourse } from "@/lib/types";
 import { OfficialMark, RouteThumb, VerifiedMark } from "@/components/ui";
-import { CommunityTabs } from "@/components/CommunityTabs";
+import { CommunityHeader, HeaderPill, Segmented, ToggleChip } from "@/components/CommunityHeader";
 import { AreaPicker } from "@/components/AreaPicker";
 import { areaLabel, areaParam, type AreaPick, type AreaSido } from "@/lib/areas";
 import { photoSrc } from "@/lib/placePhoto";
 import { cn, formatCount } from "@/lib/utils";
-import { PullToRefresh, RefreshButton } from "@/components/PullToRefresh";
+import { PullToRefresh } from "@/components/PullToRefresh";
 import { contentVersion, markRead, newFeedSeed, unreadFirst, useFeedSeen, type SeenStatus } from "@/lib/feedSeen";
 import { NewDot, ReadBadge } from "@/components/ui";
 
@@ -127,75 +127,42 @@ export default function CommunityPage() {
   return (
     <div>
       <PullToRefresh onRefresh={refresh} />
-      <header className="sticky top-0 z-20 border-b border-line/70 bg-background/90 px-5 pt-4 pb-3 backdrop-blur">
-        <div className="flex items-center justify-between">
-          <h1 className="flex items-baseline gap-1 text-[24px] font-extrabold tracking-[-0.04em] text-foreground">
-            맘대로<span className="h-1.5 w-1.5 rounded-full bg-primary" aria-hidden />
-          </h1>
-          <div className="flex items-center gap-1.5">
-          <button
-            onClick={() => setPickerOpen(true)}
-            aria-label="지역 고르기"
-            className={cn(
-              "flex items-center gap-1 rounded-full border py-1.5 pr-2.5 pl-3 text-sm font-semibold transition",
-              !near && area.sido ? "border-primary bg-primary-soft text-primary" : "border-line bg-surface text-foreground",
-            )}
-          >
-            <MapPin size={15} className="text-primary" />
-            <span className="max-w-28 truncate">{near ? "전체 지역" : areaLabel(area)}</span>
-            <ChevronDown size={15} className="text-stone" />
-          </button>
-          <button
-            onClick={toggleNear}
-            aria-pressed={!!near}
-            aria-label={near ? `내 위치(${near.name}) 근처 코스 보기 끄기` : "내 위치 근처 코스 보기"}
-            className={cn(
-              "flex items-center gap-1 rounded-full border py-1.5 pr-3 pl-2.5 text-sm font-semibold transition",
-              near ? "border-primary bg-primary-soft text-primary" : "border-line bg-surface text-foreground",
-            )}
-          >
-            {locating ? <Loader2 size={15} className="animate-spin text-primary" /> : <LocateFixed size={15} className="text-primary" />}
-            <span className="max-w-20 truncate">{near ? near.name : "내 위치"}</span>
-          </button>
-          </div>
-        </div>
-        <div className="mt-2.5 flex items-center justify-between">
-          <CommunityTabs active="course" />
-          <RefreshButton className="-mt-1.5" />
-        </div>
-        <div className="mt-2.5 flex items-center gap-2">
-          <div className="flex rounded-full bg-sand p-1 text-[13px] font-semibold">
-            {(
-              [
-                ["mix", "둘러보기"],
-                ["popular", "인기순"],
-                ["latest", "최신순"],
-              ] as const
-            ).map(([k, label]) => (
-              <button
-                key={k}
-                onClick={() => setSort(k)}
-                className={cn(
-                  "rounded-full px-3 py-1.5 transition",
-                  sort === k ? "bg-surface text-foreground shadow-sm" : "text-stone",
-                )}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
-          <button
-            onClick={() => setVerifiedOnly((v) => !v)}
-            aria-pressed={verifiedOnly}
-            className={cn(
-              "ml-auto rounded-full border px-3 py-1.5 text-[13px] font-semibold transition",
-              verifiedOnly ? "border-primary bg-primary-soft text-primary" : "border-line bg-surface text-stone",
-            )}
-          >
+      <CommunityHeader
+        active="course"
+        place={
+          <>
+            <HeaderPill onClick={() => setPickerOpen(true)} aria-label="지역 고르기" on={!near && !!area.sido}>
+              <MapPin size={15} className="shrink-0 text-primary" />
+              <span className="max-w-28 truncate">{near ? "전체 지역" : areaLabel(area)}</span>
+              <ChevronDown size={15} className="shrink-0 text-stone" />
+            </HeaderPill>
+            <HeaderPill
+              onClick={toggleNear}
+              on={!!near}
+              aria-pressed={!!near}
+              aria-label={near ? `내 위치(${near.name}) 근처 코스 보기 끄기` : "내 위치 근처 코스 보기"}
+            >
+              {locating ? <Loader2 size={15} className="shrink-0 animate-spin text-primary" /> : <LocateFixed size={15} className="shrink-0 text-primary" />}
+              <span className="max-w-20 truncate">{near ? near.name : "내 위치"}</span>
+            </HeaderPill>
+          </>
+        }
+        toggle={
+          <ToggleChip on={verifiedOnly} onClick={() => setVerifiedOnly((v) => !v)}>
             🏅 인증 코스만 보기
-          </button>
-        </div>
-      </header>
+          </ToggleChip>
+        }
+      >
+        <Segmented
+          value={sort}
+          onChange={setSort}
+          items={[
+            ["mix", "둘러보기"],
+            ["popular", "인기순"],
+            ["latest", "최신순"],
+          ]}
+        />
+      </CommunityHeader>
       {/* 머리(backdrop-blur) 안에 두면 fixed 창이 머리 안에 갇혀서 밖에 둬요 */}
       <AreaPicker
         open={pickerOpen}

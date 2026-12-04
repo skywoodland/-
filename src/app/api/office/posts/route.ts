@@ -1,6 +1,7 @@
 /**
  * 직장인 점심 추천 글
- * GET  /api/office/posts?x=&y=&r=1000&kind=restaurant|cafe&tag=fast&sort=mix|latest|popular|near&seed=&cursor=0&placeId=
+ * GET  /api/office/posts?x=&y=&r=1000&kind=restaurant|cafe&tags=fast,solo&users=1&sort=mix|latest|popular|near&seed=&cursor=0&placeId=
+ *      tags: 고른 칩을 모두 가진 글만 (예전 tag=fast 한 개도 읽어요), users=1: '맘대로 에디터' 글을 빼고 사용자가 쓴 글만
  *      로그인 없이 볼 수 있어요. 기준 좌표가 없으면 전국
  *      sort=mix(둘러보기): 시드마다 다른 가중 무작위 순서 (`src/lib/server/feedMix.ts`), 기준 위치가 있으면 그 반경 안에서만
  * POST /api/office/posts { place: { id, name, x, y }, tags[1~5], tip?(소개글 300자), photos?, meta?(제목·별점·메뉴·해시태그·상황) } (로그인 + 내 직장 등록)
@@ -11,6 +12,7 @@ import { after, NextResponse } from "next/server";
 import type { Prisma } from "@/generated/prisma/client";
 import { haversineMeters } from "@/lib/itinerary";
 import { OFFICE_PHOTO_MAX, cleanOfficeMeta, cleanOfficeTags, type OfficeKind } from "@/lib/office";
+import { OFFICIAL_LUNCH_PREFIX } from "@/lib/officialOffice";
 import { db } from "@/lib/server/db";
 import {
   boxWhere,
@@ -45,7 +47,8 @@ export async function GET(req: Request) {
   const center = parseCenter(q);
   const radius = parseRadius(q);
   const kind = q.get("kind") === "cafe" ? "cafe" : q.get("kind") === "restaurant" ? "restaurant" : null;
-  const tag = (q.get("tag") ?? "").slice(0, 20);
+  const tags = [...new Set((q.get("tags") ?? q.get("tag") ?? "").split(",").map((t) => t.trim().slice(0, 20)).filter(Boolean))].slice(0, 10);
+  const usersOnly = q.get("users") === "1";
   const sortQ = q.get("sort");
   const sort = sortQ === "popular" ? "popular" : sortQ === "near" && center ? "near" : sortQ === "mix" ? "mix" : "latest";
   const seed = cleanSeed(q.get("seed"));
@@ -61,7 +64,8 @@ export async function GET(req: Request) {
         hidden: false,
         ...(placeId ? { placeId } : center ? boxWhere(center.x, center.y, radius) : {}),
         ...(kind ? { placeKind: kind } : {}),
-        ...(tag ? { tags: { has: tag } } : {}),
+        ...(tags.length ? { tags: { hasEvery: tags } } : {}),
+        ...(usersOnly ? { NOT: { id: { startsWith: OFFICIAL_LUNCH_PREFIX } } } : {}),
       };
       const orderBy: Prisma.OfficePostOrderByWithRelationInput[] =
         sort === "popular" ? [{ likesCount: "desc" }, { createdAt: "desc" }] : [{ createdAt: "desc" }];

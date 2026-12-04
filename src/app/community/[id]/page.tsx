@@ -16,6 +16,7 @@ import { RouteArtSection } from "@/components/RouteArtSection";
 import { TagPin } from "@/components/PhotoTags";
 import { categoryLabel, cn, formatCount, formatMin } from "@/lib/utils";
 import { timeSlotText } from "@/lib/timeRange";
+import { recordView } from "@/lib/recentViews";
 
 function ago(iso: string) {
   const s = (Date.now() - new Date(iso).getTime()) / 1000;
@@ -42,7 +43,21 @@ export default function CourseDetailPage() {
     // 카카오톡 공유 링크로 들어왔으면 서명(?s=)을 함께 보내서 로그인 없이 볼 수 있게
     const s = new URLSearchParams(window.location.search).get("s");
     api<{ course: CourseDetail }>(`/api/community/${id}${s ? `?s=${encodeURIComponent(s)}` : ""}`)
-      .then((d) => setCourse(d.course))
+      .then((d) => {
+        setCourse(d.course);
+        // [내 계정] > 최근 본 글 (이 기기에만)
+        const c = d.course;
+        recordView({
+          key: `c:${c.id}`,
+          kind: "course",
+          href: `/community/${c.id}${s ? `?s=${encodeURIComponent(s)}` : ""}`,
+          title: c.title,
+          sub: `${c.region} · 장소 ${c.points.length}곳`,
+          cover: c.coverPhotoUrl,
+          kakao: c.official || undefined,
+          emoji: c.points[0]?.emoji || "🗺️",
+        });
+      })
       .catch((e) => setError(e.message));
     // 로그인 상태가 바뀌면 좋아요 여부 등을 다시 받아요
   }, [id, app.loggedIn]);

@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
   Bell,
@@ -9,6 +10,7 @@ import {
   ChevronRight,
   Copy,
   FileText,
+  History,
   Headphones,
   LogOut,
   Megaphone,
@@ -20,6 +22,8 @@ import { useApp } from "@/components/AppProvider";
 import { NicknameInput, useNicknameCheck } from "@/components/NicknameField";
 import { BottomSheet, Switch } from "@/components/ui";
 import { TERMS } from "@/lib/terms";
+import { useRecentViews } from "@/lib/recentViews";
+import { RecentViewRow } from "@/components/RecentViewRow";
 import { cn } from "@/lib/utils";
 
 const fmtDate = (iso: string) => {
@@ -35,6 +39,7 @@ export default function AccountPage() {
   const [nickBusy, setNickBusy] = useState(false);
   const [infoSheet, setInfoSheet] = useState<null | { title: string; body: string }>(null);
   const nickCheck = useNicknameCheck(nickDraft, app.nickname);
+  const recent = useRecentViews();
   const inviteLink = app.me && typeof window !== "undefined" ? `${window.location.origin}/invite/${app.me.inviteCode}` : "";
 
   // 가장 먼저 사라질 무료 발자국
@@ -86,6 +91,7 @@ export default function AccountPage() {
     { icon: Smile, label: "취향 프로필 관리", onClick: () => router.push("/my-courses") },
     { icon: Building2, label: "내 직장 (직장인 점심)", onClick: () => router.push("/community/office?workplace=1") },
     { icon: Bookmark, label: "저장한 점심", onClick: () => router.push("/community/office/saved") },
+    { icon: History, label: "최근 본 글", onClick: () => router.push("/account/recent") },
     { icon: Megaphone, label: "공지사항", onClick: () => setInfoSheet({ title: "공지사항", body: "맘대로 베타 서비스를 시작했어요! 친구를 초대하면 발자국 5개를 드려요." }) },
     { icon: Headphones, label: "고객센터", onClick: () => setInfoSheet({ title: "고객센터", body: "평일 10:00~18:00 · 카카오톡 채널 '맘대로'로 문의해 주세요." }) },
     { icon: FileText, label: "서비스 이용약관", onClick: () => setInfoSheet({ title: "서비스 이용약관", body: TERMS[0].body }) },
@@ -165,6 +171,30 @@ export default function AccountPage() {
             <Copy size={13} /> 링크 복사
           </button>
         </div>
+      </section>
+
+      {/* 최근 본 글 (이 기기에만) */}
+      <section className="mx-4 mt-3 rounded-2xl border border-line bg-surface px-4 pt-4 pb-2">
+        <div className="flex items-center justify-between">
+          <p className="font-bold">최근 본 글</p>
+          {!!recent.list?.length && (
+            <Link href="/account/recent" className="flex items-center text-[13px] font-semibold text-stone">
+              전체 보기 <span className="font-num ml-1">{recent.list.length}</span>
+              <ChevronRight size={16} />
+            </Link>
+          )}
+        </div>
+        {recent.list && recent.list.length > 0 ? (
+          <ul className="mt-1 divide-y divide-line">
+            {recent.list.slice(0, 3).map((v) => (
+              <li key={v.key}>
+                <RecentViewRow v={v} showTime={false} />
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <p className="pt-1 pb-3 text-sm text-stone">커뮤니티에서 연 코스·직장인 글이 여기에 차례로 남아요.</p>
+        )}
       </section>
 
       {/* 설정 메뉴 */}
