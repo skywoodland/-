@@ -17,6 +17,7 @@ import { MAX_MOVE_MODES, MOVE_MODES, type MoveMode } from "@/lib/itinerary";
 import { ProfileAvatar } from "@/components/ProfileAvatar";
 import type { CourseMix, MustPlace, MyCourse, PlaceSuggestion } from "@/lib/types";
 import { MIX_NOTE_MAX, clampMix, defaultMix, maxCafes, maxMeals } from "@/lib/courseMix";
+import { NEW_COURSE_DRAFT_KEY } from "@/lib/games";
 import { DateCalendar } from "@/components/DateCalendar";
 import { useApp } from "@/components/AppProvider";
 import { BottomSheet, Modal, SubHeader, Switch } from "@/components/ui";
@@ -33,7 +34,8 @@ const TASTE_PREVIEW = 3;
 const MAX_MUST = 3;
 const DEFAULT_START = 600;
 const DEFAULT_END = 1260;
-const DRAFT_KEY = "mamdaero:new-course-draft:v1";
+/** 코스 슬롯머신(/community/office/games/slot)도 이 키에 조합을 채워 넣고 ?from=slot으로 열어요 */
+const DRAFT_KEY = NEW_COURSE_DRAFT_KEY;
 const LAST_PROFILE_KEY = "mamdaero:last-profile";
 
 const WEEKDAYS = ["일", "월", "화", "수", "목", "금", "토"];
@@ -251,6 +253,12 @@ function NewCourseForm() {
     }
     setTitleSeed(Math.floor(Math.random() * 1000));
     setReady(true);
+    // 코스 슬롯머신에서 넘어왔으면 한 번 알려 주고 주소는 깔끔하게
+    if (new URLSearchParams(window.location.search).get("from") === "slot") {
+      app.toast("슬롯머신 조합으로 지역·코스 구성을 채웠어요");
+      router.replace("/my-courses/new");
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   /* ---- 프로필 기본 선택: 1개면 그것, 여러 개면 마지막에 쓴 프로필 ---- */

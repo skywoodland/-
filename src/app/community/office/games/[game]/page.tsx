@@ -9,6 +9,7 @@ import { CapsuleGame } from "@/components/games/CapsuleGame";
 import { WheelGame } from "@/components/games/WheelGame";
 import { SwipeGame } from "@/components/games/SwipeGame";
 import { LadderGame } from "@/components/games/LadderGame";
+import { SlotGame } from "@/components/games/SlotGame";
 import { gameOf } from "@/lib/games";
 
 /** 결정장애 해결 미니 게임 (직장인 점심 [🎲 오늘 뭐 먹지?]) — 로그인 없이 할 수 있어요 */
@@ -30,6 +31,7 @@ export default function GamePage() {
       {g?.id === "wheel" && <WheelGame />}
       {g?.id === "swipe" && <SwipeGame />}
       {g?.id === "ladder" && <LadderGame />}
+      {g?.id === "slot" && <SlotGame />}
       {!g && (
         <div className="px-8 py-20 text-center">
           <p className="text-4xl">🎲</p>

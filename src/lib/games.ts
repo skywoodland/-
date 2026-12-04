@@ -1,17 +1,22 @@
 /**
  * 결정장애 해결 미니 게임 (직장인 점심 [🎲 오늘 뭐 먹지?])
- *  - 점심 뽑기 기계(capsule) · 메뉴 돌림판(wheel) · 싫은 것부터 빼기(swipe) · 사다리 타기(ladder)
+ *  - 점심 뽑기 기계(capsule) · 메뉴 돌림판(wheel) · 싫은 것부터 빼기(swipe) · 사다리 타기(ladder) · 코스 슬롯머신(slot)
  * 화면·서버가 같이 쓰는 정의와 계산만 둬요 (서버 전용 코드는 없음).
  */
 import type { OfficeCategory } from "@/lib/office";
+import { clampMix, defaultMix } from "@/lib/courseMix";
+import { REGION_POOL, regionCoord } from "@/lib/regions";
+import { HOBBIES, SWIPE_CARDS, type SwipeKey } from "@/lib/taste";
+import type { CourseMix } from "@/lib/types";
 
-export type GameId = "capsule" | "wheel" | "swipe" | "ladder";
+export type GameId = "capsule" | "wheel" | "swipe" | "ladder" | "slot";
 
 export const GAMES: { id: GameId; emoji: string; title: string; desc: string }[] = [
   { id: "capsule", emoji: "🎰", title: "점심 뽑기 기계", desc: "근처 실제 식당이 든 공 중 하나가 굴러 나와요" },
   { id: "wheel", emoji: "🎡", title: "메뉴 돌림판", desc: "음식 종류나 직접 넣은 메뉴로 돌려요" },
   { id: "swipe", emoji: "🃏", title: "싫은 것부터 빼기", desc: "32장 중 16장만 남기고 월드컵으로 결승까지" },
   { id: "ladder", emoji: "🔀", title: "사다리 타기", desc: "누가 고르고 누가 커피 살지 사다리로" },
+  { id: "slot", emoji: "🗺️", title: "코스 슬롯머신", desc: "지역 × 분위기 × 할 것을 돌려 하루 코스를 정해요" },
 ];
 
 export const gameOf = (id: string) => GAMES.find((g) => g.id === id);
@@ -229,4 +234,132 @@ export function traceLadder(rungs: boolean[][], start: number): { end: number; s
     }
   });
   return { end: col, steps };
+}
+
+/* ---------- 코스 슬롯머신 ---------- */
+
+/** 새 코스 만들기 입력 임시 저장 키 (/my-courses/new가 읽어요) */
+export const NEW_COURSE_DRAFT_KEY = "mamdaero:new-course-draft:v1";
+
+export interface SlotItem {
+  id: string;
+  emoji: string;
+  /** 릴에 보이는 짧은 이름 */
+  label: string;
+}
+
+export interface SlotMood extends SlotItem {
+  /** 밸런스 게임 카드·쪽 (취향 프로필과 같은 말) */
+  key: SwipeKey;
+  side: "A" | "B";
+  /** 직접 입력 메모 앞부분 */
+  note: string;
+}
+
+/** 분위기 릴: 취향 프로필 밸런스 게임의 선택지 (놀거리는 '할 것' 릴과 겹치고, 마무리 '술 없이'는 심심해서 빼요) */
+const MOOD_NOTES: { key: SwipeKey; side: "A" | "B"; note: string }[] = [
+  { key: "mood", side: "A", note: "힙하고 활기찬 핫플 위주로" },
+  { key: "mood", side: "B", note: "조용하고 한적한 곳 위주로" },
+  { key: "pace", side: "A", note: "알차게 꽉 채워서" },
+  { key: "pace", side: "B", note: "느긋하게 여유롭게 걸으면서" },
+  { key: "meal", side: "A", note: "맛으로 승부하는 로컬 맛집을 넣어서" },
+  { key: "meal", side: "B", note: "분위기 좋은 레스토랑을 넣어서" },
+  { key: "cafe", side: "A", note: "사진·디저트 감성 카페를 넣어서" },
+  { key: "cafe", side: "B", note: "대화하기 편한 조용한 카페를 넣어서" },
+  { key: "finish", side: "A", note: "마지막은 분위기 좋게 술 한잔으로" },
+];
+
+export const SLOT_MOODS: SlotMood[] = MOOD_NOTES.map(({ key, side, note }) => {
+  const card = SWIPE_CARDS.find((c) => c.key === key)!;
+  const s = side === "A" ? card.a : card.b;
+  return { id: `${key}:${side}`, emoji: s.emoji, label: s.short, key, side, note };
+});
+
+/** 할 것 릴: 취향 프로필의 취미·활동 */
+export const SLOT_ACTS: SlotItem[] = HOBBIES.map((h) => ({ id: h.id, emoji: h.emoji, label: h.label }));
+
+/** 지역 릴: 새 코스 만들기 추천 지역 */
+export const SLOT_REGIONS: SlotItem[] = REGION_POOL.map((r) => ({ id: r, emoji: "📍", label: r }));
+
+export const SLOT_REELS: { title: string; items: SlotItem[] }[] = [
+  { title: "지역", items: SLOT_REGIONS },
+  { title: "분위기", items: SLOT_MOODS },
+  { title: "할 것", items: SLOT_ACTS },
+];
+
+/** [지역 이름, 분위기 id, 할 것 id] */
+export type SlotCombo = [string, string, string];
+
+export const slotMood = (c: SlotCombo) => SLOT_MOODS.find((m) => m.id === c[1]);
+export const slotAct = (c: SlotCombo) => SLOT_ACTS.find((a) => a.id === c[2]);
+
+/** 저장된 조합이 지금 정의와 맞는지 */
+export function isSlotCombo(v: unknown): v is SlotCombo {
+  return (
+    Array.isArray(v) &&
+    v.length === 3 &&
+    SLOT_REGIONS.some((r) => r.id === v[0]) &&
+    SLOT_MOODS.some((m) => m.id === v[1]) &&
+    SLOT_ACTS.some((a) => a.id === v[2])
+  );
+}
+
+/** 릴마다 무작위로 하나씩 (고정한 릴은 그대로) */
+export function spinSlot(prev: SlotCombo | null, locked: boolean[] = [], rnd = Math.random): SlotCombo {
+  return SLOT_REELS.map((reel, i) => {
+    if (prev && locked[i]) return prev[i];
+    // 같은 칸이 연달아 나오지 않게
+    const pool = reel.items.length > 1 && prev ? reel.items.filter((it) => it.id !== prev[i]) : reel.items;
+    return pool[Math.floor(rnd() * pool.length)].id;
+  }) as SlotCombo;
+}
+
+/** 코스 구성 직접 입력 메모: "힙하고 활기찬 핫플 위주로, 전시·미술관도 꼭 넣어 주세요" */
+export function slotNote(c: SlotCombo) {
+  const m = slotMood(c);
+  const a = slotAct(c);
+  return [m?.note, a && `${a.label}도 꼭 넣어 주세요`].filter(Boolean).join(", ");
+}
+
+/** 조합 → 코스 구성: 시간대 기본값에서 분위기·할 것에 맞게 식사·카페·산책·취미를 켜요 */
+export function slotMix(c: SlotCombo, start: number, end: number): CourseMix {
+  const m = slotMood(c);
+  const mix = { ...defaultMix(start, end) };
+  if (m?.key === "meal") mix.meals = Math.max(1, mix.meals);
+  if (m?.key === "cafe") mix.cafes = Math.max(1, mix.cafes);
+  if (m?.key === "pace") mix.walk = true;
+  if (c[2] === "park") mix.walk = true;
+  else mix.hobby = true;
+  return clampMix(mix, start, end);
+}
+
+/**
+ * 새 코스 만들기 임시 저장에 조합을 채워 넣어요.
+ * 프로필·날짜·시간대·이동 수단은 이어서 쓰고, 지역·필수 장소·제목·코스 구성·메모는 조합으로 바꿔요.
+ */
+export function slotDraft(prev: unknown, c: SlotCombo): Record<string, unknown> {
+  const p = prev && typeof prev === "object" ? (prev as Record<string, unknown>) : {};
+  const num = (v: unknown, d: number) => (typeof v === "number" && Number.isFinite(v) ? v : d);
+  const start = num(p.startMin, 600);
+  const end = num(p.endMin, 1260);
+  const region = c[0];
+  const at = regionCoord(region);
+  return {
+    profileId: typeof p.profileId === "string" ? p.profileId : null,
+    title: "",
+    regions: [],
+    picked: [region],
+    ...(typeof p.date === "string" ? { date: p.date } : {}),
+    startMin: start,
+    endMin: end,
+    modes: Array.isArray(p.modes) && p.modes.length ? p.modes : null,
+    mustVisit: [],
+    mustPlaces: {},
+    centers: at ? { [region]: at } : {},
+    here: null,
+    mustInput: "",
+    mix: slotMix(c, start, end),
+    noteOn: true,
+    note: slotNote(c),
+  };
 }
