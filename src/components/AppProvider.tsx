@@ -89,7 +89,12 @@ interface AppState {
   deleteCourse: (id: string) => Promise<void>;
 
   /** 커뮤니티 코스를 내 보관함으로 복사 (리믹스) */
-  remixCourse: (communityId: string) => Promise<MyCourse>;
+  /** 복사해서 담기 (게시 전 코스는 공유 링크 서명 s가 필요해요) */
+  remixCourse: (communityId: string, s?: string | null) => Promise<MyCourse>;
+  /** 함께 보기: 공유 링크로 연 코스를 원본 그대로 내 코스 목록에 (주인이 허락하면 같이 편집) */
+  joinCourse: (courseId: string, s?: string | null) => Promise<MyCourse>;
+  /** 서버에서 코스 하나 다시 읽기 (다른 사람이 함께 편집했을 때). 저장 대기 중이면 건너뛰어요 */
+  refreshCourse: (courseId: string) => Promise<void>;
 
   // 코스 생성
   generation: Generation;
@@ -146,6 +151,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const coursesRef = useRef<MyCourse[]>([]);
   coursesRef.current = myCourses;
   const saveTimers = useRef<Record<string, { timer: ReturnType<typeof setTimeout>; patch: Partial<MyCourse> }>>({});
+  /** 서버로 보내는 중인 코스 (그동안 다시 읽으면 내 변경 전 값이 올 수 있어요) */
+  const flushing = useRef(new Set<string>());
   const [generation, setGeneration] = useState<Generation>({ status: "idle", notify: true });
   const [toasts, setToasts] = useState<Toast[]>([]);
   const genRun = useRef(0);
@@ -179,7 +186,13 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       setMyCourses((prev) => {
         // 화면에서만 쓰는 NEW 표시는 유지
         const isNew = new Set(prev.filter((c) => c.isNew).map((c) => c.id));
-        return (d.courses ?? []).map((c) => (isNew.has(c.id) ? { ...c, isNew: true } : c));
+        // 아직 서버로 보내는 중인 코스는 화면의 최신 값을 지켜요 (다시 읽는 사이 내 변경이 사라지지 않게)
+        const local = new Map(prev.map((c) => [c.id, c]));
+        return (d.courses ?? []).map((c) => {
+          const mine = local.get(c.id);
+          if (mine && (saveTimers.current[c.id] || flushing.current.has(c.id))) return { ...mine, shared: c.shared };
+          return isNew.has(c.id) ? { ...c, isNew: true } : c;
+        });
       });
       setFootprints(d.footprints ?? []);
     } catch (e) {
@@ -209,6 +222,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       const entry = saveTimers.current[id];
       if (!entry) return;
       delete saveTimers.current[id];
+      flushing.current.add(id);
       try {
         await api(`/api/courses/${id}`, "PATCH", entry.patch);
         // 보내는 사이 또 바뀌었으면 계속 '저장 중'
@@ -216,6 +230,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       } catch (e) {
         setSaveStatus((m) => ({ ...m, [id]: "error" }));
         handleErr(e, "코스를 저장하지 못했어요");
+      } finally {
+        flushing.current.delete(id);
       }
     },
     [handleErr],
@@ -413,11 +429,30 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       setMyCourses((list) => list.filter((c) => c.id !== id));
       coursesRef.current = coursesRef.current.filter((c) => c.id !== id);
     },
-    remixCourse: async (communityId) => {
-      const { course } = await api<{ course: MyCourse }>(`/api/community/${communityId}/remix`, "POST");
+    remixCourse: async (communityId, s) => {
+      const { course } = await api<{ course: MyCourse }>(`/api/community/${communityId}/remix`, "POST", { s: s ?? undefined });
       const saved = { ...course, isNew: true };
       setMyCourses((list) => [saved, ...list]);
       return saved;
+    },
+    joinCourse: async (courseId, s) => {
+      const { course } = await api<{ course: MyCourse }>(`/api/community/${courseId}/join`, "POST", { s: s ?? undefined });
+      setMyCourses((list) => [course, ...list.filter((c) => c.id !== course.id)]);
+      coursesRef.current = [course, ...coursesRef.current.filter((c) => c.id !== course.id)];
+      return course;
+    },
+    refreshCourse: async (courseId) => {
+      if (saveTimers.current[courseId] || flushing.current.has(courseId)) return;
+      try {
+        const { course } = await api<{ course: MyCourse }>(`/api/courses/${courseId}`);
+        // 받는 사이에 내가 고쳤으면 내 변경을 지켜요
+        if (saveTimers.current[courseId] || flushing.current.has(courseId)) return;
+        const merge = (c: MyCourse) => (c.id === courseId ? { ...course, isNew: c.isNew } : c);
+        setMyCourses((list) => list.map(merge));
+        coursesRef.current = coursesRef.current.map(merge);
+      } catch {
+        /* 다음에 다시 */
+      }
     },
     generation,
     setNotify: (v) => setGeneration((g) => ({ ...g, notify: v })),

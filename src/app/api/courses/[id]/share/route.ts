@@ -2,18 +2,20 @@ import { NextResponse } from "next/server";
 import { db } from "@/lib/server/db";
 import { jsonError, withUser } from "@/lib/server/session";
 import { shareToken, siteOrigin } from "@/lib/server/share";
+import { courseAccess } from "@/lib/server/collab";
 import type { ShareInfo } from "@/lib/kakaoShare";
 import type { EditorStop } from "@/lib/types";
 
 export const runtime = "nodejs";
 type Ctx = { params: Promise<{ id: string }> };
 
-/** POST: 내 코스의 카카오톡 공유 정보 */
+/** POST: 내 코스(또는 함께 보는 코스)의 카카오톡 공유 정보 */
 export const POST = withUser<Ctx>(async (user, { params }, req) => {
   const { id } = await params;
   const prisma = db();
-  const course = await prisma.course.findFirst({ where: { id, userId: user.id } });
-  if (!course) return jsonError(404, "코스를 찾을 수 없어요");
+  const course = await prisma.course.findUnique({ where: { id } });
+  const role = course ? (await courseAccess(course, user.id)).role : null;
+  if (!course || !role || role === "link") return jsonError(404, "코스를 찾을 수 없어요");
 
   const stops = (Array.isArray(course.spots) ? course.spots : []) as unknown as EditorStop[];
   const names = stops.map((s) => s.options[s.selected]?.name).filter(Boolean);

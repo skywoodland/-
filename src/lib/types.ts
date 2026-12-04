@@ -259,6 +259,8 @@ export interface MyCourse {
   showTasteCards?: boolean;
   /** 커뮤니티에서 담아 온 코스면 원본 id */
   remixedFromId?: string;
+  /** 함께 보는 코스 (내가 주인이고 함께 보는 사람이 있거나, 공유 링크로 들어온 코스) */
+  shared?: SharedInfo;
 }
 
 /** GET /api/places/search 결과 한 줄 (필수 방문 장소 자동완성) */
@@ -424,6 +426,8 @@ export interface CourseDetail extends FeedCourse {
   startMin: number;
   /** 선택된 장소 + 머무는 시간. 메모·비용은 게시자가 공개했을 때만, 별점·한줄평·추가 사진은 게시할 때 적은 것 */
   stops: {
+    /** 장소 자리 key (투표 기준) */
+    key: string;
     place: Place;
     duration: number;
     note?: string;
@@ -441,7 +445,72 @@ export interface CourseDetail extends FeedCourse {
   audience?: AudienceId[];
   /** 게시 화면에서 다시 고칠 때 쓰는 원본 (주인에게만) */
   meta?: PublishMeta;
+  /** 함께 보기·투표 정보 (공유 링크로 열었거나 주인·함께 보는 사람일 때) */
+  collab?: CourseCollab;
 }
 
 /** 장소마다 찾아 두는 예비안 수 (바꾸기 월드컵 후보: 1순위 음식 → 2순위 음식 → 새 종류 → 또 새 종류 → 랜덤) */
 export const ALT_COUNT = 5;
+
+/* ───────── 함께 보는 코스 (2026-12-04) ───────── */
+
+/** owner = 코스 주인 · edit = 함께 편집 · view = 보기·투표만 */
+export type CollabRole = "owner" | "edit" | "view";
+
+/** 내 코스 목록 카드에 붙는 함께 보기 정보 */
+export interface SharedInfo {
+  role: CollabRole;
+  /** 주인 닉네임 (내가 주인이 아닐 때) */
+  ownerNickname?: string;
+  /** 함께 보는 사람 수 (주인 제외) */
+  members: number;
+  /** 아직 안 본 다른 사람 활동 수 (알림을 끈 코스는 0) */
+  unread: number;
+  notify: boolean;
+}
+
+/** 장소 key → 동의·반대 */
+export type CollabVotes = Record<string, { up: number; down: number; mine: 0 | 1 | -1; upBy: string[]; downBy: string[] }>;
+
+export interface CollabMember {
+  userId: string;
+  nickname: string;
+  role: CollabRole;
+}
+
+export interface CollabActivity {
+  id: string;
+  type: "join" | "edit" | "vote";
+  text: string;
+  nickname: string;
+  mine: boolean;
+  createdAt: string;
+  unread: boolean;
+}
+
+/** 커뮤니티 상세(공유 링크)에서 보는 함께 보기 정보 */
+export interface CourseCollab {
+  /** 13단계 DB 업그레이드 전이면 false (함께 보기·투표 준비 중) */
+  ready: boolean;
+  /** 공유 링크로 들어온 사람의 권한 */
+  linkRole: "view" | "edit";
+  allowVotes: boolean;
+  /** 나의 권한 (link = 링크로 열었지만 아직 함께 보기에 안 들어옴, null = 로그인 전 등) */
+  myRole: CollabRole | "link" | null;
+  members: number;
+  votes: CollabVotes;
+}
+
+/** GET /api/courses/[id]/collab — 함께 보기 설정·사람·활동 */
+export interface CollabState {
+  ready: boolean;
+  myRole: CollabRole;
+  linkRole: "view" | "edit";
+  allowVotes: boolean;
+  notify: boolean;
+  members: CollabMember[];
+  activity: CollabActivity[];
+  votes: CollabVotes;
+  /** 서버에 저장된 코스가 마지막으로 바뀐 시각 (다른 사람이 고쳤는지 확인) */
+  updatedAt: string;
+}

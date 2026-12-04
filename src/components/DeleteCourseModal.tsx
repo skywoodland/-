@@ -21,13 +21,15 @@ export function DeleteCourseModal({
   const app = useApp();
   const [busy, setBusy] = useState(false);
   const course = app.myCourses.find((c) => c.id === courseId);
+  /** 공유 링크로 함께 보는 코스는 지우지 않고 내 목록에서만 빠져요 */
+  const leaving = !!course?.shared && course.shared.role !== "owner";
 
   const confirm = async () => {
     if (!course) return;
     setBusy(true);
     try {
       await app.deleteCourse(course.id);
-      app.toast(`'${course.title}' 코스를 삭제했어요`);
+      app.toast(leaving ? `'${course.title}' 함께 보기에서 나왔어요` : `'${course.title}' 코스를 삭제했어요`);
       onClose();
       onDeleted?.();
     } catch (e) {
@@ -41,17 +43,23 @@ export function DeleteCourseModal({
     <Modal open={!!course} onClose={() => !busy && onClose()}>
       {course && (
         <>
-          <p className="text-center text-lg font-bold">이 코스를 정말 삭제할까요?</p>
+          <p className="text-center text-lg font-bold">{leaving ? "함께 보기에서 나갈까요?" : "이 코스를 정말 삭제할까요?"}</p>
           <p className="mt-2 text-center text-sm break-keep text-gray-500">
             &apos;{course.title}&apos;
-            {course.published ? " · 커뮤니티 게시글과 인증 사진도 함께 사라져요" : ""}
+            {leaving
+              ? " · 내 목록에서만 빠지고 코스는 그대로 남아요. 공유 링크로 다시 들어올 수 있어요"
+              : course.shared?.members
+                ? ` · 함께 보는 ${course.shared.members}명에게서도 사라져요`
+                : course.published
+                  ? " · 커뮤니티 게시글과 인증 사진도 함께 사라져요"
+                  : ""}
           </p>
           <div className="mt-5 flex gap-2">
             <button onClick={onClose} disabled={busy} className="h-12 flex-1 rounded-2xl bg-sand font-semibold text-gray-600">
               취소
             </button>
             <button onClick={confirm} disabled={busy} className="h-12 flex-1 rounded-2xl bg-primary font-bold text-white active:bg-primary-strong disabled:opacity-50">
-              {busy ? "삭제 중…" : "삭제하기"}
+              {busy ? (leaving ? "나가는 중…" : "삭제 중…") : leaving ? "나가기" : "삭제하기"}
             </button>
           </div>
         </>

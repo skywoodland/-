@@ -51,6 +51,9 @@ function useOnboardingGate(pathname: string) {
 function BottomNav({ pathname }: { pathname: string }) {
   // [커뮤니티] 탭은 마지막으로 본 쪽(코스 / 직장인 점심)으로 열어요
   const [communityHref, setCommunityHref] = useState("/community");
+  // 함께 보는 코스에 안 본 활동(편집·투표)이 있으면 [내 코스] 탭에 빨간 점
+  const { myCourses } = useApp();
+  const sharedUnread = myCourses.some((c) => !!c.shared?.unread);
   useEffect(() => setCommunityHref(lastCommunityPath()), [pathname]);
   return (
     <nav className="fixed bottom-0 left-1/2 z-30 w-full max-w-[430px] -translate-x-1/2 border-t border-line bg-background/92 pb-[env(safe-area-inset-bottom)] backdrop-blur">
@@ -75,7 +78,12 @@ function BottomNav({ pathname }: { pathname: string }) {
                   active ? "text-primary" : "text-stone/70",
                 )}
               >
-                <Icon size={23} strokeWidth={active ? 2.2 : 1.6} />
+                <span className="relative">
+                  <Icon size={23} strokeWidth={active ? 2.2 : 1.6} />
+                  {href === "/my-courses" && sharedUnread && (
+                    <span className="absolute -top-0.5 -right-1 h-2.5 w-2.5 rounded-full bg-alert ring-2 ring-background" aria-label="함께 보는 코스에 새 활동" />
+                  )}
+                </span>
                 {label}
               </Link>
             </li>

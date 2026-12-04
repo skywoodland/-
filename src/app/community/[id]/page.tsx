@@ -3,12 +3,13 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
-import { ExternalLink, Heart, Lock, MessageCircle, Send, Share2, Star, Trash2 } from "lucide-react";
+import { Copy, ExternalLink, Eye, Heart, Lock, MessageCircle, PencilLine, Send, Share2, Star, Trash2, Users } from "lucide-react";
+import { VoteRow } from "@/components/CollabParts";
 import { chipOf } from "@/lib/taste";
 import { ProfileAvatar } from "@/components/ProfileAvatar";
 import { api } from "@/lib/api";
 import { BOOKING_PROVIDERS } from "@/lib/booking";
-import { AUDIENCES, type CommunityComment, type CourseDetail } from "@/lib/types";
+import { AUDIENCES, type CollabVotes, type CommunityComment, type CourseDetail } from "@/lib/types";
 import { useApp } from "@/components/AppProvider";
 import { BottomSheet, MockPhoto, OfficialMark, SubHeader, VerifiedMark } from "@/components/ui";
 import { CourseMap } from "@/components/CourseMap";
@@ -38,10 +39,16 @@ export default function CourseDetailPage() {
   const [commentsOpen, setCommentsOpen] = useState(false);
   const [draft, setDraft] = useState("");
   const [busy, setBusy] = useState(false);
+  /** 카카오톡 공유 링크의 서명 (?s=) — 게시 전 코스를 담거나 함께 보기·투표할 때 서버에 같이 보내요 */
+  const [token, setToken] = useState<string | null>(null);
+  /** [내 코스에 담기] 고르기 창: 함께 보기(원본) / 복사해서 담기 */
+  const [saveOpen, setSaveOpen] = useState(false);
+  const [voteBusy, setVoteBusy] = useState<string | null>(null);
 
   useEffect(() => {
     // 카카오톡 공유 링크로 들어왔으면 서명(?s=)을 함께 보내서 로그인 없이 볼 수 있게
     const s = new URLSearchParams(window.location.search).get("s");
+    setToken(s);
     api<{ course: CourseDetail }>(`/api/community/${id}${s ? `?s=${encodeURIComponent(s)}` : ""}`)
       .then((d) => {
         setCourse(d.course);
@@ -99,13 +106,57 @@ export default function CourseDetailPage() {
       }
     });
 
+  const collab = course.collab;
+  const myRole = collab?.myRole ?? null;
+  /** 공유 링크로 열어서 함께 보기를 고를 수 있어요 */
+  const canJoin = myRole === "link" && !!collab?.ready;
+  const showVotes = !!collab?.ready && collab.allowVotes && !!myRole;
+
+  const join = () =>
+    app.requireLogin(async () => {
+      if (busy) return;
+      setBusy(true);
+      try {
+        const mine = await app.joinCourse(course.id, token);
+        setSaveOpen(false);
+        setCourse((c) => (c && c.collab ? { ...c, collab: { ...c.collab, myRole: c.collab.linkRole, members: c.collab.members + 1 } } : c));
+        if (mine.shared?.role === "edit") {
+          app.toast("함께 편집하는 코스로 담았어요. 고치면 모두에게 바로 보여요");
+          router.push(`/my-courses/${mine.id}`);
+        } else app.toast("내 코스 > 함께 보는 코스에 담았어요. 장소마다 동의·반대를 남겨 보세요");
+      } catch (e) {
+        app.toast(e instanceof Error ? e.message : "함께 보기에 들어가지 못했어요");
+      } finally {
+        setBusy(false);
+      }
+    });
+
+  const vote = (stopKey: string, value: 1 | -1 | 0) =>
+    app.requireLogin(async () => {
+      if (voteBusy) return;
+      setVoteBusy(stopKey);
+      try {
+        const r = await api<{ votes: CollabVotes; joined: boolean }>(`/api/community/${course.id}/vote`, "POST", { stopKey, value, s: token ?? undefined });
+        setCourse((c) => (c && c.collab ? { ...c, collab: { ...c.collab, votes: r.votes, ...(r.joined ? { myRole: c.collab.linkRole, members: c.collab.members + 1 } : {}) } } : c));
+        if (r.joined) {
+          app.toast("투표했어요. 이 코스는 내 코스 > 함께 보는 코스에서 다시 볼 수 있어요");
+          app.refreshMe();
+        }
+      } catch (e) {
+        app.toast(e instanceof Error ? e.message : "투표하지 못했어요");
+      } finally {
+        setVoteBusy(null);
+      }
+    });
+
   const saveToMine = () =>
     app.requireLogin(async () => {
       if (busy) return;
       setBusy(true);
       try {
-        const mine = await app.remixCourse(course.id);
-        setCourse((c) => (c ? { ...c, saves: c.saves + (c.isMine ? 0 : 1) } : c));
+        const mine = await app.remixCourse(course.id, token);
+        setSaveOpen(false);
+        setCourse((c) => (c ? { ...c, saves: c.saves + (c.isMine || !c.published ? 0 : 1) } : c));
         app.toast("내 코스에 담았어요. 장소와 시간을 마음대로 고쳐 보세요", {
           label: "편집하기",
           onClick: () => router.push(`/my-courses/${mine.id}`),
@@ -163,6 +214,24 @@ export default function CourseDetailPage() {
             <Link href={`/my-courses/${course.id}/publish`} className="ml-auto font-semibold text-primary">
               인증·게시 관리
             </Link>
+          </div>
+        )}
+        {(myRole === "link" || myRole === "view" || myRole === "edit") && (
+          <div className="mb-3 flex items-center gap-2.5 rounded-2xl border border-line bg-surface px-3.5 py-3">
+            <Users size={18} className="shrink-0 text-primary" />
+            <p className="min-w-0 flex-1 text-[13px] leading-snug">
+              <b className="font-semibold">{myRole === "link" ? `${course.author.nickname}님이 공유한 코스예요` : "함께 보는 코스예요"}</b>
+              <span className="block text-[11.5px] text-stone">
+                {collab?.linkRole === "edit" ? "함께 편집할 수 있어요" : "보기와 투표만 할 수 있어요"}
+                {showVotes ? " · 장소마다 👍 동의 👎 반대를 남겨 주세요" : ""}
+                {collab && collab.members > 0 ? ` · ${collab.members + 1}명이 보고 있어요` : ""}
+              </span>
+            </p>
+            {myRole === "edit" && (
+              <Link href={`/my-courses/${course.id}`} className="shrink-0 rounded-full bg-primary px-3 py-1.5 text-xs font-bold text-white">
+                편집하기
+              </Link>
+            )}
           </div>
         )}
         <div className="flex items-start gap-1.5">
@@ -328,6 +397,9 @@ export default function CourseDetailPage() {
                 )}
                 {p.summary?.[0] && <p className="mt-2 text-sm text-gray-600">{p.summary[0]}</p>}
                 {course.official && p.reason && <p className="mt-0.5 text-sm text-stone">{p.reason}</p>}
+                {showVotes && collab && (
+                  <VoteRow className="mt-2.5" vote={collab.votes[st.key]} busy={voteBusy === st.key} onVote={(v) => vote(st.key, v)} />
+                )}
               </li>
             );
           })}
@@ -360,17 +432,60 @@ export default function CourseDetailPage() {
           <MessageCircle size={24} />
           {comments.length}
         </button>
-        <button
-          onClick={(e) => {
-            e.stopPropagation();
-            saveToMine();
-          }}
-          disabled={busy || !course.published}
-          className="h-12 flex-1 rounded-2xl bg-primary text-[15px] font-bold text-white active:bg-primary-strong disabled:opacity-50"
-        >
-          내 코스로 담기
-        </button>
+        {myRole === "owner" || myRole === "edit" ? (
+          <Link
+            href={`/my-courses/${course.id}`}
+            onClick={(e) => e.stopPropagation()}
+            className="flex h-12 flex-1 items-center justify-center gap-1.5 rounded-2xl bg-primary text-[15px] font-bold text-white active:bg-primary-strong"
+          >
+            <PencilLine size={17} /> {myRole === "owner" ? "편집하기" : "함께 편집하기"}
+          </Link>
+        ) : (
+          <button
+            onClick={(e) => {
+              e.stopPropagation();
+              // 공유 링크로 열었으면 함께 보기(원본)와 복사 중에서 골라요
+              if (canJoin) app.requireLogin(() => setSaveOpen(true));
+              else saveToMine();
+            }}
+            disabled={busy || (!course.published && !myRole)}
+            className="h-12 flex-1 rounded-2xl bg-primary text-[15px] font-bold text-white active:bg-primary-strong disabled:opacity-50"
+          >
+            {myRole === "view" ? "복사해서 내 것으로 고치기" : "내 코스로 담기"}
+          </button>
+        )}
       </div>
+
+      <BottomSheet open={saveOpen} onClose={() => setSaveOpen(false)} title="어떻게 담을까요?">
+        <div className="flex flex-col gap-2.5 px-5 pb-6">
+          <button
+            onClick={join}
+            disabled={busy}
+            className="rounded-2xl border border-primary bg-primary-soft/50 p-4 text-left active:bg-primary-soft disabled:opacity-60"
+          >
+            <span className="flex items-center gap-1.5 text-[15px] font-bold text-primary">
+              {collab?.linkRole === "edit" ? <PencilLine size={17} /> : <Eye size={17} />}
+              {collab?.linkRole === "edit" ? "함께 편집하기" : "함께 보기"}
+              <span className="ml-auto rounded-full bg-primary px-2 py-0.5 text-[10.5px] text-white">추천</span>
+            </span>
+            <span className="mt-1 block text-[12.5px] leading-relaxed text-gray-700">
+              {collab?.linkRole === "edit"
+                ? "원본 코스를 같이 고쳐요. 누가 바꾸면 모두에게 바로 보이고 알림이 가요."
+                : "원본 코스를 내 코스 목록에 두고 바뀌는 걸 같이 봐요. 장소마다 동의·반대를 남길 수 있어요."}
+            </span>
+          </button>
+          <button
+            onClick={saveToMine}
+            disabled={busy}
+            className="rounded-2xl border border-line bg-surface p-4 text-left active:bg-sand disabled:opacity-60"
+          >
+            <span className="flex items-center gap-1.5 text-[15px] font-bold">
+              <Copy size={16} /> 복사해서 담기
+            </span>
+            <span className="mt-1 block text-[12.5px] leading-relaxed text-stone">내 것으로 따로 복사해서 마음대로 고쳐요. 원본과는 연결되지 않아요.</span>
+          </button>
+        </div>
+      </BottomSheet>
 
       <BottomSheet open={commentsOpen} onClose={() => setCommentsOpen(false)} title={`댓글 ${comments.length}`}>
         <ul className="flex flex-col gap-4 px-5 pb-4">

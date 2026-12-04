@@ -1,6 +1,6 @@
 import type { Course, Profile, User } from "@/generated/prisma/client";
 import { readStoredTaste, tasteChipIds } from "@/lib/taste";
-import type { EditorStop, Me, MyCourse, TasteProfile } from "@/lib/types";
+import type { EditorStop, Me, MyCourse, SharedInfo, TasteProfile } from "@/lib/types";
 
 export function toProfile(p: Profile): TasteProfile {
   const st = readStoredTaste(p.tasteCards);
@@ -19,7 +19,7 @@ export function toProfile(p: Profile): TasteProfile {
 }
 
 /** publishMeta는 기본 조회에서 빠져 있어요 (db.ts omit) */
-export function toMyCourse(c: Omit<Course, "publishMeta">): MyCourse {
+export function toMyCourse(c: Omit<Course, "publishMeta">, shared?: SharedInfo): MyCourse {
   return {
     id: c.id,
     title: c.title,
@@ -39,6 +39,7 @@ export function toMyCourse(c: Omit<Course, "publishMeta">): MyCourse {
     verified: c.isVerified,
     showTasteCards: c.showTasteCards,
     remixedFromId: c.remixedFromId ?? undefined,
+    ...(shared ? { shared } : {}),
   };
 }
 

@@ -18,7 +18,13 @@ export function validShareToken(courseId: string, token: unknown): boolean {
   return a.length === b.length && timingSafeEqual(a, b);
 }
 
-/** 공유 링크에 쓸 사이트 주소 (배포 주소를 정해 두면 그 주소, 아니면 요청이 들어온 주소) */
+/**
+ * 공유 링크에 쓸 사이트 주소.
+ * 카카오톡 링크는 카카오 콘솔 [제품 링크 관리] > 웹 도메인에 등록한 주소만 열려서, 늘 같은 대표 주소를 써요.
+ * NEXT_PUBLIC_SITE_URL → AUTH_URL → Vercel 대표 도메인 → (로컬) 요청이 들어온 주소 순서.
+ * 배포마다 생기는 주소(…-abc123.vercel.app)를 쓰면 콘솔 등록 주소와 달라 카톡에서 눌러도 안 열려요.
+ */
 export function siteOrigin(req: Request) {
-  return (process.env.NEXT_PUBLIC_SITE_URL || process.env.AUTH_URL || new URL(req.url).origin).replace(/\/+$/, "");
+  const vercel = process.env.VERCEL_PROJECT_PRODUCTION_URL ? `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}` : "";
+  return (process.env.NEXT_PUBLIC_SITE_URL || process.env.AUTH_URL || vercel || new URL(req.url).origin).replace(/\/+$/, "");
 }

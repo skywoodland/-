@@ -32,6 +32,7 @@ import {
   MessageCircle,
   Minus,
   MoreHorizontal,
+  Users,
   MoreVertical,
   Navigation,
   Pencil,
@@ -61,6 +62,8 @@ import { DAYS } from "@/lib/mock";
 import { chipLabels } from "@/lib/taste";
 import { ALT_COUNT, SEEN_MAX, type EditorStop, type GenerateCourseRequest, type GenerateCourseResponse, type MyCourse, type Place } from "@/lib/types";
 import { PlaceWorldCup, type CupMeta } from "@/components/PlaceWorldCup";
+import { CollabSheet, VoteRow } from "@/components/CollabParts";
+import { useCollab } from "@/components/useCollab";
 import { TRAVEL_MIN, categoryLabel, cn, formatDuration, formatMin, stopStartTimes } from "@/lib/utils";
 import {
   courseLegs,
@@ -119,6 +122,14 @@ export default function CourseEditorPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [course?.id]);
 
+  // 공유 링크로 '보기·투표만' 함께 보는 코스는 편집 화면 대신 코스 보기(투표) 화면으로
+  const router = useRouter();
+  const viewOnly = course?.shared?.role === "view";
+  useEffect(() => {
+    if (viewOnly) router.replace(`/community/${id}`);
+  }, [viewOnly, id, router]);
+  if (viewOnly) return null;
+
   if (!course) {
     return (
       <div>
@@ -158,6 +169,12 @@ function Editor({ course }: { course: MyCourse }) {
   const [duplicating, setDuplicating] = useState(false);
   /** 편집 모드에서 카드 [⋯]로 연 장소 (시간 조절·바꾸기·고정·빼기) */
   const [stopMenuIdx, setStopMenuIdx] = useState<number | null>(null);
+  /** 함께 보기 · 공유 설정 창 */
+  const [collabOpen, setCollabOpen] = useState(false);
+  /** 주인이 아니면 함께 편집하는 사람 (게시·삭제·AI 다시 짜기는 주인만) */
+  const isOwner = (course.shared?.role ?? "owner") === "owner";
+  const collab = useCollab(course.id, !!course.shared);
+  const showVotes = !!course.shared && !!collab.state?.ready && collab.state.allowVotes;
   /** 보기 모드 첫 방문: '카드를 누르면 자세히' 안내 */
   const [cardTip, setCardTip] = useState(false);
   useEffect(() => {
@@ -524,7 +541,8 @@ function Editor({ course }: { course: MyCourse }) {
   const detailPlace = detailStop ? placeOf(detailStop) : null;
   const swapStop = swapIdx !== null ? stops[swapIdx] : null;
   const canAdd = stops.length < MAX_STOPS;
-  const routeArt = <RouteArtSection courseId={course.id} className={course.verified ? "mt-5 px-4" : "mt-10 px-4"} />;
+  // 인증·그림 지도는 코스 주인만 (함께 편집하는 사람에게는 안 보여요)
+  const routeArt = isOwner ? <RouteArtSection courseId={course.id} className={course.verified ? "mt-5 px-4" : "mt-10 px-4"} /> : null;
 
   return (
     <div className="pb-32">
@@ -606,6 +624,30 @@ function Editor({ course }: { course: MyCourse }) {
             </>
           )}
         </p>
+        {course.shared && (
+          <button
+            onClick={() => {
+              setCollabOpen(true);
+              collab.load(true).then(() => app.refreshMe());
+            }}
+            className="mt-3 flex min-h-11 w-full items-center gap-2 rounded-2xl border border-line bg-surface px-3.5 py-2.5 text-left text-[13px] active:bg-sand"
+          >
+            <Users size={16} className="shrink-0 text-primary" />
+            <span className="min-w-0 flex-1">
+              <b className="font-semibold">
+                {isOwner ? `${course.shared.members}명과 함께 보는 코스` : `${course.shared.ownerNickname ?? "친구"}님의 코스를 함께 편집 중`}
+              </b>
+              <span className="block text-[11.5px] text-stone">
+                {collab.state?.linkRole === "edit" || !isOwner ? "고치면 모두에게 바로 보여요" : "링크를 받은 사람은 보기·투표만"}
+                {showVotes ? " · 장소마다 동의·반대" : ""}
+              </span>
+            </span>
+            {collab.unread > 0 && (
+              <span className="font-num shrink-0 rounded-full bg-alert px-2 py-0.5 text-[11px] font-bold text-white">새 활동 {collab.unread}</span>
+            )}
+            <ChevronRight size={16} className="shrink-0 text-line-strong" />
+          </button>
+        )}
         {course.notices && course.notices.length > 0 && <Notices notices={course.notices} />}
         {/* 영업시간이 안 맞는 장소: 누르면 첫 번째 장소 카드로 */}
         {warnIdx.length > 0 && (
@@ -863,6 +905,15 @@ function Editor({ course }: { course: MyCourse }) {
                       </span>
                     </button>
                   )}
+                  {/* 함께 보는 코스: 장소마다 동의·반대 */}
+                  {showVotes && !editing && (
+                    <VoteRow
+                      className="border-t border-dashed border-line-strong px-3.5 py-2"
+                      vote={collab.state?.votes[s.key]}
+                      busy={collab.voteBusy === s.key}
+                      onVote={(v) => collab.vote(s.key, v)}
+                    />
+                  )}
                 </div>
               </div>
             </li>
@@ -912,12 +963,24 @@ function Editor({ course }: { course: MyCourse }) {
                 {sharing ? <Loader2 size={19} className="animate-spin" /> : <MessageCircle size={19} fill="currentColor" />}
                 공유
               </button>
-              <Link
-                href={`/my-courses/${course.id}/publish`}
-                className="flex h-14 flex-1 items-center justify-center rounded-2xl bg-primary text-[16px] font-bold tracking-[-0.02em] text-white active:bg-primary-strong"
-              >
-                {course.published ? "인증·게시 관리" : "다녀와서 인증하고 게시하기"}
-              </Link>
+              {isOwner ? (
+                <Link
+                  href={`/my-courses/${course.id}/publish`}
+                  className="flex h-14 flex-1 items-center justify-center rounded-2xl bg-primary text-[16px] font-bold tracking-[-0.02em] text-white active:bg-primary-strong"
+                >
+                  {course.published ? "인증·게시 관리" : "다녀와서 인증하고 게시하기"}
+                </Link>
+              ) : (
+                <button
+                  onClick={() => {
+                    setCollabOpen(true);
+                    collab.load(true).then(() => app.refreshMe());
+                  }}
+                  className="flex h-14 flex-1 items-center justify-center gap-1.5 rounded-2xl bg-primary text-[16px] font-bold tracking-[-0.02em] text-white active:bg-primary-strong"
+                >
+                  <Users size={18} /> 함께 보는 사람 · 활동
+                </button>
+              )}
             </div>
           </>
         )}
@@ -928,15 +991,36 @@ function Editor({ course }: { course: MyCourse }) {
         <ul className="px-3 pb-4">
           <MenuItem icon={Pencil} label="코스 제목 바꾸기" onClick={() => { setMenuOpen(false); setTitleOpen(true); }} />
           <MenuItem icon={CalendarDays} label={`요일 바꾸기 (지금 ${course.day}요일)`} onClick={() => { setMenuOpen(false); setDayOpen(true); }} />
-          <MenuItem icon={Sparkles} label={lockedCount ? `고정한 ${lockedCount}곳만 남기고 AI로 다시 짜기` : "AI로 코스 다시 짜기"} onClick={() => { setMenuOpen(false); setRegen("confirm"); }} />
+          {isOwner && <MenuItem icon={Sparkles} label={lockedCount ? `고정한 ${lockedCount}곳만 남기고 AI로 다시 짜기` : "AI로 코스 다시 짜기"} onClick={() => { setMenuOpen(false); setRegen("confirm"); }} />}
           <MenuItem icon={Copy} label={duplicating ? "복제하는 중…" : "코스 복제하기"} onClick={duplicate} />
+          <MenuItem icon={Users} label="함께 보기 · 편집 허용 설정" onClick={() => { setMenuOpen(false); setCollabOpen(true); collab.load(true).then(() => app.refreshMe()); }} />
           <MenuItem icon={MessageCircle} label="카카오톡으로 공유하기" onClick={() => { setMenuOpen(false); shareToKakao(); }} />
           <MenuItem icon={Link2} label="링크 복사하기" onClick={copyLink} />
           {canNativeShare && <MenuItem icon={Share2} label="다른 앱으로 공유하기" onClick={nativeShare} />}
           <li className="mx-3 my-1.5 border-t border-line" aria-hidden />
-          <MenuItem icon={Trash2} label="코스 삭제" danger onClick={() => { setMenuOpen(false); setDeleteOpen(true); }} />
+          <MenuItem icon={Trash2} label={isOwner ? "코스 삭제" : "함께 보기에서 나가기"} danger onClick={() => { setMenuOpen(false); setDeleteOpen(true); }} />
         </ul>
       </BottomSheet>
+
+      <CollabSheet
+        open={collabOpen}
+        onClose={() => setCollabOpen(false)}
+        state={collab.state}
+        onChange={collab.change}
+        onCopyLink={copyLink}
+        onKakao={() => {
+          setCollabOpen(false);
+          shareToKakao();
+        }}
+        onLeave={
+          isOwner
+            ? undefined
+            : () => {
+                setCollabOpen(false);
+                setDeleteOpen(true);
+              }
+        }
+      />
 
       {/* 장소 상세: 사진 → 이름·시간 → 길찾기·카카오맵·바꾸기 → AI 요약 → 영업시간·주소 → 내 계획 */}
       <BottomSheet open={!!detailPlace} onClose={() => setDetailIdx(null)}>

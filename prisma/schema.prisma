@@ -31,17 +31,19 @@ model User {
   createdAt       DateTime  @default(now())
   updatedAt       DateTime  @updatedAt
 
-  profiles      Profile[]
-  courses       Course[]
-  footprintLogs FootprintLog[]
-  likes         Like[]
-  comments      Comment[]
-  avatarGens    AvatarGeneration[]
-  workplace     Workplace?
-  officePosts   OfficePost[]
-  officeLikes   OfficePostLike[]
+  profiles       Profile[]
+  courses        Course[]
+  footprintLogs  FootprintLog[]
+  likes          Like[]
+  comments       Comment[]
+  avatarGens     AvatarGeneration[]
+  workplace      Workplace?
+  officePosts    OfficePost[]
+  officeLikes    OfficePostLike[]
   officeComments OfficeComment[]
-  officeSaves   OfficeSave[]
+  officeSaves    OfficeSave[]
+  courseMembers  CourseMember[]
+  courseVotes    CourseVote[]
 
   @@unique([authProvider, authProviderId])
   @@index([email])
@@ -104,12 +106,16 @@ model Course {
   createdAt      DateTime  @default(now())
   updatedAt      DateTime  @updatedAt
 
-  user     User        @relation(fields: [userId], references: [id], onDelete: Cascade)
-  profile  Profile?    @relation(fields: [profileId], references: [id], onDelete: SetNull)
-  photos   StopPhoto[]
+  user      User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  profile   Profile?         @relation(fields: [profileId], references: [id], onDelete: SetNull)
+  photos    StopPhoto[]
   routeArts RouteArt[]
-  likes    Like[]
-  comments Comment[]
+  share     CourseShare?
+  members   CourseMember[]
+  votes     CourseVote[]
+  activity  CourseActivity[]
+  likes     Like[]
+  comments  Comment[]
 
   @@index([userId, isPinned, createdAt])
   @@index([isPublic, publishedAt])
@@ -416,4 +422,70 @@ model OfficePlace {
   updatedAt    DateTime  @default(now())
 
   @@index([lat, lng])
+}
+
+/// ───────── 함께 보는 코스 (2026-12-04, prisma/supabase-upgrade-13.sql) ─────────
+
+/// 공유 링크 설정 (코스당 1줄, 없으면 기본값: 보기만 · 투표 허용)
+model CourseShare {
+  courseId    String   @id
+  /// 공유 링크로 들어온 사람: "view"(보기·투표) | "edit"(함께 편집)
+  linkRole    String   @default("view")
+  /// 장소마다 동의·반대 투표
+  allowVotes  Boolean  @default(true)
+  /// 코스 주인 알림 받기 + 마지막으로 활동을 본 시각
+  ownerNotify Boolean  @default(true)
+  ownerSeenAt DateTime @default(now())
+  updatedAt   DateTime @default(now())
+
+  course Course @relation(fields: [courseId], references: [id], onDelete: Cascade)
+}
+
+/// 공유 링크로 '함께 보기·편집'에 들어온 사람 (내 코스 목록에 같이 보여요)
+model CourseMember {
+  id        String   @id @default(cuid())
+  courseId  String
+  userId    String
+  /// 들어올 때의 링크 권한 (권한 판단은 늘 지금 링크 설정 CourseShare.linkRole을 따라요)
+  role      String   @default("view")
+  notify    Boolean  @default(true)
+  seenAt    DateTime @default(now())
+  createdAt DateTime @default(now())
+
+  course Course @relation(fields: [courseId], references: [id], onDelete: Cascade)
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([courseId, userId])
+  @@index([userId])
+}
+
+/// 장소별 동의(+1)·반대(-1) 투표 (장소 자리 key 기준, 한 사람당 하나)
+model CourseVote {
+  id        String   @id @default(cuid())
+  courseId  String
+  stopKey   String
+  userId    String
+  value     Int
+  updatedAt DateTime @default(now())
+
+  course Course @relation(fields: [courseId], references: [id], onDelete: Cascade)
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([courseId, stopKey, userId])
+  @@index([courseId])
+}
+
+/// 함께 보는 코스의 활동 (들어옴·편집·투표) — 알림 목록
+model CourseActivity {
+  id        String   @id @default(cuid())
+  courseId  String
+  userId    String
+  /// "join" | "edit" | "vote"
+  type      String
+  text      String
+  createdAt DateTime @default(now())
+
+  course Course @relation(fields: [courseId], references: [id], onDelete: Cascade)
+
+  @@index([courseId, createdAt])
 }

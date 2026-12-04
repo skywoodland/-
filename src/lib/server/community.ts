@@ -72,12 +72,13 @@ export function toPhoto(p: StopPhoto): StopPhotoData {
 
 export function toDetail(
   c: Row & { photos: StopPhoto[] },
-  o: { likedByMe: boolean; isMine: boolean; comments: CourseDetail["commentList"]; meta?: unknown },
+  o: { likedByMe: boolean; isMine: boolean; comments: CourseDetail["commentList"]; meta?: unknown; collab?: CourseDetail["collab"] },
 ): CourseDetail {
   const stops = stopsOf(c);
   // 게시 꾸미기: 공개 항목(시간표·비용·메모)은 게시자가 켠 것만, 별점·한줄평·추가 사진은 그 장소가 그대로일 때만
   const meta = cleanPublishMeta(o.meta, stops.length);
-  const show = meta.show ?? { times: true, cost: false, memo: false };
+  // 함께 보는 사람(공유 링크로 열었거나 들어온 사람)에게는 메모·비용·시간표를 모두 보여 줘요 (주인은 다른 사람에게 보이는 그대로)
+  const show = o.collab?.myRole && o.collab.myRole !== "owner" ? { times: true, cost: true, memo: true } : (meta.show ?? { times: true, cost: false, memo: false });
   return {
     ...toFeed(c, o.likedByMe),
     isMine: o.isMine,
@@ -91,6 +92,7 @@ export function toDetail(
       const m = meta.stops?.[String(i)];
       const mine = m && m.placeId === place.id ? m : undefined;
       return {
+        key: s.key,
         place,
         duration: s.duration,
         ...(show.memo && s.note ? { note: s.note } : {}),
@@ -107,5 +109,6 @@ export function toDetail(
     meta: o.isMine ? meta : undefined,
     photos: c.photos.map(toPhoto).sort((a, b) => a.stopIndex - b.stopIndex),
     commentList: o.comments,
+    ...(o.collab ? { collab: o.collab } : {}),
   };
 }

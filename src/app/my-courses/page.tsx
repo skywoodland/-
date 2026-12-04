@@ -1,16 +1,20 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { ArrowUpDown, Loader2, Pencil, Pin, Plus, Trash2 } from "lucide-react";
+import { ArrowUpDown, Loader2, LogOut, Pencil, Pin, Plus, Trash2 } from "lucide-react";
 import { useApp } from "@/components/AppProvider";
-import { BottomSheet, RouteThumb } from "@/components/ui";
+import { BottomSheet, NewDot, RouteThumb } from "@/components/ui";
 import { DeleteCourseModal } from "@/components/DeleteCourseModal";
 import { ReorderSheet } from "@/components/ProfileSheets";
 import { ProfileAvatar } from "@/components/ProfileAvatar";
 import { chipLabels } from "@/lib/taste";
 import { cn } from "@/lib/utils";
+import type { MyCourse } from "@/lib/types";
+
+/** 다른 사람이 만든 코스를 공유 링크로 함께 보는 중 */
+const joinedOnly = (c: MyCourse) => !!c.shared && c.shared.role !== "owner";
 
 export default function MyCoursesPage() {
   const app = useApp();
@@ -24,8 +28,89 @@ export default function MyCoursesPage() {
     setDeleteId(id);
   });
 
+  // 함께 보는 코스의 새 활동(빨간 점)을 최신으로
+  const { loggedIn, refreshMe } = app;
+  useEffect(() => {
+    if (loggedIn) refreshMe();
+  }, [loggedIn, refreshMe]);
+
   const selectedProfile = app.profiles.find((p) => p.id === selected) ?? null;
   const courses = [...app.myCourses].sort((a, b) => Number(b.pinned) - Number(a.pinned));
+  // 공유 링크로 함께 보기에 들어간 코스는 따로 (내가 만든 코스와 섞지 않아요)
+  const own = courses.filter((c) => !joinedOnly(c));
+  const joined = courses.filter(joinedOnly);
+  const renderCard = (c: (typeof courses)[number]) => {
+    const joinedCard = joinedOnly(c);
+    return (
+      <li key={c.id} className="relative">
+        <Link
+          href={c.shared?.role === "view" ? `/community/${c.id}` : `/my-courses/${c.id}`}
+          {...press.bind(c.id)}
+          className="block select-none [-webkit-touch-callout:none]"
+        >
+          {/* 인증 사진이 생기면 사진, 아니면 동선 지도 카드 */}
+          <RouteThumb points={c.stops.map((s) => s.options[s.selected])} className="aspect-square rounded-2xl border border-line">
+            {c.coverPhotoUrl && (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img src={c.coverPhotoUrl} alt="" className="absolute inset-0 h-full w-full object-cover" />
+            )}
+            <span className="absolute bottom-2 left-2 rounded-full border border-line bg-white/90 px-2 py-0.5 text-[10px] font-medium text-stone">
+              <span className="font-num">{c.stops.length}</span>곳{c.source === "ai" ? " · AI 코스" : ""}
+            </span>
+            {c.isNew && (
+              <span className="absolute top-2 left-2 rounded-full bg-primary px-2 py-0.5 text-[10px] font-bold tracking-wide text-white">
+                NEW
+              </span>
+            )}
+          </RouteThumb>
+          <p className="mt-2.5 line-clamp-2 text-[14px] leading-snug font-bold tracking-[-0.02em]">
+            {c.verified && <span className="mr-0.5">🏅</span>}
+            {c.title}
+          </p>
+          <div className="mt-2 flex flex-wrap gap-1">
+            <span className="rounded-full border border-line bg-surface px-2 py-0.5 text-[10.5px] text-stone">{c.region}</span>
+            <span className="rounded-full border border-line bg-surface px-2 py-0.5 text-[10.5px] text-stone">{c.day}요일</span>
+            {c.published && <span className="rounded-full bg-sage px-2 py-0.5 text-[10.5px] font-medium text-sage-ink">게시 중</span>}
+            {c.shared && (
+              <span className="rounded-full bg-primary-soft px-2 py-0.5 text-[10.5px] font-semibold text-primary">
+                👥 {c.shared.role === "owner" ? `${c.shared.members}명과 함께` : c.shared.role === "edit" ? "함께 편집" : "보기·투표"}
+                {c.shared.unread ? ` · 새 활동 ${c.shared.unread}` : ""}
+              </span>
+            )}
+          </div>
+          {joinedCard && c.shared?.ownerNickname && <p className="mt-1 truncate text-[11px] text-stone">by {c.shared.ownerNickname}</p>}
+        </Link>
+        {/* 다른 사람이 고치거나 투표했으면 빨간 점 (알림 받기를 켠 코스만) */}
+        {!!c.shared?.unread && <NewDot status="updated" className="top-0 right-auto -left-1" />}
+        {!joinedCard && (
+          <button
+            aria-label={c.pinned ? "상단 고정 해제" : "상단 고정"}
+            aria-pressed={c.pinned}
+            onClick={() => {
+              app.updateMyCourse(c.id, { pinned: !c.pinned });
+              app.toast(c.pinned ? "고정을 해제했어요" : "상단에 고정했어요");
+            }}
+            className={cn(
+              "absolute top-2 right-2 flex h-8 w-8 items-center justify-center rounded-full border",
+              c.pinned ? "border-primary bg-primary text-white" : "border-line bg-white/90 text-stone",
+            )}
+          >
+            <Pin size={15} fill={c.pinned ? "currentColor" : "none"} />
+          </button>
+        )}
+        <button
+          aria-label={joinedCard ? `${c.title} 함께 보기에서 나가기` : `${c.title} 삭제`}
+          onClick={() => setDeleteId(c.id)}
+          className={cn(
+            "absolute top-2 flex h-8 w-8 items-center justify-center rounded-full border border-line bg-white/90 text-stone active:bg-white",
+            joinedCard ? "right-2" : "right-11",
+          )}
+        >
+          {joinedCard ? <LogOut size={15} /> : <Trash2 size={15} />}
+        </button>
+      </li>
+    );
+  };
 
   const closeAction = () => {
     setActionOpen(false);
@@ -117,75 +202,29 @@ export default function MyCoursesPage() {
       <section className="px-5 pb-10">
         <h2 className="mb-4 flex items-baseline gap-2 border-t border-line pt-5 text-[15px] font-bold">
           <span>
-            내가 만든 코스 <span className="font-num font-medium text-stone">{String(courses.length).padStart(2, "0")}</span>
+            내가 만든 코스 <span className="font-num font-medium text-stone">{String(own.length).padStart(2, "0")}</span>
           </span>
-          {courses.length > 0 && <span className="ml-auto text-[11px] font-normal tracking-normal text-stone/80">길게 누르면 삭제</span>}
+          {own.length > 0 && <span className="ml-auto text-[11px] font-normal tracking-normal text-stone/80">길게 누르면 삭제</span>}
         </h2>
-        {courses.length === 0 ? (
+        {own.length === 0 ? (
           <p className="py-16 text-center text-sm text-gray-400">아직 만든 코스가 없어요.</p>
         ) : (
           <ul className="grid grid-cols-2 gap-x-3 gap-y-6">
-            {courses.map((c) => (
-              <li key={c.id} className="relative">
-                <Link
-                  href={`/my-courses/${c.id}`}
-                  {...press.bind(c.id)}
-                  className="block select-none [-webkit-touch-callout:none]"
-                >
-                  {/* 인증 사진이 생기면 사진, 아니면 동선 지도 카드 */}
-                  <RouteThumb
-                    points={c.stops.map((s) => s.options[s.selected])}
-                    className="aspect-square rounded-2xl border border-line"
-                  >
-                    {c.coverPhotoUrl && (
-                      // eslint-disable-next-line @next/next/no-img-element
-                      <img src={c.coverPhotoUrl} alt="" className="absolute inset-0 h-full w-full object-cover" />
-                    )}
-                    <span className="absolute bottom-2 left-2 rounded-full border border-line bg-white/90 px-2 py-0.5 text-[10px] font-medium text-stone">
-                      <span className="font-num">{c.stops.length}</span>곳{c.source === "ai" ? " · AI 코스" : ""}
-                    </span>
-                    {c.isNew && (
-                      <span className="absolute top-2 left-2 rounded-full bg-primary px-2 py-0.5 text-[10px] font-bold tracking-wide text-white">
-                        NEW
-                      </span>
-                    )}
-                  </RouteThumb>
-                  <p className="mt-2.5 line-clamp-2 text-[14px] leading-snug font-bold tracking-[-0.02em]">
-                    {c.verified && <span className="mr-0.5">🏅</span>}
-                    {c.title}
-                  </p>
-                  <div className="mt-2 flex flex-wrap gap-1">
-                    <span className="rounded-full border border-line bg-surface px-2 py-0.5 text-[10.5px] text-stone">{c.region}</span>
-                    <span className="rounded-full border border-line bg-surface px-2 py-0.5 text-[10.5px] text-stone">{c.day}요일</span>
-                    {c.published && <span className="rounded-full bg-sage px-2 py-0.5 text-[10.5px] font-medium text-sage-ink">게시 중</span>}
-                  </div>
-                </Link>
-                <button
-                  aria-label={c.pinned ? "상단 고정 해제" : "상단 고정"}
-                  aria-pressed={c.pinned}
-                  onClick={() => {
-                    app.updateMyCourse(c.id, { pinned: !c.pinned });
-                    app.toast(c.pinned ? "고정을 해제했어요" : "상단에 고정했어요");
-                  }}
-                  className={cn(
-                    "absolute top-2 right-2 flex h-8 w-8 items-center justify-center rounded-full border",
-                    c.pinned ? "border-primary bg-primary text-white" : "border-line bg-white/90 text-stone",
-                  )}
-                >
-                  <Pin size={15} fill={c.pinned ? "currentColor" : "none"} />
-                </button>
-                <button
-                  aria-label={`${c.title} 삭제`}
-                  onClick={() => setDeleteId(c.id)}
-                  className="absolute top-2 right-11 flex h-8 w-8 items-center justify-center rounded-full border border-line bg-white/90 text-stone active:bg-white"
-                >
-                  <Trash2 size={15} />
-                </button>
-              </li>
-            ))}
+            {own.map(renderCard)}
           </ul>
         )}
       </section>
+
+      {/* 공유 링크로 함께 보는 코스 (친구·연인이 보낸 코스) */}
+      {joined.length > 0 && (
+        <section className="px-5 pb-10">
+          <h2 className="mb-1 flex items-baseline gap-2 border-t border-line pt-5 text-[15px] font-bold">
+            함께 보는 코스 <span className="font-num font-medium text-stone">{String(joined.length).padStart(2, "0")}</span>
+          </h2>
+          <p className="mb-4 text-[12px] text-stone">친구가 공유한 원본 코스예요. 고치거나 투표하면 모두에게 보여요.</p>
+          <ul className="grid grid-cols-2 gap-x-3 gap-y-6">{joined.map(renderCard)}</ul>
+        </section>
+      )}
 
       {/* 프로필 클릭 팝업 */}
       <BottomSheet open={actionOpen} onClose={closeAction}>
